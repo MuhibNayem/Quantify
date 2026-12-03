@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
+	"inventory/backend/internal/units"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -13,6 +15,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+type ReceivePOOptions struct {
+	InputVATAmount   decimal.Decimal
+	LandedCostAmount decimal.Decimal
+	LandedCostMethod string // "ap" (default), "cash", "bank"
+}
 
 type PurchaseOrderService interface {
 	CreatePOFromSuggestion(suggestionID string, userID uint) (*domain.PurchaseOrder, error)
@@ -26,6 +34,12 @@ type PurchaseOrderService interface {
 		BatchNumber         string
 		ExpiryDate          *time.Time
 	}) (*domain.PurchaseOrder, error)
+	ReceivePurchaseOrderWithOptions(ctx context.Context, poID string, userID uint, receivedItems []struct {
+		PurchaseOrderItemID uint
+		ReceivedQuantity    float64
+		BatchNumber         string
+		ExpiryDate          *time.Time
+	}, opts ReceivePOOptions) (*domain.PurchaseOrder, error)
 	CancelPurchaseOrder(poID string) (*domain.PurchaseOrder, error)
 	CreatePurchaseOrder(req domain.PurchaseOrder) (*domain.PurchaseOrder, error)
 	ListPurchaseOrders() ([]domain.PurchaseOrder, error)
@@ -34,12 +48,21 @@ type PurchaseOrderService interface {
 type purchaseOrderService struct {
 	db           *gorm.DB
 	emailService EmailService
+	uomEnabled   bool
 }
 
 func NewPurchaseOrderService(db *gorm.DB, emailService EmailService) PurchaseOrderService {
 	return &purchaseOrderService{
 		db:           db,
 		emailService: emailService,
+	}
+}
+
+func NewPurchaseOrderServiceWithUOM(db *gorm.DB, emailService EmailService, enabled bool) PurchaseOrderService {
+	return &purchaseOrderService{
+		db:           db,
+		emailService: emailService,
+		uomEnabled:   enabled,
 	}
 }
 
@@ -83,9 +106,11 @@ func (s *purchaseOrderService) CreatePOFromSuggestion(suggestionID string, userI
 			CreatedBy:  userID,
 			PurchaseOrderItems: []domain.PurchaseOrderItem{
 				{
-					ProductID:       product.ID,
-					OrderedQuantity: suggestion.SuggestedOrderQuantity,
-					UnitPrice:       product.PurchasePrice,
+					ProductID:           product.ID,
+					OrderedQuantity:     suggestion.SuggestedOrderQuantity,
+					BaseOrderedQuantity: suggestion.SuggestedOrderQuantity,
+					UnitFactor:          1,
+					UnitPrice:           product.PurchasePrice,
 				},
 			},
 		}
@@ -124,7 +149,7 @@ func (s *purchaseOrderService) SendPurchaseOrder(poID string) (*domain.PurchaseO
 	}
 
 	// Reload PO with Supplier and Items for email
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").First(&po, poID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID)
 
 	go func() {
 		if err := s.emailService.SendPurchaseOrderEmail(po); err != nil {
@@ -164,7 +189,7 @@ func (s *purchaseOrderService) ApprovePurchaseOrder(poID string, userID uint) (*
 
 func (s *purchaseOrderService) GetPurchaseOrder(poID string) (*domain.PurchaseOrder, error) {
 	var po domain.PurchaseOrder
-	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").First(&po, poID).Error; err != nil {
+	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, appErrors.NewAppError("Purchase Order not found", http.StatusNotFound, err)
 		}
@@ -226,8 +251,17 @@ func (s *purchaseOrderService) UpdatePurchaseOrder(poID string, updates map[stri
 
 			for prodID, it := range wantedByProduct {
 				if ex, ok := existingByProduct[prodID]; ok {
+					if ex.ReceivedQuantity > 0 && !sameUnit(ex.UnitID, it.UnitID) {
+						return appErrors.NewAppError("Cannot change purchase unit after receiving goods", http.StatusConflict, nil)
+					}
+					if err := s.preparePurchaseOrderItem(tx, &it); err != nil {
+						return err
+					}
 					ex.OrderedQuantity = it.OrderedQuantity
 					ex.UnitPrice = it.UnitPrice
+					ex.UnitID = it.UnitID
+					ex.UnitFactor = it.UnitFactor
+					ex.BaseOrderedQuantity = it.BaseOrderedQuantity
 					if err := tx.Save(&ex).Error; err != nil {
 						return appErrors.NewAppError("Failed to update PO item", http.StatusInternalServerError, err)
 					}
@@ -238,6 +272,10 @@ func (s *purchaseOrderService) UpdatePurchaseOrder(poID string, updates map[stri
 					ProductID:       prodID,
 					OrderedQuantity: it.OrderedQuantity,
 					UnitPrice:       it.UnitPrice,
+					UnitID:          it.UnitID,
+				}
+				if err := s.preparePurchaseOrderItem(tx, &newItem); err != nil {
+					return err
 				}
 				if err := tx.Create(&newItem).Error; err != nil {
 					return appErrors.NewAppError("Failed to create PO item", http.StatusInternalServerError, err)
@@ -252,7 +290,7 @@ func (s *purchaseOrderService) UpdatePurchaseOrder(poID string, updates map[stri
 		return nil, err
 	}
 
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").First(&po, poID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID)
 	return &po, nil
 }
 
@@ -262,20 +300,51 @@ func (s *purchaseOrderService) ReceivePurchaseOrder(ctx context.Context, poID st
 	BatchNumber         string
 	ExpiryDate          *time.Time
 }) (*domain.PurchaseOrder, error) {
+	return s.ReceivePurchaseOrderWithOptions(ctx, poID, userID, receivedItems, ReceivePOOptions{})
+}
+
+func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Context, poID string, userID uint, receivedItems []struct {
+	PurchaseOrderItemID uint
+	ReceivedQuantity    float64
+	BatchNumber         string
+	ExpiryDate          *time.Time
+}, opts ReceivePOOptions) (*domain.PurchaseOrder, error) {
+	inputVATDec := opts.InputVATAmount.Round(4)
+	landedDec := opts.LandedCostAmount.Round(4)
+	if inputVATDec.IsNegative() {
+		return nil, appErrors.NewAppError("Input VAT amount cannot be negative", http.StatusBadRequest, nil)
+	}
+	if landedDec.IsNegative() {
+		return nil, appErrors.NewAppError("Landed cost amount cannot be negative", http.StatusBadRequest, nil)
+	}
+	landedMethod := strings.ToLower(strings.TrimSpace(opts.LandedCostMethod))
+	if landedMethod == "" {
+		landedMethod = "ap"
+	}
+
+	type batchAlloc struct {
+		BatchID uint
+		AdjID   uint
+		BaseQty decimal.Decimal
+		LineVal decimal.Decimal
+	}
+
 	var po domain.PurchaseOrder
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("PurchaseOrderItems").First(&po, poID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("PurchaseOrderItems.Unit").First(&po, poID).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return appErrors.NewAppError("Purchase Order not found", http.StatusNotFound, err)
 			}
 			return appErrors.NewAppError("Failed to fetch purchase order", http.StatusInternalServerError, err)
 		}
 
-		if po.Status != "APPROVED" && po.Status != "SENT" {
+		if po.Status != "APPROVED" && po.Status != "SENT" && po.Status != "PARTIALLY_RECEIVED" {
 			return appErrors.NewAppError(fmt.Sprintf("Cannot receive goods for Purchase Order in %s status", po.Status), http.StatusConflict, nil)
 		}
 
-		receivedValue := 0.0
+		receivedValueDec := decimal.Zero
+		totalBaseQtyDec := decimal.Zero
+		allocations := make([]batchAlloc, 0, len(receivedItems))
 		for _, receivedItem := range receivedItems {
 			var poItem domain.PurchaseOrderItem
 			if err := tx.First(&poItem, receivedItem.PurchaseOrderItemID).Error; err != nil {
@@ -286,25 +355,48 @@ func (s *purchaseOrderService) ReceivePurchaseOrder(ctx context.Context, poID st
 				return appErrors.NewAppError("Purchase Order Item does not belong to this Purchase Order", http.StatusBadRequest, nil)
 			}
 
-			if receivedItem.ReceivedQuantity > (poItem.OrderedQuantity - poItem.ReceivedQuantity) {
-				return appErrors.NewAppError(fmt.Sprintf("Received quantity %v for item %d exceeds remaining ordered quantity %v", receivedItem.ReceivedQuantity, poItem.ID, (poItem.OrderedQuantity-poItem.ReceivedQuantity)), http.StatusBadRequest, nil)
+			orderedDec := units.Dec(poItem.OrderedQuantity)
+			prevReceivedDec := units.Dec(poItem.ReceivedQuantity)
+			recvQtyDec := units.RoundQtyDec(units.Dec(receivedItem.ReceivedQuantity))
+			if !recvQtyDec.IsPositive() {
+				return appErrors.NewAppError(fmt.Sprintf("Received quantity for item %d must be positive", poItem.ID), http.StatusBadRequest, nil)
+			}
+			remainingDec := units.SubQtyDec(orderedDec, prevReceivedDec)
+			if recvQtyDec.GreaterThan(remainingDec) {
+				return appErrors.NewAppError(fmt.Sprintf("Received quantity %s for item %d exceeds remaining ordered quantity %s", recvQtyDec.String(), poItem.ID, remainingDec.String()), http.StatusBadRequest, nil)
 			}
 
-			poItem.ReceivedQuantity += receivedItem.ReceivedQuantity
+			factorDec := units.Dec(poItem.UnitFactor)
+			if !factorDec.IsPositive() && poItem.UnitID != nil {
+				var productUnit domain.ProductUnit
+				if err := tx.Where("product_id = ? AND unit_id = ?", poItem.ProductID, *poItem.UnitID).First(&productUnit).Error; err == nil {
+					factorDec = units.Dec(productUnit.Factor)
+				}
+			}
+			if !factorDec.IsPositive() {
+				factorDec = decimal.NewFromInt(1)
+			}
+			baseQuantityDec := units.StockDeductionDec(recvQtyDec, factorDec)
+
+			poItem.ReceivedQuantity = units.AddQtyDec(prevReceivedDec, recvQtyDec).InexactFloat64()
+			poItem.BaseReceivedQuantity = units.AddQtyDec(units.Dec(poItem.BaseReceivedQuantity), baseQuantityDec).InexactFloat64()
 			if err := tx.Save(&poItem).Error; err != nil {
 				return appErrors.NewAppError(fmt.Sprintf("Failed to update received quantity for PO item %d", poItem.ID), http.StatusInternalServerError, err)
 			}
 
-			// Accumulate the value of goods received for ledger/AP posting.
-			receivedValue += receivedItem.ReceivedQuantity * poItem.UnitPrice
+			// Accumulate the exact decimal value of goods received for ledger/AP posting.
+			unitPriceDec := units.Dec(poItem.UnitPrice)
+			lineValueDec := recvQtyDec.Mul(unitPriceDec).Round(4)
+			receivedValueDec = receivedValueDec.Add(lineValueDec)
+			totalBaseQtyDec = totalBaseQtyDec.Add(baseQuantityDec)
 
 			var product domain.Product
 			// A soft-deleted/missing product must not block receiving an
-			// already-approved PO; fall back to the PO price and location 0.
+			// already-approved PO; fall back to location 0.
 			_ = tx.Unscoped().First(&product, poItem.ProductID).Error
-			unitCost := poItem.UnitPrice
-			if unitCost <= 0 {
-				unitCost = product.PurchasePrice
+			unitCostDec := decimal.Zero
+			if unitPriceDec.IsPositive() {
+				unitCostDec = units.RoundPrice(unitPriceDec.Div(factorDec))
 			}
 			if product.LocationID == 0 {
 				var fallback domain.Location
@@ -313,13 +405,19 @@ func (s *purchaseOrderService) ReceivePurchaseOrder(ctx context.Context, poID st
 				}
 			}
 
+			// Always bind RemainingValue to the exact lineValueDec posted to
+			// GL 1200 Inventory (including $0.0000 for free/promotional PO lines)
+			// so subsequent depletion never invents phantom COGS or negative GL 1200.
+			remVal := lineValueDec
+
 			batch := domain.Batch{
-				ProductID:   poItem.ProductID,
-				LocationID:  product.LocationID,
-				BatchNumber: receivedItem.BatchNumber,
-				Quantity:    receivedItem.ReceivedQuantity,
-				UnitCost:    unitCost,
-				ExpiryDate:  receivedItem.ExpiryDate,
+				ProductID:      poItem.ProductID,
+				LocationID:     product.LocationID,
+				BatchNumber:    receivedItem.BatchNumber,
+				Quantity:       baseQuantityDec.InexactFloat64(),
+				UnitCost:       unitCostDec.InexactFloat64(),
+				RemainingValue: &remVal,
+				ExpiryDate:     receivedItem.ExpiryDate,
 			}
 			if err := tx.Create(&batch).Error; err != nil {
 				return appErrors.NewAppError(fmt.Sprintf("Failed to create batch for product %d", poItem.ProductID), http.StatusInternalServerError, err)
@@ -330,13 +428,53 @@ func (s *purchaseOrderService) ReceivePurchaseOrder(ctx context.Context, poID st
 				LocationID: product.LocationID,
 				Type:       "STOCK_IN",
 				ReasonCode: "PURCHASE",
-				Quantity:   receivedItem.ReceivedQuantity,
-				UnitCost:   unitCost,
+				Quantity:   baseQuantityDec.InexactFloat64(),
+				UnitCost:   unitCostDec.InexactFloat64(),
 				AdjustedBy: userID,
 				AdjustedAt: time.Now(),
 			}
 			if err := tx.Create(&adj).Error; err != nil {
 				return appErrors.NewAppError(fmt.Sprintf("Failed to create stock adjustment for product %d", poItem.ProductID), http.StatusInternalServerError, err)
+			}
+			allocations = append(allocations, batchAlloc{
+				BatchID: batch.ID,
+				AdjID:   adj.ID,
+				BaseQty: baseQuantityDec,
+				LineVal: lineValueDec,
+			})
+		}
+
+		// Capitalize landed costs proportionally across received batches (with
+		// last-batch remainder so Σ RemainingValue equals goodsValue + landedCost).
+		receivedValueDec = receivedValueDec.Round(4)
+		if landedDec.IsPositive() && len(allocations) > 0 {
+			allocated := decimal.Zero
+			for i, a := range allocations {
+				var share decimal.Decimal
+				if i == len(allocations)-1 {
+					share = landedDec.Sub(allocated).Round(4)
+				} else if receivedValueDec.IsPositive() {
+					share = landedDec.Mul(a.LineVal).Div(receivedValueDec).Round(4)
+				} else if totalBaseQtyDec.IsPositive() {
+					share = landedDec.Mul(a.BaseQty).Div(totalBaseQtyDec).Round(4)
+				}
+				allocated = allocated.Add(share)
+				newVal := a.LineVal.Add(share).Round(4)
+				newUnitCost := decimal.Zero
+				if a.BaseQty.IsPositive() {
+					newUnitCost = units.RoundPrice(newVal.Div(a.BaseQty))
+				}
+				if err := tx.Model(&domain.Batch{}).Where("id = ?", a.BatchID).Updates(map[string]interface{}{
+					"remaining_value": newVal,
+					"unit_cost":       newUnitCost.InexactFloat64(),
+				}).Error; err != nil {
+					return appErrors.NewAppError("Failed to capitalize landed cost onto batch", http.StatusInternalServerError, err)
+				}
+				if err := tx.Model(&domain.StockAdjustment{}).Where("id = ?", a.AdjID).Updates(map[string]interface{}{
+					"unit_cost": newUnitCost.InexactFloat64(),
+				}).Error; err != nil {
+					return appErrors.NewAppError("Failed to update capitalized unit cost on adjustment", http.StatusInternalServerError, err)
+				}
 			}
 		}
 
@@ -345,40 +483,56 @@ func (s *purchaseOrderService) ReceivePurchaseOrder(ctx context.Context, poID st
 			return appErrors.NewAppError("Failed to reload purchase order items", http.StatusInternalServerError, err)
 		}
 
-		// Post the ledger entry for goods received on credit and record the
-		// amount we now owe the supplier (accounts payable).
-		if receivedValue > 0 {
+		// Post the ledger entry for goods received (+ optional Input VAT and
+		// capitalized Landed Costs) and record any Accounts Payable owed.
+		if receivedValueDec.IsPositive() || inputVATDec.IsPositive() || landedDec.IsPositive() {
 			ledger := NewLedgerService(s.db)
-			entry, err := ledger.PostPurchaseReceipt(tx, &po, receivedValue, userID)
+			entry, err := ledger.PostPurchaseReceiptWithExtras(tx, &po, receivedValueDec, inputVATDec, landedDec, landedMethod, userID)
 			if err != nil {
 				return appErrors.NewAppError(fmt.Sprintf("Failed to post purchase receipt to ledger: %v", err), http.StatusInternalServerError, err)
 			}
-			ap := domain.AccountsPayable{
-				SupplierID:      po.SupplierID,
-				PurchaseOrderID: po.ID,
-				Amount:          decimal.NewFromFloat(receivedValue).Round(4),
-				PaidAmount:      decimal.Zero,
-				Status:          "UNPAID",
-				JournalEntryID:  entry.ID,
+			apAmount := receivedValueDec.Add(inputVATDec)
+			if landedMethod == "ap" {
+				apAmount = apAmount.Add(landedDec)
 			}
-			if err := tx.Create(&ap).Error; err != nil {
-				return appErrors.NewAppError(fmt.Sprintf("Failed to create accounts payable: %v", err), http.StatusInternalServerError, err)
+			apAmount = apAmount.Round(4)
+			if apAmount.IsPositive() {
+				var jeID uint
+				if entry != nil {
+					jeID = entry.ID
+				}
+				ap := domain.AccountsPayable{
+					SupplierID:      po.SupplierID,
+					PurchaseOrderID: po.ID,
+					Amount:          apAmount,
+					PaidAmount:      decimal.Zero,
+					Status:          "UNPAID",
+					JournalEntryID:  jeID,
+				}
+				if err := tx.Create(&ap).Error; err != nil {
+					return appErrors.NewAppError(fmt.Sprintf("Failed to create accounts payable: %v", err), http.StatusInternalServerError, err)
+				}
 			}
 		}
 
 		allReceived := true
 		for _, item := range refreshedItems {
-			if item.OrderedQuantity != item.ReceivedQuantity {
+			if !units.Dec(item.OrderedQuantity).Equal(units.Dec(item.ReceivedQuantity)) {
 				allReceived = false
 				break
 			}
 		}
 
-		if allReceived {
-			return tx.Model(&po).Updates(map[string]interface{}{"Status": "RECEIVED", "ActualDeliveryDate": time.Now()}).Error
+		updates := map[string]interface{}{
+			"Status":           "PARTIALLY_RECEIVED",
+			"input_vat_amount": po.InputVATAmount.Add(inputVATDec).Round(4),
+			"landed_cost_amount": po.LandedCostAmount.Add(landedDec).Round(4),
 		}
-
-		return tx.Model(&po).Update("Status", "PARTIALLY_RECEIVED").Error
+		if allReceived {
+			updates["Status"] = "RECEIVED"
+			updates["ActualDeliveryDate"] = time.Now()
+		}
+		return tx.Model(&po).Updates(updates).Error
 	})
 
 	if err != nil {
@@ -411,12 +565,15 @@ func (s *purchaseOrderService) CancelPurchaseOrder(poID string) (*domain.Purchas
 
 func (s *purchaseOrderService) CreatePurchaseOrder(po domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&po).Error; err != nil {
+		if err := tx.Omit(clause.Associations).Create(&po).Error; err != nil {
 			return appErrors.NewAppError("Failed to create purchase order", http.StatusInternalServerError, err)
 		}
 
 		for i := range po.PurchaseOrderItems {
 			po.PurchaseOrderItems[i].PurchaseOrderID = po.ID
+			if err := s.preparePurchaseOrderItem(tx, &po.PurchaseOrderItems[i]); err != nil {
+				return err
+			}
 			if err := tx.Create(&po.PurchaseOrderItems[i]).Error; err != nil {
 				return appErrors.NewAppError("Failed to create PO item", http.StatusInternalServerError, err)
 			}
@@ -428,13 +585,47 @@ func (s *purchaseOrderService) CreatePurchaseOrder(po domain.PurchaseOrder) (*do
 		return nil, err
 	}
 
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").First(&po, po.ID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, po.ID)
 	return &po, nil
+}
+
+func (s *purchaseOrderService) preparePurchaseOrderItem(tx *gorm.DB, item *domain.PurchaseOrderItem) error {
+	factor := 1.0
+	if item.UnitID != nil {
+		if !s.uomEnabled {
+			return appErrors.NewAppError("Unit-aware purchasing is disabled", http.StatusBadRequest, nil)
+		}
+		var productUnit domain.ProductUnit
+		if err := tx.Where("product_id = ? AND unit_id = ? AND is_active = ?", item.ProductID, *item.UnitID, true).First(&productUnit).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return appErrors.NewAppError("Purchase unit is not configured for this product", http.StatusBadRequest, err)
+			}
+			return appErrors.NewAppError("Failed to resolve purchase unit", http.StatusInternalServerError, err)
+		}
+		if productUnit.Factor <= 0 {
+			return appErrors.NewAppError("Purchase unit has an invalid conversion factor", http.StatusBadRequest, nil)
+		}
+		factor = productUnit.Factor
+	}
+	factorDec := units.Dec(factor)
+	item.UnitFactor = factorDec.InexactFloat64()
+	item.BaseOrderedQuantity = units.StockDeductionDec(units.Dec(item.OrderedQuantity), factorDec).InexactFloat64()
+	if item.ReceivedQuantity > 0 {
+		item.BaseReceivedQuantity = units.StockDeductionDec(units.Dec(item.ReceivedQuantity), factorDec).InexactFloat64()
+	}
+	return nil
+}
+
+func sameUnit(a, b *uint) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (s *purchaseOrderService) ListPurchaseOrders() ([]domain.PurchaseOrder, error) {
 	var pos []domain.PurchaseOrder
-	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Order("created_at desc").Find(&pos).Error; err != nil {
+	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").Order("created_at desc").Limit(200).Find(&pos).Error; err != nil {
 		return nil, appErrors.NewAppError("Failed to fetch purchase orders", http.StatusInternalServerError, err)
 	}
 	return pos, nil

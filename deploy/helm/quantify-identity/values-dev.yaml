@@ -1,0 +1,69 @@
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+podAntiAffinity:
+  enabled: false
+
+topologySpreadConstraints:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+ingress:
+  enabled: true
+  host: auth.quantify.local
+  tls:
+    enabled: false
+  sslRedirect: false
+
+metrics:
+  serviceMonitor:
+    enabled: false
+
+alerts:
+  enabled: false
+
+networkPolicy:
+  enabled: false
+
+backup:
+  enabled: false
+
+externalSecrets:
+  enabled: false
+
+keycloak:
+  hostname: http://auth.quantify.local
+  optimized: false
+
+smtp:
+  host: mailhog
+  port: "1025"
+  from: noreply@quantify.local
+  replyTo: noreply@quantify.local
+  auth: "false"
+  starttls: "false"
+  ssl: "false"
+
+secrets:
+  adminPassword: dev-admin-password
+  dbPassword: dev-keycloak-db-password
+  backendClientSecret: dev-backend-client-secret
+  provisionerClientSecret: dev-provisioner-client-secret
+  aiClientSecret: dev-ai-client-secret
+  smtpUser: ""
+  smtpPassword: ""

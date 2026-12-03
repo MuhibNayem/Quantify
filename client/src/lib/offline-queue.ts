@@ -32,9 +32,16 @@ export async function enqueue(
 	mutation: Omit<QueuedMutation, 'id' | 'timestamp' | 'retries'>
 ): Promise<void> {
 	const db = await openDB();
+	const id = crypto.randomUUID();
+	const headers = {
+		...mutation.headers,
+		// Replays must carry the exact same key so checkout is idempotent.
+		'Idempotency-Key': mutation.headers?.['Idempotency-Key'] || id
+	};
 	const entry: QueuedMutation = {
 		...mutation,
-		id: crypto.randomUUID(),
+		headers,
+		id,
 		timestamp: Date.now(),
 		retries: 0
 	};
@@ -77,34 +84,47 @@ export async function updateCount(): Promise<void> {
 	pendingCount.set(all.length);
 }
 
-export async function syncQueue(
-	axiosInstance: AxiosInstance
-): Promise<{ synced: number; failed: number }> {
-	const queue = await getAll();
-	let synced = 0;
-	let failed = 0;
-	for (const mutation of queue) {
-		try {
-			await axiosInstance.request({
-				method: mutation.method,
-				url: mutation.url,
-				data: mutation.data,
-				headers: mutation.headers
-			});
-			await remove(mutation.id);
-			synced++;
-		} catch (e) {
-			const status = (e as AxiosError)?.response?.status;
-			if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+let activeSync: Promise<{ synced: number; failed: number }> | null = null;
+
+export function syncQueue(axiosInstance: AxiosInstance): Promise<{ synced: number; failed: number }> {
+	if (activeSync) return activeSync;
+	activeSync = (async () => {
+		const queue = await getAll();
+		let synced = 0;
+		let failed = 0;
+		// IndexedDB returns entries in timestamp order. Keep that order so
+		// dependent writes (for example checkout before drawer close) replay
+		// deterministically.
+		for (const mutation of queue) {
+			try {
+				await axiosInstance.request({
+					method: mutation.method,
+					url: mutation.url,
+					data: mutation.data,
+					headers: { ...mutation.headers, 'X-Offline-Replay': 'true' }
+				});
 				await remove(mutation.id);
-				failed++;
-			} else {
-				failed++;
+				synced++;
+			} catch (e) {
+				const status = (e as AxiosError)?.response?.status;
+				if (status && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) {
+					// A deterministic client error will never succeed on retry;
+					// drop it so one bad mutation cannot block the queue.
+					await remove(mutation.id);
+					failed++;
+				} else {
+					// Network, auth, throttling, and server errors stay queued
+					// for the next reconnection/retry.
+					failed++;
+				}
 			}
 		}
-	}
-	await updateCount();
-	return { synced, failed };
+		await updateCount();
+		return { synced, failed };
+	})().finally(() => {
+		activeSync = null;
+	});
+	return activeSync;
 }
 
 if (browser) updateCount();

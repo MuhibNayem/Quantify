@@ -27,15 +27,18 @@ type UnitDimension struct {
 //	qtyInB = qtyInA * (A.Factor / B.Factor)
 //
 // Countable units work the same way (each=1, pair=2, dozen=12).
+const UnitDimensionPackaging = "packaging"
+
 type Unit struct {
 	gorm.Model
-	Code        string  `gorm:"uniqueIndex;not null" json:"Code"` // ft, in, m, kg, lb, each, dozen
-	Name        string  `gorm:"not null" json:"Name"`             // Foot, Inch, Meter
-	Symbol      string  `json:"Symbol"`                           // ft, in, m
+	Code        string  `gorm:"uniqueIndex;not null" json:"Code"` // ft, in, m, kg, lb, each, dozen, coil
+	Name        string  `gorm:"not null" json:"Name"`             // Foot, Inch, Meter, Coil
+	Symbol      string  `json:"Symbol"`                           // ft, in, m, coil
 	DimensionID uint    `gorm:"not null;index" json:"DimensionID"`
 	Dimension   UnitDimension
 	Factor      float64 `gorm:"not null;default:1" json:"Factor"` // relative to dimension base unit
 	IsBase      bool    `gorm:"default:false" json:"IsBase"`
+	IsCustom    bool    `gorm:"default:false" json:"IsCustom"`
 }
 
 // ProductUnit defines a unit a specific product can be transacted in, together

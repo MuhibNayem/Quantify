@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
+	import { Button } from '$lib/components/ui/button';
 	import Kbd from '$lib/components/ui/kbd.svelte';
 	import {
 		CreditCard,
@@ -8,17 +9,35 @@
 		Wallet,
 		Receipt,
 		Check,
-		AlertTriangle
+		AlertTriangle,
+		Landmark,
+		Split,
+		Plus,
+		Trash2
 	} from 'lucide-svelte';
 	import { settings } from '$lib/stores/settings';
 	import { formatCurrency } from '$lib/utils';
 	import { t } from '$lib/i18n';
 
+	export type SplitLeg = {
+		method: 'cash' | 'card' | 'bkash' | 'bank' | 'credit' | 'advance';
+		amount: number;
+		reference: string;
+	};
+
+	type CustomerLike = {
+		ID: number;
+		loyalty?: { Points?: number };
+	} | null;
+
 	type Props = {
 		paymentMethod: string | null;
-		selectedCustomer: any | null;
+		selectedCustomer: CustomerLike;
 		pointsToRedeem: number;
 		dueDate: string;
+		totalAmount?: number;
+		customerAdvance?: number;
+		splitPayments?: SplitLeg[];
 		onSelectPayment: (method: string) => void;
 	};
 
@@ -27,8 +46,56 @@
 		selectedCustomer,
 		pointsToRedeem = $bindable(),
 		dueDate = $bindable(),
+		totalAmount = 0,
+		customerAdvance = 0,
+		splitPayments = $bindable<SplitLeg[]>([]),
 		onSelectPayment
 	}: Props = $props();
+
+	const round2 = (v: number) => Math.round(v * 100) / 100;
+
+	const splitEntered = $derived(
+		round2(splitPayments.reduce((acc, leg) => acc + (Number(leg.amount) || 0), 0))
+	);
+	const splitRemaining = $derived(round2(totalAmount - splitEntered));
+	const hasCreditLeg = $derived(
+		paymentMethod === 'CREDIT' ||
+			(paymentMethod === 'SPLIT' && splitPayments.some((l) => l.method === 'credit' && l.amount > 0))
+	);
+	const hasAdvanceLeg = $derived(
+		paymentMethod === 'ADVANCE' ||
+			(paymentMethod === 'SPLIT' && splitPayments.some((l) => l.method === 'advance' && l.amount > 0))
+	);
+	const splitAdvanceUsed = $derived(
+		round2(
+			splitPayments
+				.filter((l) => l.method === 'advance')
+				.reduce((acc, l) => acc + (Number(l.amount) || 0), 0)
+		)
+	);
+
+	function addSplitLeg(method: SplitLeg['method'] = 'cash', amount = 0) {
+		splitPayments = [...splitPayments, { method, amount: Math.max(0, round2(amount)), reference: '' }];
+	}
+
+	function removeSplitLeg(index: number) {
+		splitPayments = splitPayments.filter((_, i) => i !== index);
+	}
+
+	function fillRemainingWith(method: SplitLeg['method']) {
+		if (splitRemaining <= 0) return;
+		const existingIdx = splitPayments.findIndex((l) => l.method === method);
+		if (existingIdx >= 0) {
+			const updated = [...splitPayments];
+			updated[existingIdx] = {
+				...updated[existingIdx],
+				amount: round2((Number(updated[existingIdx].amount) || 0) + splitRemaining)
+			};
+			splitPayments = updated;
+			return;
+		}
+		addSplitLeg(method, splitRemaining);
+	}
 
 	const methods = $derived([
 		{
@@ -56,19 +123,35 @@
 			shortcut: 'F6'
 		},
 		{
+			id: 'BANK',
+			label: 'Bank',
+			icon: Landmark,
+			color: 'text-primary',
+			sub: 'Direct / IBFT',
+			shortcut: null
+		},
+		{
 			id: 'CREDIT',
 			label: $t('pos.payment.methods.credit'),
 			icon: Receipt,
 			color: 'text-warning',
-			sub: $t('pos.payment.sub.credit'),
+			sub: 'Due / Baki (AR)',
 			shortcut: null
 		},
 		{
-			id: 'OTHER',
-			label: $t('pos.payment.methods.other'),
+			id: 'ADVANCE',
+			label: 'Advance',
 			icon: Wallet,
-			color: 'text-warning',
-			sub: $t('pos.payment.sub.check_due'),
+			color: 'text-success',
+			sub: customerAdvance > 0 ? `Avail ${formatCurrency(customerAdvance)}` : 'Store credit',
+			shortcut: null
+		},
+		{
+			id: 'SPLIT',
+			label: 'Split Pay',
+			icon: Split,
+			color: 'text-info',
+			sub: 'Cash + Credit / bKash',
 			shortcut: null
 		}
 	]);
@@ -85,7 +168,7 @@
 	</div>
 	<div class="p-4">
 		<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-			{#each methods as method}
+			{#each methods as method (method.id)}
 				<button
 					type="button"
 					onclick={() => onSelectPayment(method.id)}
@@ -139,35 +222,125 @@
 			{/each}
 		</div>
 
-		<!-- Credit (unpaid) sale options -->
-		{#if paymentMethod === 'CREDIT'}
-			<div class="mt-4 border-t border-border/80 pt-4">
+		<!-- Split Payment Builder -->
+		{#if paymentMethod === 'SPLIT'}
+			<div class="mt-4 space-y-3 border-t border-border/80 pt-4">
+				<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+					<span class="font-semibold text-foreground">Split Payment Breakdown</span>
+					<div class="flex items-center gap-2">
+						<span class="num-mono text-muted-foreground">
+							Order: <strong>{formatCurrency(totalAmount)}</strong>
+						</span>
+						<span
+							class="num-mono font-semibold {Math.abs(splitRemaining) < 0.005
+								? 'text-success'
+								: 'text-warning'}"
+						>
+							Remaining: {formatCurrency(splitRemaining)}
+						</span>
+					</div>
+				</div>
+
+				<div class="space-y-2">
+					{#each splitPayments as leg, idx (idx)}
+						<div class="grid grid-cols-12 items-center gap-2">
+							<select
+								bind:value={leg.method}
+								class="glass-input col-span-4 h-9 rounded-lg px-2 text-xs"
+							>
+								<option value="cash">Cash</option>
+								<option value="bkash">bKash</option>
+								<option value="card">Card</option>
+								<option value="bank">Bank</option>
+								<option value="credit">Credit (Baki)</option>
+								<option value="advance">Advance ({formatCurrency(customerAdvance)})</option>
+							</select>
+							<input
+								type="number"
+								step="0.01"
+								min="0"
+								bind:value={leg.amount}
+								placeholder="Amount"
+								class="glass-input num-mono col-span-4 h-9 rounded-lg px-2 text-right text-xs"
+							/>
+							<input
+								type="text"
+								bind:value={leg.reference}
+								placeholder="Ref / Txn"
+								class="glass-input col-span-3 h-9 rounded-lg px-2 text-xs"
+							/>
+							<button
+								type="button"
+								onclick={() => removeSplitLeg(idx)}
+								disabled={splitPayments.length <= 1}
+								aria-label="Remove payment leg"
+								class="col-span-1 flex h-9 items-center justify-center rounded-lg text-muted-foreground hover:text-danger disabled:opacity-40"
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</button>
+						</div>
+					{/each}
+				</div>
+
+				<div class="flex flex-wrap items-center gap-2 pt-1">
+					<Button variant="outline" size="sm" onclick={() => addSplitLeg('cash', Math.max(0, splitRemaining))} class="h-8 gap-1 text-xs">
+						<Plus class="h-3.5 w-3.5" />
+						Add Tender
+					</Button>
+					{#if splitRemaining > 0}
+						<Button variant="outline" size="sm" onclick={() => fillRemainingWith('cash')} class="h-8 text-xs">
+							Fill Remaining Cash
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => fillRemainingWith('credit')} class="h-8 text-xs text-warning">
+							Put Remaining on Credit (Baki)
+						</Button>
+					{/if}
+				</div>
+			</div>
+		{/if}
+
+		<!-- Customer validation for credit / advance -->
+		{#if hasCreditLeg || hasAdvanceLeg}
+			<div class="mt-4 space-y-3 border-t border-border/80 pt-4">
 				{#if !selectedCustomer}
 					<div
 						class="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs"
 					>
 						<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-						<span class="font-medium text-foreground"
-							>{$t('pos.payment.credit.customer_required')}</span
-						>
+						<span class="font-medium text-foreground">
+							{$t('pos.payment.credit.customer_required')}
+						</span>
 					</div>
+				{:else if hasAdvanceLeg}
+					<div class="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+						<span class="text-muted-foreground">Customer Advance Credit Available:</span>
+						<span class="num-mono font-semibold text-success">{formatCurrency(customerAdvance)}</span>
+					</div>
+					{#if (paymentMethod === 'ADVANCE' && totalAmount > customerAdvance) || (paymentMethod === 'SPLIT' && splitAdvanceUsed > customerAdvance)}
+						<p class="text-xs font-medium text-danger">
+							Advance amount exceeds customer available balance ({formatCurrency(customerAdvance)}).
+						</p>
+					{/if}
 				{/if}
 
-				<div class="mt-3 flex items-center justify-between gap-3">
-					<Label class="text-xs font-medium text-muted-foreground">
-						{$t('pos.payment.credit.due_date')}
-					</Label>
-					<input
-						type="date"
-						bind:value={dueDate}
-						class="glass-input num-mono h-9 rounded-lg px-2 text-right text-sm"
-					/>
-				</div>
+				{#if hasCreditLeg}
+					<div class="flex items-center justify-between gap-3">
+						<Label class="text-xs font-medium text-muted-foreground">
+							{$t('pos.payment.credit.due_date')}
+						</Label>
+						<input
+							type="date"
+							bind:value={dueDate}
+							class="glass-input num-mono h-9 rounded-lg px-2 text-right text-sm"
+						/>
+					</div>
+				{/if}
 			</div>
 		{/if}
 
 		<!-- Loyalty Redemption -->
-		{#if selectedCustomer && selectedCustomer.loyalty && selectedCustomer.loyalty.Points > 0}
+		{#if selectedCustomer && (selectedCustomer.loyalty?.Points ?? 0) > 0}
+			{@const loyaltyPoints = selectedCustomer.loyalty?.Points ?? 0}
 			<div class="mt-4 border-t border-border/80 pt-4">
 				<div class="flex items-center justify-between gap-2">
 					<Label class="text-xs font-medium text-muted-foreground"
@@ -175,9 +348,9 @@
 					>
 					<span class="text-xs font-medium text-success">
 						{$t('pos.loyalty.available', {
-							points: selectedCustomer.loyalty.Points,
+							points: loyaltyPoints,
 							value: formatCurrency(
-								selectedCustomer.loyalty.Points * ($settings.loyalty_points_redemption_rate || 0.01)
+								loyaltyPoints * ($settings.loyalty_points_redemption_rate || 0.01)
 							)
 						})}
 					</span>
@@ -186,7 +359,7 @@
 					<input
 						type="number"
 						min="0"
-						max={selectedCustomer.loyalty.Points}
+						max={loyaltyPoints}
 						bind:value={pointsToRedeem}
 						class="glass-input num-mono h-9 w-24 rounded-lg px-2 text-right text-sm"
 					/>
@@ -200,7 +373,7 @@
 						</span>
 					{/if}
 				</div>
-				{#if pointsToRedeem > selectedCustomer.loyalty.Points}
+				{#if pointsToRedeem > loyaltyPoints}
 					<p class="mt-1 text-[0.65rem] text-danger">{$t('pos.loyalty.error_exceed')}</p>
 				{/if}
 			</div>

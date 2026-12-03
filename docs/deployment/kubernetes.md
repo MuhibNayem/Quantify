@@ -57,6 +57,31 @@ Verify:
 kubectl get pods -n quantify -l app.kubernetes.io/instance=quantify-infrastructure
 ```
 
+### 2.1 Deploy identity (Keycloak)
+
+The infrastructure chart creates the `keycloak` database and role on first
+initialization. Use the same password for
+`deploy/helm/quantify-identity/values.yaml` `secrets.dbPassword`, or point
+`keycloak.db.host` at an external PostgreSQL with the database pre-created.
+
+```bash
+helm upgrade --install quantify-identity deploy/helm/quantify-identity \
+  --namespace quantify \
+  --values deploy/helm/quantify-identity/values-dev.yaml \
+  --wait --timeout 15m
+```
+
+The post-install bootstrap Job sets client secrets, enables the backend direct
+grant, disables hosted registration/reset, and assigns service-account roles.
+The public ingress exposes only `/realms`, `/resources`, and `/health`; the admin
+console is not routed. Verify:
+
+```bash
+curl -fsS https://auth.quantify.local/realms/quantify/.well-known/openid-configuration
+curl -fsS https://auth.quantify.local/realms/quantify/protocol/openid-connect/certs
+kubectl -n quantify port-forward svc/quantify-identity 8080:8080
+```
+
 ---
 
 ## 3. Deploy backend

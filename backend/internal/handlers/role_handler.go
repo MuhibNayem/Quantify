@@ -11,10 +11,28 @@ import (
 
 type RoleHandler struct {
 	service services.RoleService
+	sync    *services.RoleSyncService
 }
 
 func NewRoleHandler(service services.RoleService) *RoleHandler {
 	return &RoleHandler{service: service}
+}
+
+func (h *RoleHandler) WithRoleSync(sync *services.RoleSyncService) *RoleHandler {
+	h.sync = sync
+	return h
+}
+
+func (h *RoleHandler) reconcile(c *gin.Context) error {
+	if h.sync == nil || !h.sync.Enabled() {
+		return nil
+	}
+	_, err := h.sync.SyncAll(c.Request.Context())
+	return err
+}
+
+func (h *RoleHandler) syncError(c *gin.Context, err error) {
+	c.Error(errors.NewAppError("Role saved locally but Keycloak synchronization failed: "+err.Error(), http.StatusBadGateway, err))
 }
 
 // ListRoles godoc
@@ -57,6 +75,10 @@ func (h *RoleHandler) CreateRole(c *gin.Context) {
 		c.Error(errors.NewAppError("Failed to create role", http.StatusBadRequest, err))
 		return
 	}
+	if err := h.reconcile(c); err != nil {
+		h.syncError(c, err)
+		return
+	}
 	c.JSON(http.StatusCreated, role)
 }
 
@@ -86,6 +108,10 @@ func (h *RoleHandler) UpdateRole(c *gin.Context) {
 		c.Error(errors.NewAppError("Failed to update role", http.StatusBadRequest, err))
 		return
 	}
+	if err := h.reconcile(c); err != nil {
+		h.syncError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, role)
 }
 
@@ -100,6 +126,10 @@ func (h *RoleHandler) DeleteRole(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	if err := h.service.DeleteRole(uint(id)); err != nil {
 		c.Error(errors.NewAppError("Failed to delete role", http.StatusBadRequest, err))
+		return
+	}
+	if err := h.reconcile(c); err != nil {
+		h.syncError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -152,5 +182,48 @@ func (h *RoleHandler) UpdateRolePermissions(c *gin.Context) {
 		c.Error(errors.NewAppError("Failed to update permissions", http.StatusBadRequest, err))
 		return
 	}
+	if err := h.reconcile(c); err != nil {
+		h.syncError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+// SyncRoles godoc
+// @Summary Reconcile all local roles and permissions into Keycloak
+// @Tags roles
+// @Security BearerAuth
+// @Success 200 {object} services.RoleSyncResult
+// @Failure 502 {object} map[string]interface{} "Keycloak synchronization failed"
+// @Router /roles/sync [post]
+func (h *RoleHandler) SyncRoles(c *gin.Context) {
+	if h.sync == nil || !h.sync.Enabled() {
+		c.Error(errors.NewAppError("Keycloak role synchronization is not configured", http.StatusServiceUnavailable, services.ErrRoleSyncDisabled))
+		return
+	}
+	result, err := h.sync.SyncAll(c.Request.Context())
+	if err != nil {
+		c.Error(errors.NewAppError("Role synchronization failed: "+err.Error(), http.StatusBadGateway, err))
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// RoleSyncStatus godoc
+// @Summary Report local-to-Keycloak role drift
+// @Tags roles
+// @Security BearerAuth
+// @Success 200 {object} services.RoleSyncValidation
+// @Router /roles/sync/status [get]
+func (h *RoleHandler) RoleSyncStatus(c *gin.Context) {
+	if h.sync == nil || !h.sync.Enabled() {
+		c.JSON(http.StatusOK, gin.H{"enabled": false, "inSync": false})
+		return
+	}
+	validation, err := h.sync.Validate(c.Request.Context())
+	if err != nil {
+		c.Error(errors.NewAppError("Role validation failed: "+err.Error(), http.StatusBadGateway, err))
+		return
+	}
+	c.JSON(http.StatusOK, validation)
 }

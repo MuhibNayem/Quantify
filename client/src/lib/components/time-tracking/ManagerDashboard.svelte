@@ -139,7 +139,9 @@
 				></div>
 			</div>
 			<p class="num-mono mt-2 text-xs text-muted-foreground">
-				{$t('time_tracking.manager.stats.weekly_target_percent', { percent: teamStats.progress })}
+				{$t('time_tracking.manager.stats.weekly_target_percent', {
+					percent: Number(teamStats.progress.toFixed(1))
+				})}
 			</p>
 		</section>
 
@@ -148,7 +150,9 @@
 				<Users size={16} />
 				<span class="text-xs font-medium">{$t('time_tracking.manager.stats.active_members')}</span>
 			</div>
-			<p class="kpi-num mt-2 text-2xl text-foreground">{teamStats.activeMembers}/5</p>
+			<p class="kpi-num mt-2 text-2xl text-foreground">
+				{teamStats.activeMembers}/{teamMembers.length}
+			</p>
 			<p class="mt-2 text-xs text-muted-foreground">{$t('time_tracking.manager.stats.working')}</p>
 		</section>
 
@@ -185,7 +189,11 @@
 						</div>
 						<div class="min-w-0">
 							<p class="truncate text-sm font-semibold text-foreground">{member.name}</p>
-							<p class="truncate text-xs text-muted-foreground">{member.role}</p>
+							<p class="truncate text-xs text-muted-foreground">
+								{typeof member.role === 'string'
+									? member.role
+									: member.role?.Name || member.role?.name || 'Staff'}
+							</p>
 						</div>
 					</div>
 					<div class="flex shrink-0 items-center gap-3">

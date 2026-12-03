@@ -33,6 +33,7 @@
 		side = 'right',
 		portalProps,
 		children,
+		onInteractOutside,
 		...restProps
 	}: WithoutChildrenOrChild<SheetPrimitive.ContentProps> & {
 		portalProps?: SheetPrimitive.PortalProps;
@@ -46,6 +47,14 @@
 	<SheetPrimitive.Content
 		bind:ref
 		data-slot="sheet-content"
+		onInteractOutside={(e) => {
+			const target = e.target as Element | null;
+			if (target?.closest?.('[data-select-menu]')) {
+				e.preventDefault();
+				return;
+			}
+			onInteractOutside?.(e);
+		}}
 		class={cn(sheetVariants({ side }), className)}
 		{...restProps}
 	>

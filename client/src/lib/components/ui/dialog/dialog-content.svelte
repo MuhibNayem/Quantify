@@ -13,6 +13,7 @@
 		portalProps,
 		children,
 		showCloseButton = true,
+		onInteractOutside,
 		...restProps
 	}: WithoutChildrenOrChild<DialogPrimitive.ContentProps> & {
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof DialogPortal>>;
@@ -26,6 +27,14 @@
 	<DialogPrimitive.Content
 		bind:ref
 		data-slot="dialog-content"
+		onInteractOutside={(e) => {
+			const target = e.target as Element | null;
+			if (target?.closest?.('[data-select-menu]')) {
+				e.preventDefault();
+				return;
+			}
+			onInteractOutside?.(e);
+		}}
 		class={cn(
 			'glass-float data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed start-[50%] top-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 p-6 duration-200 outline-none sm:max-w-lg',
 			className

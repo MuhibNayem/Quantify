@@ -75,58 +75,59 @@
 		--popover-foreground: 222 34% 15%;
 
 		/* Calm system blue — the single primary action color. */
-		--primary: 218 76% 52%;
+		/* Saturated periwinkle-indigo — Material primary with crisp contrast */
+		--primary: 234 78% 58%;
 		--primary-foreground: 0 0% 100%;
 
-		--secondary: 214 40% 96%;
+		--secondary: 218 42% 96%;
 		--secondary-foreground: 222 32% 22%;
 
-		/* Pale sage — supportive, never loud. */
-		--accent: 170 38% 94%;
-		--accent-foreground: 172 55% 24%;
+		/* Pale sage-teal accent */
+		--accent: 168 44% 93%;
+		--accent-foreground: 172 58% 24%;
 
-		--muted: 214 32% 96%;
+		--muted: 216 34% 96%;
 		--muted-foreground: 215 16% 45%;
 
 		--destructive: 0 68% 53%;
 		--destructive-foreground: 0 0% 100%;
 
-		--border: 214 30% 90%;
-		--input: 214 30% 88%;
-		--ring: 218 76% 52%;
+		--border: 220 28% 90%;
+		--input: 220 28% 87%;
+		--ring: 234 78% 58%;
 
 		--success: 160 58% 34%;
 		--warning: 35 88% 42%;
 		--danger: 0 68% 52%;
-		--info: 205 75% 44%;
+		--info: 202 80% 46%;
 
 		--radius: 0.875rem;
 
-		/* Cool, low-contrast elevation. */
+		/* Material elevation tokens */
 		--shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.05);
-		--shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 4px 12px -2px rgb(15 23 42 / 0.06);
-		--shadow-md: 0 2px 4px -2px rgb(15 23 42 / 0.05), 0 14px 32px -10px rgb(15 23 42 / 0.11);
-		--shadow-lg: 0 8px 40px -12px rgb(15 23 42 / 0.16), 0 2px 8px -2px rgb(15 23 42 / 0.05);
+		--shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 4px 14px -2px rgb(15 23 42 / 0.06);
+		--shadow-md: 0 2px 6px -2px rgb(15 23 42 / 0.05), 0 14px 32px -10px rgb(15 23 42 / 0.11);
+		--shadow-lg: 0 10px 42px -12px rgb(15 23 42 / 0.16), 0 2px 8px -2px rgb(15 23 42 / 0.05);
 		--shadow-xl: 0 24px 64px -20px rgb(15 23 42 / 0.2);
 
-		/* Apple-style material details: a top specular sheen and a
-		   hairline inner highlight that make flat white feel physical. */
-		--surface-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.35));
-		--surface-inset: inset 0 1px 0 0 rgb(255 255 255 / 0.9);
-		--chrome-bg: rgb(255 255 255 / 0.68);
-		--chrome-border: rgb(15 23 42 / 0.08);
-		--float-bg: rgb(255 255 255 / 0.82);
-		--float-shadow: 0 24px 64px -16px rgb(15 23 42 / 0.22), 0 2px 8px -2px rgb(15 23 42 / 0.06);
+		/* Translucent glass layers with specular top edge & high-legibility frosted fill */
+		--surface-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.42));
+		--surface-inset: inset 0 1px 0 0 rgb(255 255 255 / 0.92);
+		--chrome-bg: rgb(255 255 255 / 0.86);
+		--chrome-border: rgb(15 23 42 / 0.09);
+		--float-bg: linear-gradient(180deg, rgb(255 255 255 / 0.97) 0%, hsl(224 45% 98% / 0.95) 100%);
+		--float-border: hsl(224 28% 82% / 0.92);
+		--float-shadow: 0 24px 64px -16px rgb(15 23 42 / 0.22), 0 4px 12px -2px rgb(15 23 42 / 0.08);
 
-		/* Whitish ambient wash used by the app canvas. */
+		/* Harmonious soothing HSL ambient mesh */
 		--gradient-mesh:
-			radial-gradient(1200px 700px at 8% -12%, hsl(218 90% 95% / 0.75), transparent 62%),
-			radial-gradient(1000px 620px at 100% 0%, hsl(168 48% 94% / 0.5), transparent 58%),
-			radial-gradient(900px 700px at 50% 112%, hsl(214 80% 97% / 0.65), transparent 62%);
+			radial-gradient(1100px 680px at 6% -10%, hsl(234 90% 91% / 0.78), transparent 60%),
+			radial-gradient(960px 620px at 96% 2%, hsl(172 68% 89% / 0.62), transparent 56%),
+			radial-gradient(900px 680px at 48% 110%, hsl(204 88% 92% / 0.68), transparent 62%);
 
-		--gradient-primary: linear-gradient(180deg, #3d7bf5 0%, #2f6ae0 100%);
-		--gradient-hero: linear-gradient(120deg, #1f5fd8 0%, #4a86f7 52%, #4aa89a 100%);
-		--gradient-calm: linear-gradient(135deg, #f2f7ff 0%, #fbfdff 45%, #f1faf6 100%);
+		--gradient-primary: linear-gradient(135deg, hsl(236 82% 62%) 0%, hsl(212 86% 54%) 100%);
+		--gradient-hero: linear-gradient(120deg, hsl(234 78% 50%) 0%, hsl(198 84% 48%) 54%, hsl(168 68% 42%) 100%);
+		--gradient-calm: linear-gradient(135deg, hsl(228 85% 97%) 0%, hsl(210 60% 99%) 48%, hsl(166 56% 96%) 100%);
 
 		/* Legacy names kept so older markup keeps rendering. */
 		--gradient-clay: var(--gradient-primary);
@@ -188,20 +189,21 @@
 		--shadow-lg: 0 8px 44px -12px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
 		--shadow-xl: 0 24px 64px -20px rgb(0 0 0 / 0.7);
 
-		--surface-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.012));
-		--surface-inset: inset 0 1px 0 0 rgb(255 255 255 / 0.07);
-		--chrome-bg: rgb(13 19 32 / 0.62);
-		--chrome-border: rgb(255 255 255 / 0.08);
-		--float-bg: rgb(20 28 44 / 0.84);
-		--float-shadow: 0 28px 72px -18px rgb(0 0 0 / 0.7), 0 2px 8px -2px rgb(0 0 0 / 0.5);
+		--surface-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.065), rgb(255 255 255 / 0.015));
+		--surface-inset: inset 0 1px 0 0 rgb(255 255 255 / 0.09);
+		--chrome-bg: hsl(224 32% 10% / 0.86);
+		--chrome-border: rgb(255 255 255 / 0.09);
+		--float-bg: linear-gradient(180deg, hsl(224 28% 15% / 0.97) 0%, hsl(224 30% 12% / 0.96) 100%);
+		--float-border: hsl(220 26% 32% / 0.82);
+		--float-shadow: 0 28px 72px -18px rgb(0 0 0 / 0.72), 0 4px 12px -2px rgb(0 0 0 / 0.52);
 
 		--gradient-mesh:
-			radial-gradient(1200px 700px at 8% -12%, hsl(224 80% 30% / 0.35), transparent 62%),
-			radial-gradient(1000px 620px at 100% 0%, hsl(168 50% 24% / 0.28), transparent 58%),
-			radial-gradient(900px 700px at 50% 112%, hsl(214 60% 26% / 0.3), transparent 62%);
+			radial-gradient(1100px 680px at 8% -12%, hsl(234 74% 34% / 0.36), transparent 60%),
+			radial-gradient(960px 620px at 100% 0%, hsl(172 56% 24% / 0.28), transparent 58%),
+			radial-gradient(900px 680px at 50% 112%, hsl(210 64% 26% / 0.3), transparent 62%);
 
-		--gradient-primary: linear-gradient(180deg, #5b9cff 0%, #3d7bf5 100%);
-		--gradient-hero: linear-gradient(120deg, #8dc0ff 0%, #a9d0ff 48%, #7fd0bd 100%);
+		--gradient-primary: linear-gradient(135deg, hsl(232 88% 68%) 0%, hsl(210 90% 58%) 100%);
+		--gradient-hero: linear-gradient(120deg, hsl(228 95% 76%) 0%, hsl(198 90% 74%) 50%, hsl(166 64% 66%) 100%);
 		--gradient-calm: linear-gradient(135deg, #16203a 0%, #101827 45%, #0f2420 100%);
 		--gradient-sand: linear-gradient(135deg, #1a2233 0%, #111827 100%);
 		--gradient-rose: linear-gradient(135deg, #12261f 0%, #0f1f1a 100%);
@@ -288,10 +290,12 @@
 		font-weight: 600;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
+		text-decoration-line: none;
+		text-decoration: none;
 		color: hsl(var(--muted-foreground));
 	}
 
-	/* Native controls inherit the system. */
+	/* Native controls inherit the system, with progressive customizable select animation. */
 	select {
 		width: 100%;
 		appearance: none;
@@ -317,6 +321,61 @@
 	select:focus {
 		border-color: hsl(var(--primary));
 		box-shadow: 0 0 0 3px hsl(var(--ring) / 0.14);
+	}
+
+	@supports (appearance: base-select) {
+		select,
+		::picker(select) {
+			appearance: base-select;
+		}
+		select {
+			background-image: none;
+			padding-right: 0.875rem;
+		}
+		select::picker-icon {
+			color: hsl(var(--muted-foreground));
+			transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+		select:open::picker-icon {
+			transform: rotate(180deg);
+			color: hsl(var(--primary));
+		}
+		::picker(select) {
+			margin-top: 0.375rem;
+			border-radius: var(--radius);
+			border: 1px solid hsl(var(--border));
+			background: var(--float-bg);
+			backdrop-filter: blur(28px) saturate(185%);
+			box-shadow: var(--float-shadow);
+			padding: 0.35rem;
+			opacity: 0;
+			transform: translateY(-6px) scale(0.97);
+			transition:
+				opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+				transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+				display 0.18s,
+				overlay 0.18s;
+			transition-behavior: allow-discrete;
+		}
+		::picker(select):popover-open {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+			@starting-style {
+				opacity: 0;
+				transform: translateY(-6px) scale(0.97);
+			}
+		}
+		select option {
+			border-radius: calc(var(--radius) - 6px);
+			padding: 0.45rem 0.65rem;
+			font-size: 0.875rem;
+			transition: background-color 0.12s ease;
+		}
+		select option:checked {
+			background: hsl(var(--primary) / 0.12);
+			color: hsl(var(--primary));
+			font-weight: 500;
+		}
 	}
 
 	::-webkit-scrollbar {
@@ -361,22 +420,37 @@
 	/* Floating layers: menus, popovers, dialogs, command palette. */
 	.glass-float {
 		background: var(--float-bg);
-		backdrop-filter: blur(30px) saturate(190%);
-		-webkit-backdrop-filter: blur(30px) saturate(190%);
-		border: 1px solid var(--chrome-border);
+		backdrop-filter: blur(28px) saturate(185%);
+		-webkit-backdrop-filter: blur(28px) saturate(185%);
+		border: 1px solid var(--float-border);
 		border-radius: var(--radius-lg, 14px);
 		box-shadow: var(--surface-inset), var(--float-shadow);
 	}
 
-	/* Content panels: porcelain, not glass. */
+	/* Unified frosted glass panels over ambient gradient mesh */
 	.glass,
 	.liquid-panel,
 	.panel {
-		background-image: var(--surface-sheen);
-		background-color: hsl(var(--card));
-		border: 1px solid hsl(var(--border) / 0.85);
+		background: linear-gradient(
+			180deg,
+			rgb(255 255 255 / 0.86) 0%,
+			hsl(224 45% 99% / 0.74) 100%
+		);
+		backdrop-filter: blur(18px) saturate(160%);
+		-webkit-backdrop-filter: blur(18px) saturate(160%);
+		border: 1px solid hsl(224 30% 88% / 0.85);
 		border-radius: var(--radius);
 		box-shadow: var(--surface-inset), var(--shadow-sm);
+	}
+	.dark .glass,
+	.dark .liquid-panel,
+	.dark .panel {
+		background: linear-gradient(
+			180deg,
+			hsl(224 28% 13% / 0.84) 0%,
+			hsl(224 28% 10% / 0.74) 100%
+		);
+		border-color: hsl(220 22% 24% / 0.72);
 	}
 
 	.glass-soft {
@@ -489,6 +563,9 @@
 	}
 
 	@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+		.glass,
+		.liquid-panel,
+		.panel,
 		.glass-chrome,
 		.glass-float,
 		.glass-pill {
@@ -498,6 +575,9 @@
 		}
 	}
 	@media (prefers-reduced-transparency: reduce) {
+		.glass,
+		.liquid-panel,
+		.panel,
 		.glass-chrome,
 		.glass-float,
 		.glass-pill {
@@ -607,6 +687,46 @@
 		outline: none;
 		border-color: hsl(var(--primary));
 		box-shadow: 0 0 0 4px hsl(var(--ring) / 0.14);
+	}
+
+	/* Post-interaction validation feedback without premature :invalid noise */
+	:is(.glass-input, .glass-textarea):is(:user-invalid, .user-invalid-fallback) {
+		border-color: hsl(var(--danger) / 0.75);
+		box-shadow: 0 0 0 3px hsl(var(--danger) / 0.12);
+	}
+
+	.form-section {
+		border-radius: 0.875rem;
+		border: 1px solid hsl(var(--border) / 0.72);
+		background: hsl(var(--muted) / 0.28);
+		padding: 1rem 1.125rem;
+	}
+
+	.form-legend {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding-inline: 0.35rem;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.12em;
+		color: hsl(var(--muted-foreground));
+	}
+
+	.field-label {
+		display: block;
+		margin-bottom: 0.35rem;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: hsl(var(--foreground) / 0.9);
+	}
+
+	.field-hint {
+		margin-top: 0.3rem;
+		font-size: 0.6875rem;
+		line-height: 1.4;
+		color: hsl(var(--muted-foreground));
 	}
 
 	/* ── BADGES ── */
@@ -851,7 +971,7 @@
 	}
 	to {
 		opacity: 1;
-		transform: translateY(0);
+		transform: none;
 	}
 }
 [data-animate='fade-up'] {
@@ -863,6 +983,13 @@
 	opacity: 0;
 	animation: fadeIn 0.7s ease-out forwards;
 }
+@layer utilities {
+	.overline {
+		text-decoration-line: none !important;
+		text-decoration: none !important;
+	}
+}
+
 @keyframes fadeIn {
 	from {
 		opacity: 0;
@@ -870,6 +997,81 @@
 	to {
 		opacity: 1;
 	}
+}
+
+@keyframes floatMenuIn {
+	from {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.975);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes dialogPanelIn {
+	from {
+		opacity: 0;
+		transform: scale(0.96) translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1) translateY(0);
+	}
+}
+
+@keyframes sheetSlideInRight {
+	from {
+		opacity: 0;
+		transform: translateX(18px);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+
+[data-select-menu] {
+	animation: floatMenuIn 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	transform-origin: top center;
+}
+
+[data-select-menu][data-placement='top'] {
+	transform-origin: bottom center;
+}
+
+[data-slot='popover-content'][data-state='open'],
+[data-slot='dropdown-menu-content'][data-state='open'] {
+	animation: floatMenuIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-slot='dialog-content'][data-state='open'] {
+	animation: dialogPanelIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-slot='dialog-content'] {
+	background: hsl(var(--card) / 0.985);
+	overscroll-behavior: contain;
+}
+
+[data-slot='sheet-content'] {
+	overscroll-behavior: contain;
+}
+
+[data-slot='dialog-overlay'],
+[data-slot='sheet-overlay'] {
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+
+[data-slot='dialog-overlay'][data-state='open'],
+[data-slot='sheet-overlay'][data-state='open'] {
+	animation: fadeIn 0.18s ease-out;
+}
+
+[data-slot='sheet-content'][data-state='open'] {
+	animation: sheetSlideInRight 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .grid-cols-24 {
@@ -893,7 +1095,14 @@
 
 @media (prefers-reduced-motion: reduce) {
 	[data-animate='fade-up'],
-	[data-animate='fade-in'] {
+	[data-animate='fade-in'],
+	[data-select-menu],
+	[data-slot='popover-content'],
+	[data-slot='dropdown-menu-content'],
+	[data-slot='dialog-content'],
+	[data-slot='dialog-overlay'],
+	[data-slot='sheet-content'],
+	[data-slot='sheet-overlay'] {
 		animation: none;
 		opacity: 1;
 		transform: none;

@@ -3,8 +3,10 @@ export default {
 		login: {
 			title: 'Welcome Back',
 			subtitle: 'Sign in to access your dashboard',
-			username: 'Username',
-			usernamePlaceholder: 'Enter your username',
+			username: 'Email or username',
+			usernamePlaceholder: 'you@company.com',
+			identifier: 'Email or username',
+			identifierPlaceholder: 'you@company.com',
 			password: 'Password',
 			passwordPlaceholder: '••••••••',
 			submit: 'Sign In',
@@ -14,7 +16,7 @@ export default {
 			register: 'Create one here',
 			heroTitle: 'Orchestrate Your Business',
 			heroSubtitle: 'Seamlessly connect inventory, POS, and supply chain in one fluid system.',
-			securedBy: 'Secured by Industry Standard Text Encryption',
+			securedBy: 'Enterprise SSO & encrypted sessions',
 			success: 'Login successful!',
 			successDesc: 'Welcome back to your workspace.',
 			failed: 'Login Failed'
@@ -34,7 +36,8 @@ export default {
 			roles: {
 				admin: 'Administrator',
 				manager: 'Manager',
-				staff: 'Staff Member'
+				staff: 'Staff Member',
+				customer: 'Customer'
 			},
 			firstName: 'First Name',
 			firstNamePlaceholder: 'John',
@@ -54,11 +57,47 @@ export default {
 			signIn: 'Sign in here',
 			heroTitle: 'Accelerate Your Growth',
 			heroSubtitle: 'Join the platform that turns data into actionable insights for millions.',
-			success: 'Registration successful! Please log in.',
+			success: 'Check your inbox to finish registration.',
 			failed: 'Registration Failed',
 			fillAllFields: 'Please fill in all fields',
 			passwordMismatch: 'Passwords do not match',
-			weakPassword: 'Please choose a stronger password'
+			weakPassword: 'Password must be at least 12 characters'
+		},
+		forgot: {
+			title: 'Reset your password',
+			subtitle: 'Enter the email on your account and we will send a secure reset link.',
+			email: 'Email address',
+			emailPlaceholder: 'you@company.com',
+			submit: 'Send reset link',
+			submitting: 'Sending…',
+			successTitle: 'Check your inbox',
+			successBody: 'If an account exists for that address, a reset link is on its way. The link expires in 15 minutes.',
+			back: 'Back to sign in'
+		},
+		reset: {
+			title: 'Choose a new password',
+			subtitle: 'Your new password must be at least 12 characters and different from your email or username.',
+			password: 'New password',
+			confirmPassword: 'Confirm new password',
+			submit: 'Update password',
+			submitting: 'Updating…',
+			success: 'Password updated',
+			successBody: 'Sign in with your new password.',
+			invalid: 'This reset link is invalid or has expired.',
+			back: 'Back to sign in'
+		},
+		mfa: {
+			title: 'Two-step verification',
+			subtitle: 'Enter the 6-digit code from your authenticator app.',
+			code: 'Authentication code',
+			codePlaceholder: '000000',
+			submit: 'Verify and sign in',
+			submitting: 'Verifying…',
+			recovery: 'Use a recovery code',
+			useAuthenticator: 'Use authenticator code',
+			back: 'Back to sign in',
+			expired: 'Your sign-in challenge expired. Please sign in again.',
+			invalid: 'That code is not valid. Try again.'
 		}
 	},
 	common: {
@@ -1100,6 +1139,7 @@ export default {
 			description: 'Review totals and payment before confirming the sale.',
 			subtotal: 'Subtotal',
 			manual_discount: 'Manual Discount',
+			loyalty_discount: 'Loyalty Points',
 			tax: 'Tax ({rate}%)',
 			total: 'Total',
 			payment: 'Payment:',

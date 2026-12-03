@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import '../app.css';
 	import { ModeWatcher } from 'mode-watcher';
 	import { Toaster } from '$lib/components/ui/sonner';
@@ -11,19 +11,54 @@
 	import { page } from '$app/stores';
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
+	import { navSections } from '$lib/constants/navigation';
 
 	const { data, children } = $props<{
 		data: { user: { Username?: string; Role?: string } | null };
 		children?: Snippet;
 	}>();
 
-	const publicRoutes = ['/login', '/register'];
+	onMount(() => {
+		if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
+			navigator.serviceWorker.register('/sw.js').catch((error) => {
+				console.error('Service worker registration failed', error);
+			});
+		}
+	});
+
+	const publicRoutes = ['/login', '/register', '/forgot-password', '/reset-password', '/mfa'];
 	let sidebarOpen = $state(false);
 	let paletteOpen = $state(false);
 	let onboardingOpen = $state(false);
 	let onboardingRef = $state<Onboarding | null>(null);
 	const isPublicRoute = $derived(publicRoutes.includes($page.url.pathname));
 	const authState = $derived($auth);
+
+	const extraTitles: Record<string, string> = {
+		'/login': 'Sign In',
+		'/register': 'Create Account',
+		'/forgot-password': 'Forgot Password',
+		'/reset-password': 'Reset Password',
+		'/mfa': 'Two-Factor Verification',
+		'/returns': 'Returns',
+		'/products': 'Product Details',
+		'/purchase-orders': 'Purchase Orders'
+	};
+
+	const pageTitle = $derived.by(() => {
+		const pathname = $page.url.pathname;
+		const brandName =
+			$settings.business_name && $settings.business_name !== 'Quantify Business'
+				? $settings.business_name
+				: 'Quantify';
+		const navMatch = navSections
+			.flatMap((s) => s.items)
+			.find((item) => (item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)));
+		if (navMatch) return `${navMatch.label} — ${brandName}`;
+		const extraKey = Object.keys(extraTitles).find((k) => pathname.startsWith(k));
+		if (extraKey) return `${extraTitles[extraKey]} — ${brandName}`;
+		return brandName;
+	});
 
 	function isTyping(el: EventTarget | null): boolean {
 		return el instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
@@ -59,6 +94,10 @@
 	});
 </script>
 
+<svelte:head>
+	<title>{pageTitle}</title>
+</svelte:head>
+
 <ModeWatcher />
 <OfflineBanner />
 <svelte:window onkeydown={handleGlobalKeydown} />
@@ -85,7 +124,10 @@
 
 		<!-- Main Section (scrolls independently) -->
 		<div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-			<Topbar user={authState.user ?? data?.user} />
+			<Topbar
+				user={authState.user ?? data?.user}
+				onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+			/>
 
 			<main
 				id="main-content"

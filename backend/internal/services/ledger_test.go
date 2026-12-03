@@ -17,7 +17,7 @@ func setupLedgerTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&domain.Account{}, &domain.JournalEntry{}, &domain.JournalLine{}); err != nil {
+	if err := db.AutoMigrate(&domain.Account{}, &domain.JournalEntry{}, &domain.JournalLine{}, &domain.AccountingPeriod{}, &domain.AuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	// Seed minimal chart of accounts.

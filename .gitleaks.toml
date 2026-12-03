@@ -1,0 +1,20 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Examples, generated artifacts, tests, and local output"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)\.env\.[^/]+\.example$''',
+  '''(^|/)docs/''',
+  '''(^|/)backend/api/''',
+  '''(^|/)deploy/helm/.*/values-dev\.yaml$''',
+  '''(^|/)backend/internal/.*_test\.go$''',
+  '''(^|/)client/node_modules/''',
+  '''(^|/)client/\.svelte-kit/''',
+  '''(^|/)client/build/''',
+  '''(^|/)output/''',
+  '''(^|/)videos/''',
+  '''(^|/)\.commandcode/''',
+  '''(^|/)\.playwright-cli/''',
+]

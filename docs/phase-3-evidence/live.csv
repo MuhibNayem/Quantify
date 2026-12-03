@@ -1,0 +1,9 @@
+user_id,username,email,role,active,status,keycloak_sub,detail
+1,phase3-admin,phase3-admin@example.test,Admin,true,created,640a011e-ecec-4edc-9b5b-2cad756e4c8e,created without a password; app-owned reset required; app_reset_requested
+2,phase3-staff,phase3-staff@example.test,Staff,true,created,ec3c8833-6f76-4f69-a2c4-ddc67aeb10ae,created without a password; app-owned reset required; app_reset_requested
+3,phase3-customer,phase3-customer@example.test,Customer,true,created,1d8e6ca7-7807-4170-b4d4-b210f463e441,created without a password; app-owned reset required; app_reset_requested
+4,phase3-linked,phase3-linked@example.test,Staff,true,linked,b2382564-69b6-4be9-8609-a8db6dc16905,linked existing Keycloak user; existing password invalidated; app-owned reset required; app_reset_requested
+5,phase3-missing-email,,Staff,false,missing_email,,user has no email address
+6,phase3-invalid-email,not-an-email,Staff,false,invalid_email,,email address is not a single valid mailbox
+7,phase3-custom-role,phase3-custom@example.test,Custom,false,unsupported_role,,local role cannot be mapped to a Keycloak realm role
+8,ai-agent,ai-agent@quantify.com,Admin,true,skipped_ai_phase4,,AI service account is deferred to Phase 4

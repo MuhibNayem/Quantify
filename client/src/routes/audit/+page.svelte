@@ -213,7 +213,7 @@
 	}
 </script>
 
-<div class="min-h-screen bg-background p-6 lg:p-8">
+<div class="w-full py-2">
 	<div class="mx-auto max-w-7xl space-y-6">
 		<header class="page-header">
 			<div class="min-w-0">
@@ -231,48 +231,50 @@
 			</Button>
 		</header>
 
-		<div class="panel flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
-			<div class="w-full lg:w-52">
-				<div class="select-wrapper">
-					<select bind:value={actionFilter} class="h-10">
-						{#each actionOptions as opt}
-							<option value={opt.value}>{opt.label}</option>
-						{/each}
-					</select>
-				</div>
+		<div class="panel grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
+			<div>
+				<span class="overline mb-1.5 block">Action</span>
+				<select bind:value={actionFilter} class="glass-input h-10 w-full px-3 text-sm">
+					{#each actionOptions as opt}
+						<option value={opt.value}>{opt.label}</option>
+					{/each}
+				</select>
 			</div>
-			<div class="w-full lg:w-48">
-				<div class="select-wrapper">
-					<select bind:value={entityFilter} class="h-10">
-						{#each entityOptions as opt}
-							<option value={opt.value}>{opt.label}</option>
-						{/each}
-					</select>
-				</div>
+			<div>
+				<span class="overline mb-1.5 block">Entity</span>
+				<select bind:value={entityFilter} class="glass-input h-10 w-full px-3 text-sm">
+					{#each entityOptions as opt}
+						<option value={opt.value}>{opt.label}</option>
+					{/each}
+				</select>
 			</div>
-			<div class="w-full lg:w-40">
+			<div>
+				<label for="audit-from" class="overline mb-1.5 block">From</label>
 				<Input
+					id="audit-from"
 					type="date"
 					bind:value={start}
-					placeholder="Start date"
 					class="{inputClass} num-mono"
 				/>
 			</div>
-			<div class="w-full lg:w-40">
-				<Input type="date" bind:value={end} placeholder="End date" class="{inputClass} num-mono" />
+			<div>
+				<label for="audit-to" class="overline mb-1.5 block">To</label>
+				<Input id="audit-to" type="date" bind:value={end} class="{inputClass} num-mono" />
 			</div>
-			<div class="w-full lg:w-40">
+			<div>
+				<label for="audit-user" class="overline mb-1.5 block">User ID</label>
 				<Input
+					id="audit-user"
 					type="number"
 					bind:value={userSearch}
-					placeholder="User ID"
+					placeholder="All users"
 					class="{inputClass} num-mono"
 				/>
 			</div>
 			<div class="flex items-center gap-2">
 				<Button
 					variant="outline"
-					class="{btnSecondary} h-10 gap-2 px-4 text-sm"
+					class="{btnSecondary} h-10 flex-1 gap-2 px-4 text-sm"
 					onclick={applyFilters}
 				>
 					<Search class="h-3.5 w-3.5" />

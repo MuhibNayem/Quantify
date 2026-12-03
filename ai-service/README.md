@@ -19,7 +19,15 @@ This service provides AI-powered insights and forecasting analysis for the Quant
     ```
     ZAI_API_KEY=your_key
     ZAI_BASE_URL=https://api.z.ai/api/paas/v4/
+    KEYCLOAK_URL=http://localhost:8081
+    KEYCLOAK_REALM=quantify
+    AI_CLIENT_ID=quantify-ai-service
+    AI_CLIENT_SECRET=your_keycloak_client_secret
+    BACKEND_URL=http://localhost:8080
     ```
+
+    The AI service authenticates to the backend with Keycloak client
+    credentials. It does not read an AI user password or use CSRF tokens.
 
 ## Running the Service
 

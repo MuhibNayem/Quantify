@@ -486,12 +486,13 @@
 										</div>
 									{/if}
 									{#if salesVisible.has('items')}
+										{@const orderItems = order.OrderItems ?? []}
 										<div class="flex items-center justify-between text-sm">
 											<span class="text-muted-foreground">{$t('orders.labels.items')}</span>
-											<span class="num font-medium text-foreground">{order.OrderItems.length}</span>
+											<span class="num font-medium text-foreground">{orderItems.length}</span>
 										</div>
 										<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-											{#each order.OrderItems.slice(0, 2) as item}
+											{#each orderItems.slice(0, 2) as item}
 												<div class="flex justify-between gap-2">
 													<span class="truncate text-muted-foreground"
 														>{item.Product?.Name || 'Product'}</span
@@ -499,9 +500,9 @@
 													<span class="num-mono font-medium text-foreground">x{item.Quantity}</span>
 												</div>
 											{/each}
-											{#if order.OrderItems.length > 2}
+											{#if orderItems.length > 2}
 												<div class="text-[10px] text-muted-foreground italic">
-													+{order.OrderItems.length - 2}
+													+{orderItems.length - 2}
 													{$t('orders.labels.more')}
 												</div>
 											{/if}
@@ -649,7 +650,7 @@
 										>
 									</div>
 									<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-										{#each po.PurchaseOrderItems.slice(0, 2) as item}
+										{#each (po.PurchaseOrderItems ?? []).slice(0, 2) as item}
 											<div class="flex justify-between gap-2">
 												<span class="truncate text-muted-foreground"
 													>{item.Product?.Name || 'Product'}</span
@@ -659,9 +660,9 @@
 												>
 											</div>
 										{/each}
-										{#if po.PurchaseOrderItems.length > 2}
+										{#if (po.PurchaseOrderItems ?? []).length > 2}
 											<div class="text-[10px] text-muted-foreground italic">
-												+{po.PurchaseOrderItems.length - 2}
+												+{(po.PurchaseOrderItems ?? []).length - 2}
 												{$t('orders.labels.more')}
 											</div>
 										{/if}
@@ -672,11 +673,11 @@
 									class="mt-auto flex items-center justify-between gap-3 border-t border-border/80 bg-muted/40 p-4"
 								>
 									<div>
-										{#if po.PurchaseOrderItems.length > 0}
+										{#if (po.PurchaseOrderItems ?? []).length > 0}
 											<p class="text-xs font-semibold text-muted-foreground">
 												{$t('orders.status.total_items')}:
 												<span class="num-mono"
-													>{po.PurchaseOrderItems.reduce(
+													>{(po.PurchaseOrderItems ?? []).reduce(
 														(acc, item) => acc + item.OrderedQuantity,
 														0
 													)}</span
@@ -733,7 +734,7 @@
 									</div>
 
 									<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-										{#each ret.PurchaseReturnItems.slice(0, 2) as item}
+										{#each (ret.PurchaseReturnItems ?? []).slice(0, 2) as item}
 											<div class="flex justify-between gap-2">
 												<span class="truncate text-muted-foreground"
 													>{item.Product?.Name || 'Product'}</span

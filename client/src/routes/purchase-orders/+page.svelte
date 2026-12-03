@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { purchaseOrdersApi, suppliersApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
+	import { settings } from '$lib/stores/settings';
 	import { formatCurrency, cn, poNumber } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -25,17 +26,22 @@
 	import { toast } from 'svelte-sonner';
 	import { fade, fly } from 'svelte/transition';
 	import type { PurchaseOrder, Supplier } from '$lib/types';
+	import ReceivePOModal from './ReceivePOModal.svelte';
+	import CreatePOModal from './CreatePOModal.svelte';
 
 	let purchaseOrders = $state<PurchaseOrder[]>([]);
 	let suppliers = $state<Supplier[]>([]);
 	let loading = $state(true);
 	let total = $state(0);
+	let createOpen = $state(false);
 	let page = $state(1);
 	let limit = $state(20);
 	let statusFilter = $state('');
 	let supplierFilter = $state('');
 	let searchQuery = $state('');
 	let actionLoading = $state<number | null>(null);
+	let receiveOpen = $state(false);
+	let receiveTarget = $state<PurchaseOrder | null>(null);
 
 	const totalPages = $derived(Math.ceil(total / limit) || 1);
 
@@ -63,15 +69,6 @@
 		}
 	});
 
-	$effect(() => {
-		statusFilter;
-		supplierFilter;
-		if (!loading) {
-			page = 1;
-			loadPurchaseOrders();
-		}
-	});
-
 	onMount(async () => {
 		await loadSuppliers();
 		await loadPurchaseOrders();
@@ -94,8 +91,9 @@
 			if (searchQuery) params.search = searchQuery;
 
 			const res = await purchaseOrdersApi.list(params);
-			purchaseOrders = res.data || res.items || [];
-			total = res.total || 0;
+			purchaseOrders =
+				(res as any).purchaseOrders || res.data || res.items || (Array.isArray(res) ? res : []);
+			total = res.total || purchaseOrders.length || 0;
 		} catch (e: any) {
 			console.error(e);
 			toast.error('Failed to load purchase orders', {
@@ -133,6 +131,12 @@
 		}
 	}
 
+	function money(v: number): string {
+		void $settings.currency_code;
+		void $settings.locale;
+		return formatCurrency(v);
+	}
+
 	function getPoTotal(po: PurchaseOrder): number {
 		if (!po.PurchaseOrderItems) return 0;
 		return po.PurchaseOrderItems.reduce(
@@ -167,18 +171,16 @@
 		}
 	}
 
-	async function handleReceive(po: PurchaseOrder) {
+	async function openReceiveModal(po: PurchaseOrder) {
 		actionLoading = po.ID;
 		try {
-			const items = (po.PurchaseOrderItems || []).map((item) => ({
-				productId: item.ProductID,
-				quantity: item.OrderedQuantity - item.ReceivedQuantity
-			}));
-			await purchaseOrdersApi.receive(po.ID, { items });
-			toast.success(`${poNumber(po.ID)} received`);
-			await loadPurchaseOrders();
-		} catch (e: any) {
-			toast.error('Failed to receive', { description: e?.response?.data?.error || e.message });
+			receiveTarget = await purchaseOrdersApi.get(po.ID);
+			receiveOpen = true;
+		} catch (e) {
+			const err = e as { response?: { data?: { error?: string } }; message?: string };
+			toast.error('Failed to load PO items', {
+				description: err?.response?.data?.error || err?.message || 'Request failed'
+			});
 		} finally {
 			actionLoading = null;
 		}
@@ -207,7 +209,7 @@
 			<h1 class="page-title mt-1">Purchase Orders</h1>
 			<p class="page-sub">Manage replenishment purchase orders</p>
 		</div>
-		<Button class="btn-soothe" onclick={() => goto('/intelligence')}>
+		<Button class="btn-soothe" onclick={() => (createOpen = true)}>
 			<Plus class="h-4 w-4" />
 			Create PO
 		</Button>
@@ -229,10 +231,20 @@
 			/>
 		</div>
 		<div class="w-full md:w-48">
-			<Select bind:value={statusFilter} options={statusOptions} placeholder="All Statuses" />
+			<Select
+				bind:value={statusFilter}
+				options={statusOptions}
+				placeholder="All Statuses"
+				onchange={() => applyFilters()}
+			/>
 		</div>
 		<div class="w-full md:w-48">
-			<Select bind:value={supplierFilter} options={supplierOptions} placeholder="All Suppliers" />
+			<Select
+				bind:value={supplierFilter}
+				options={supplierOptions}
+				placeholder="All Suppliers"
+				onchange={() => applyFilters()}
+			/>
 		</div>
 		<Button variant="outline" size="sm" onclick={applyFilters} class="h-9 shrink-0 gap-1.5">
 			<Search class="h-3.5 w-3.5" />
@@ -252,7 +264,7 @@
 					title="No purchase orders found"
 					description="Create a purchase order to replenish your stock."
 					actionLabel="Create PO"
-					onAction={() => goto('/intelligence')}
+					onAction={() => (createOpen = true)}
 				/>
 			</div>
 		{:else}
@@ -284,16 +296,50 @@
 										</span>
 									</td>
 									<td class="col-num font-semibold text-foreground">
-										{formatCurrency(getPoTotal(po))}
+										{money(getPoTotal(po))}
 									</td>
 									<td class="text-sm text-muted-foreground">
 										<TimeAgo date={po.OrderDate} />
 									</td>
 									<td>
-										<div class="flex items-center justify-end gap-0.5">
+										<div class="flex items-center justify-end gap-1">
 											{#if actionLoading === po.ID}
 												<Loader2 class="h-4 w-4 animate-spin text-primary" />
 											{:else}
+												{#if po.Status === 'DRAFT'}
+													<Button
+														variant="outline"
+														size="sm"
+														class="h-7 gap-1 px-2 text-xs text-success hover:bg-success/10"
+														onclick={() => handleApprove(po)}
+													>
+														<CheckCircle2 class="h-3.5 w-3.5" />
+														Approve
+													</Button>
+												{/if}
+												{#if po.Status === 'APPROVED'}
+													<Button
+														variant="ghost"
+														size="sm"
+														class="h-8 w-8 p-0 text-muted-foreground hover:text-info"
+														title="Send to Supplier"
+														aria-label="Send purchase order"
+														onclick={() => handleSend(po)}
+													>
+														<Send class="h-3.5 w-3.5" />
+													</Button>
+												{/if}
+												{#if po.Status === 'APPROVED' || po.Status === 'SENT' || po.Status === 'PARTIALLY_RECEIVED'}
+													<Button
+														variant="outline"
+														size="sm"
+														class="h-7 gap-1 px-2 text-xs text-primary hover:bg-primary/10"
+														onclick={() => void openReceiveModal(po)}
+													>
+														<PackageCheck class="h-3.5 w-3.5" />
+														Receive
+													</Button>
+												{/if}
 												<Button
 													variant="ghost"
 													size="sm"
@@ -304,42 +350,6 @@
 												>
 													<Eye class="h-3.5 w-3.5" />
 												</Button>
-												{#if po.Status === 'DRAFT'}
-													<Button
-														variant="ghost"
-														size="sm"
-														class="h-8 w-8 p-0 text-muted-foreground hover:text-success"
-														title="Approve"
-														aria-label="Approve purchase order"
-														onclick={() => handleApprove(po)}
-													>
-														<CheckCircle2 class="h-3.5 w-3.5" />
-													</Button>
-												{/if}
-												{#if po.Status === 'APPROVED'}
-													<Button
-														variant="ghost"
-														size="sm"
-														class="h-8 w-8 p-0 text-muted-foreground hover:text-info"
-														title="Send"
-														aria-label="Send purchase order"
-														onclick={() => handleSend(po)}
-													>
-														<Send class="h-3.5 w-3.5" />
-													</Button>
-												{/if}
-												{#if po.Status === 'SENT' || po.Status === 'PARTIALLY_RECEIVED'}
-													<Button
-														variant="ghost"
-														size="sm"
-														class="h-8 w-8 p-0 text-muted-foreground hover:text-warning"
-														title="Receive"
-														aria-label="Receive purchase order"
-														onclick={() => handleReceive(po)}
-													>
-														<PackageCheck class="h-3.5 w-3.5" />
-													</Button>
-												{/if}
 												{#if !['CANCELLED', 'RECEIVED'].includes(po.Status)}
 													<Button
 														variant="ghost"
@@ -397,3 +407,6 @@
 		{/if}
 	</div>
 </div>
+
+<ReceivePOModal bind:open={receiveOpen} po={receiveTarget} onreceived={() => loadPurchaseOrders()} />
+<CreatePOModal bind:open={createOpen} oncreated={() => loadPurchaseOrders()} />

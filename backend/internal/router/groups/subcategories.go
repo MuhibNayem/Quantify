@@ -13,6 +13,7 @@ func RegisterSubCategories(rg *gin.RouterGroup, c *app.Container, roleRepo repos
 
 	subCategories := rg.Group("/sub-categories")
 	{
+		subCategories.GET("/:id", middleware.RequirePermission(roleRepo, "categories.read"), categoryHandler.GetSubCategory)
 		subCategories.PUT("/:id", middleware.RequirePermission(roleRepo, "categories.write"), categoryHandler.UpdateSubCategory)
 		subCategories.DELETE("/:id", middleware.RequirePermission(roleRepo, "categories.write"), categoryHandler.DeleteSubCategory)
 	}

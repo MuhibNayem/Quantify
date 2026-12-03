@@ -34,7 +34,6 @@
 		Check,
 		ChevronDown,
 		Loader2,
-		Lock,
 		Mail,
 		User
 	} from 'lucide-svelte';
@@ -46,9 +45,7 @@
 	const { form, errors, enhance, submitting } = superForm(
 		{
 			username: '',
-			password: '',
-			confirmPassword: '',
-			role: 'Staff' as 'Admin' | 'Manager' | 'Staff',
+			role: 'Staff' as 'Staff' | 'Customer',
 			firstName: '',
 			lastName: '',
 			email: '',
@@ -61,9 +58,8 @@
 				cancel();
 				const data = $form;
 				try {
-					await api.post('/users/register', {
+					const response = await api.post('/auth/register', {
 						username: data.username,
-						password: data.password,
 						role: data.role,
 						firstName: data.firstName || undefined,
 						lastName: data.lastName || undefined,
@@ -71,7 +67,9 @@
 						phoneNumber: data.phoneNumber || undefined,
 						address: data.address || undefined
 					});
-					toast.success($t('auth.register.success'));
+					toast.success($t('auth.register.success'), {
+						description: response.data?.message
+					});
 					goto('/login');
 				} catch (error: any) {
 					const errorMessage =
@@ -85,48 +83,18 @@
 	);
 
 	let availableRoles: { value: string; label: string }[] = $derived([
-		{ value: 'Admin', label: $t('auth.register.roles.admin') },
-		{ value: 'Manager', label: $t('auth.register.roles.manager') },
-		{ value: 'Staff', label: $t('auth.register.roles.staff') }
+		{ value: 'Staff', label: $t('auth.register.roles.staff') },
+		{ value: 'Customer', label: $t('auth.register.roles.customer') }
 	]);
-	let passwordStrength = $state(0);
-
 	let currentStep = $state(1);
 	const totalSteps = 2;
 
 	let isRoleDropdownOpen = $state(false);
 
-	function calculatePasswordStrength(password: string) {
-		let strength = 0;
-		if (password.length >= 8) strength += 25;
-		if (/[A-Z]/.test(password)) strength += 25;
-		if (/[0-9]/.test(password)) strength += 25;
-		if (/[^A-Za-z0-9]/.test(password)) strength += 25;
-		return strength;
-	}
-
-	$effect(() => {
-		passwordStrength = calculatePasswordStrength($form.password);
-	});
-
-	const strengthColor = $derived(
-		passwordStrength >= 75 ? 'bg-success' : passwordStrength >= 50 ? 'bg-warning' : 'bg-danger'
-	);
-
 	function nextStep() {
-		if (currentStep === 1) {
-			if (!$form.username || !$form.password || !$form.confirmPassword) {
-				toast.error($t('auth.register.fillAllFields'));
-				return;
-			}
-			if ($form.password !== $form.confirmPassword) {
-				toast.error($t('auth.register.passwordMismatch'));
-				return;
-			}
-			if (passwordStrength < 75) {
-				toast.error($t('auth.register.weakPassword'));
-				return;
-			}
+		if (currentStep === 1 && !$form.username) {
+			toast.error($t('auth.register.fillAllFields'));
+			return;
 		}
 		currentStep++;
 	}
@@ -141,7 +109,7 @@
 		}
 	}
 
-	function selectRole(role: 'Admin' | 'Manager' | 'Staff') {
+	function selectRole(role: 'Staff' | 'Customer') {
 		$form.role = role;
 		isRoleDropdownOpen = false;
 	}
@@ -220,65 +188,8 @@
 								{/if}
 							</div>
 
-							<div class="space-y-1.5">
-								<Label for="password" class={authLabel}>
-									{$t('auth.register.password')}
-								</Label>
-								<div class="relative">
-									<Lock class={authIcon} />
-									<Input
-										id="password"
-										type="password"
-										placeholder="••••••••"
-										bind:value={$form.password}
-										class={authInput}
-									/>
-								</div>
-								{#if $errors.password}
-									<p class={authError}>{$errors.password}</p>
-								{/if}
-								{#if $form.password}
-									<div class="space-y-1.5 pt-1">
-										<div class="flex items-center justify-between">
-											<span
-												class="text-[0.625rem] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-											>
-												{$t('auth.register.strength')}
-											</span>
-											<span class="num-mono text-xs text-muted-foreground">{passwordStrength}%</span
-											>
-										</div>
-										<div class="flex gap-1">
-											{#each Array(4) as _, i}
-												<div
-													class="h-1.5 flex-1 rounded-sm transition-colors duration-300 {passwordStrength >
-													i * 25
-														? strengthColor
-														: 'bg-muted'}"
-												></div>
-											{/each}
-										</div>
-									</div>
-								{/if}
-							</div>
-
-							<div class="space-y-1.5">
-								<Label for="confirmPassword" class={authLabel}>
-									{$t('auth.register.confirmPassword')}
-								</Label>
-								<div class="relative">
-									<Lock class={authIcon} />
-									<Input
-										id="confirmPassword"
-										type="password"
-										placeholder="••••••••"
-										bind:value={$form.confirmPassword}
-										class={authInput}
-									/>
-								</div>
-								{#if $errors.confirmPassword}
-									<p class={authError}>{$errors.confirmPassword}</p>
-								{/if}
+							<div class="rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
+								Your password is chosen from the verification email Keycloak sends after this step.
 							</div>
 
 							<div class="relative space-y-1.5">

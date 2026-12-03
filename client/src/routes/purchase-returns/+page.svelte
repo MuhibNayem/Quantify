@@ -9,7 +9,7 @@
 	import TimeAgo from '$lib/components/ui/time-ago.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
 	import Select from '$lib/components/ui/select/select.svelte';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
 	import { Label } from '$lib/components/ui/label';
 	import {
 		Undo2,
@@ -41,11 +41,33 @@
 	let createForm = $state({
 		purchaseOrderId: '' as string,
 		reason: '',
-		items: [] as { productId: number; quantity: number; unitPrice: number }[]
+		items: [] as { productId: number; productName?: string; quantity: number; unitPrice: number }[]
 	});
 	let creating = $state(false);
 
 	const totalPages = $derived(Math.ceil(total / limit) || 1);
+
+	const poOptions = $derived([
+		{ value: '', label: 'Select a received PO...' },
+		...purchaseOrders.map((po) => ({
+			value: String(po.ID),
+			label: `${poNumber(po.ID)} — ${(po as any).Supplier?.Name || `Supplier #${po.SupplierID}`}`
+		}))
+	]);
+
+	const quickReturnReasons = [
+		'Damaged goods',
+		'Wrong item received',
+		'Expired / near-expiry',
+		'Excess quantity'
+	];
+
+	const estimatedReturnTotal = $derived(
+		createForm.items.reduce(
+			(sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
+			0
+		)
+	);
 
 	const statusOptions = [
 		{ value: '', label: 'All Statuses' },
@@ -183,6 +205,7 @@
 		if (po && po.PurchaseOrderItems) {
 			createForm.items = po.PurchaseOrderItems.map((item) => ({
 				productId: item.ProductID,
+				productName: (item as any).Product?.Name,
 				quantity: item.ReceivedQuantity || item.OrderedQuantity,
 				unitPrice: item.UnitPrice
 			}));
@@ -191,7 +214,8 @@
 		}
 	}
 
-	async function handleCreate() {
+	async function handleCreate(e?: SubmitEvent) {
+		e?.preventDefault();
 		if (!createForm.purchaseOrderId) {
 			toast.error('Please select a purchase order');
 			return;
@@ -250,10 +274,20 @@
 		style="animation-delay: 80ms;"
 	>
 		<div class="w-full md:w-48">
-			<Select bind:value={statusFilter} options={statusOptions} placeholder="All Statuses" />
+			<Select
+				bind:value={statusFilter}
+				options={statusOptions}
+				placeholder="All Statuses"
+				onchange={() => applyFilters()}
+			/>
 		</div>
 		<div class="w-full md:w-48">
-			<Select bind:value={supplierFilter} options={supplierOptions} placeholder="All Suppliers" />
+			<Select
+				bind:value={supplierFilter}
+				options={supplierOptions}
+				placeholder="All Suppliers"
+				onchange={() => applyFilters()}
+			/>
 		</div>
 		<Button variant="outline" size="sm" onclick={applyFilters} class="h-9 shrink-0 gap-1.5">
 			<Search class="h-3.5 w-3.5" />
@@ -405,89 +439,121 @@
 	</div>
 </div>
 
-<Dialog.Root bind:open={isCreateModalOpen}>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-[550px]">
-		<Dialog.Header>
-			<Dialog.Title>Create Purchase Return</Dialog.Title>
-			<Dialog.Description>
-				Select a received purchase order and specify return details.
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<div class="space-y-4 py-4">
-			<div class="space-y-2">
-				<Label for="pr-po">Purchase Order</Label>
-				<select
-					id="pr-po"
-					bind:value={createForm.purchaseOrderId}
-					onchange={onPoSelect}
-					class="h-11 text-sm"
-				>
-					<option value="">Select a PO...</option>
-					{#each purchaseOrders as po}
-						<option value={String(po.ID)}>
-							{poNumber(po.ID)} — {(po as any).Supplier?.Name || `Supplier #${po.SupplierID}`}
-						</option>
-					{/each}
-				</select>
-			</div>
-
-			<div class="space-y-2">
-				<Label for="pr-reason">Reason</Label>
-				<Input
-					id="pr-reason"
-					bind:value={createForm.reason}
-					placeholder="e.g. Damaged goods, wrong items, quality issue..."
-					class="h-11 w-full rounded-md text-sm"
+<FormDrawer
+	bind:open={isCreateModalOpen}
+	size="lg"
+	overline="Procurement · Vendor Return"
+	title="Create Purchase Return"
+	subtitle="Choose a received purchase order and specify quantities to return to the supplier."
+	icon={Undo2}
+>
+	<form id="create-purchase-return-form" method="POST" onsubmit={handleCreate} class="space-y-5">
+		<fieldset class="form-section space-y-4">
+			<legend class="form-legend">Return Source & Reason</legend>
+			<div>
+				<Label class="field-label">
+					Purchase Order <span class="text-danger" aria-hidden="true">*</span>
+				</Label>
+				<Select
+					value={createForm.purchaseOrderId}
+					options={poOptions}
+					placeholder="Select a received PO..."
+					style="h-10"
+					onchange={(val) => {
+						createForm.purchaseOrderId = val;
+						onPoSelect();
+					}}
 				/>
 			</div>
 
-			{#if createForm.items.length > 0}
-				<div class="space-y-2">
-					<Label>Items</Label>
-					<div class="overflow-hidden rounded-lg ring-1 ring-border">
-						<table class="ledger-table">
-							<thead>
-								<tr>
-									<th>Product</th>
-									<th class="text-right">Qty</th>
-									<th class="text-right">Unit Price</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each createForm.items as item, i}
-									<tr>
-										<td class="num-mono text-sm">
-											Product #{item.productId}
-										</td>
-										<td class="text-right">
-											<Input
-												type="number"
-												min="1"
-												bind:value={item.quantity}
-												class="num-mono ml-auto h-8 w-20 rounded-md px-2 text-right text-sm"
-											/>
-										</td>
-										<td class="col-num">
-											{formatCurrency(item.unitPrice)}
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+			<div>
+				<Label for="pr-reason" class="field-label">
+					Return Reason <span class="text-danger" aria-hidden="true">*</span>
+				</Label>
+				<Input
+					id="pr-reason"
+					required
+					bind:value={createForm.reason}
+					placeholder="e.g. Damaged goods, wrong items, quality issue..."
+					class="glass-input h-10 w-full text-sm"
+				/>
+				<div class="mt-2 flex flex-wrap gap-1.5">
+					{#each quickReturnReasons as preset}
+						<button
+							type="button"
+							class="glass-pill rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition hover:border-primary/40 hover:text-primary"
+							onclick={() => (createForm.reason = preset)}
+						>
+							{preset}
+						</button>
+					{/each}
 				</div>
-			{/if}
-		</div>
+			</div>
+		</fieldset>
 
-		<Dialog.Footer>
-			<Button variant="outline" onclick={() => (isCreateModalOpen = false)}>Cancel</Button>
-			<Button onclick={handleCreate} disabled={creating} class="btn-soothe">
-				{#if creating}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
-				{/if}
-				Create Return
-			</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+		{#if createForm.items.length > 0}
+			<fieldset class="form-section space-y-3">
+				<legend class="form-legend">Items to Return ({createForm.items.length})</legend>
+				<div class="overflow-hidden rounded-lg border border-border/70">
+					<table class="ledger-table">
+						<thead>
+							<tr>
+								<th>Product</th>
+								<th class="text-right">Qty</th>
+								<th class="text-right">Unit Price</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each createForm.items as item}
+								<tr>
+									<td class="text-sm font-medium text-foreground">
+										{item.productName || `Product #${item.productId}`}
+									</td>
+									<td class="text-right">
+										<Input
+											type="number"
+											min="0"
+											step="any"
+											bind:value={item.quantity}
+											class="glass-input num-mono ml-auto h-8 w-20 rounded-md px-2 text-right text-sm"
+										/>
+									</td>
+									<td class="col-num">
+										{formatCurrency(item.unitPrice)}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</fieldset>
+		{/if}
+	</form>
+
+	{#snippet footer()}
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div>
+				<p class="text-[11px] font-medium text-muted-foreground uppercase">Estimated Credit</p>
+				<p class="font-display text-lg font-bold text-foreground num-mono">
+					{formatCurrency(estimatedReturnTotal)}
+				</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<Button type="button" variant="outline" onclick={() => (isCreateModalOpen = false)}>
+					Cancel
+				</Button>
+				<Button
+					type="submit"
+					form="create-purchase-return-form"
+					disabled={creating}
+					class="btn-soothe h-10 px-5"
+				>
+					{#if creating}
+						<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					{/if}
+					Create Return
+				</Button>
+			</div>
+		</div>
+	{/snippet}
+</FormDrawer>

@@ -4,7 +4,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+
+	"inventory/backend/internal/pii"
 )
 
 // Product represents a product in the inventory.
@@ -15,7 +18,7 @@ type Product struct {
 	Description   string
 	CategoryID    uint `gorm:"index"` // Index for category filters
 	Category      Category
-	SubCategoryID uint `gorm:"index"` // Index for subcategory filters
+	SubCategoryID *uint `gorm:"index"` // Optional index for subcategory filters
 	SubCategory   SubCategory
 	SupplierID    uint `gorm:"index"` // Index for supplier filters
 	Supplier      Supplier
@@ -34,6 +37,9 @@ type Product struct {
 	// AllowFractional marks measured goods (wire, fabric, fuel) that can be
 	// sold in non-whole quantities (1.2 ft, 14 in). Countable goods stay whole.
 	AllowFractional bool `gorm:"default:false" json:"AllowFractional"`
+	// TaxClassID selects a per-product tax profile (nil falls back to global setting).
+	TaxClassID *uint     `gorm:"index" json:"TaxClassID"`
+	TaxClass   *TaxClass `json:"TaxClass,omitempty"`
 	// ProductUnits are the alternate units this product can be sold/purchased in.
 	ProductUnits []ProductUnit `gorm:"foreignKey:ProductID" json:"ProductUnits"`
 }
@@ -98,9 +104,38 @@ func (s *Supplier) GetID() uint {
 	return s.ID
 }
 
-// GetSearchableContent implements the Searchable interface for Supplier.
+// BeforeSave encrypts supplier contact PII.
+func (s *Supplier) BeforeSave(tx *gorm.DB) error {
+	for _, field := range []*string{&s.ContactPerson, &s.Email, &s.Phone, &s.Address} {
+		encrypted, err := pii.Encrypt(*field)
+		if err != nil {
+			return err
+		}
+		*field = encrypted
+	}
+	return nil
+}
+
+func (s *Supplier) AfterFind(tx *gorm.DB) error {
+	var err error
+	if s.ContactPerson, err = pii.Decrypt(s.ContactPerson); err != nil {
+		return err
+	}
+	if s.Email, err = pii.Decrypt(s.Email); err != nil {
+		return err
+	}
+	if s.Phone, err = pii.Decrypt(s.Phone); err != nil {
+		return err
+	}
+	if s.Address, err = pii.Decrypt(s.Address); err != nil {
+		return err
+	}
+	return nil
+}
+
+// GetSearchableContent deliberately excludes supplier contact PII.
 func (s *Supplier) GetSearchableContent() string {
-	return strings.Join([]string{s.Name, s.ContactPerson, s.Email, s.Phone}, " ")
+	return s.Name
 }
 
 // GetEntityType implements the Searchable interface for Supplier.
@@ -126,8 +161,14 @@ type Batch struct {
 	Quantity    float64 `gorm:"not null"`
 	// UnitCost is the landed cost per base unit for this batch. COGS and
 	// inventory valuation use it so later price changes cannot rewrite history.
-	UnitCost   float64    `gorm:"type:numeric(14,4);default:0"`
-	ExpiryDate *time.Time // Pointer to allow null for non-perishable
+	UnitCost float64 `gorm:"type:numeric(14,4);default:0"`
+	// RemainingValue is the exact remaining carrying value of this batch in
+	// GL account 1200 (Inventory) at 4 decimal places. Tracking carrying value
+	// alongside Quantity eliminates rounding drift on repeating unit-cost
+	// divisions (e.g. $100 / 300 m = $0.333333.../m) so depleting a batch
+	// always reconciles GL 1200 Inventory to exactly $0.0000.
+	RemainingValue *decimal.Decimal `gorm:"type:numeric(19,4)"`
+	ExpiryDate     *time.Time       // Pointer to allow null for non-perishable
 }
 
 // StockAdjustment represents a manual adjustment to stock levels.
@@ -164,30 +205,98 @@ type Alert struct {
 // User represents a system user (for AdjustedBy in StockAdjustment, etc.)
 type User struct {
 	gorm.Model
-	Username string `gorm:"uniqueIndex;not null"`
-	Password string `gorm:"not null"`
+	Username         string `gorm:"uniqueIndex;not null"`
+	KeycloakSub      string `gorm:"index"`
+	EmailVerified    bool   `gorm:"default:false"`
+	LastLoginAt      *time.Time
+	IdentityProvider string `gorm:"default:keycloak"`
 	// Role           string `gorm:"not null"` // Deprecated in favor of RoleID
-	LegacyRole     string `gorm:"column:role"`              // Map to old column for migration
-	RoleID         uint   `gorm:"index;not null;default:0"` // Foreign key to roles table
-	Role           Role
-	RoleName       string `json:"role" gorm:"-"` // Computed field for API compatibility
-	IsActive       bool   `gorm:"default:false"`
-	FirstName      string
-	LastName       string
-	Email          string `gorm:"uniqueIndex"`
-	PhoneNumber    string `gorm:"uniqueIndex"`
-	Address        string
+	LegacyRole  string `gorm:"column:role"`              // Map to old column for migration
+	RoleID      uint   `gorm:"index;not null;default:0"` // Foreign key to roles table
+	Role        Role
+	RoleName    string `json:"role" gorm:"-"` // Computed field for API compatibility
+	IsActive    bool   `gorm:"default:false"`
+	FirstName   string
+	LastName    string
+	Email       string `gorm:"uniqueIndex"`
+	PhoneNumber string `gorm:"uniqueIndex"`
+	Address     string
+	// DeactivatedAt starts the retention clock. It is set when an existing
+	// user transitions from active to inactive, not when a pending account is
+	// created.
+	DeactivatedAt  *time.Time      `gorm:"index" json:"deactivatedAt,omitempty"`
 	LoyaltyAccount *LoyaltyAccount `json:"loyalty,omitempty"`
 }
 
-// AfterFind populates the RoleName field for API compatibility.
-func (u *User) AfterFind(tx *gorm.DB) (err error) {
+type UserMFA struct {
+	gorm.Model
+	UserID        uint   `gorm:"uniqueIndex;not null"`
+	Secret        string `gorm:"not null"`
+	Enabled       bool   `gorm:"default:false"`
+	RecoveryCodes string `gorm:"type:text;not null;default:'[]'"`
+	LastUsedAt    *time.Time
+}
+
+func (UserMFA) TableName() string {
+	return "user_mfa"
+}
+
+// BeforeSave encrypts user/customer PII at the model boundary so every
+// repository path gets the same protection, including Save-based updates.
+func (u *User) BeforeSave(tx *gorm.DB) error {
+	if u.Email != "" {
+		encrypted, err := pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(u.Email)))
+		if err != nil {
+			return err
+		}
+		u.Email = encrypted
+	}
+	if u.PhoneNumber != "" {
+		encrypted, err := pii.EncryptDeterministic(strings.TrimSpace(u.PhoneNumber))
+		if err != nil {
+			return err
+		}
+		u.PhoneNumber = encrypted
+	}
+	for _, field := range []*string{&u.FirstName, &u.LastName, &u.Address} {
+		encrypted, err := pii.Encrypt(*field)
+		if err != nil {
+			return err
+		}
+		*field = encrypted
+	}
+	if !u.IsActive && u.ID != 0 && u.DeactivatedAt == nil {
+		now := time.Now().UTC()
+		u.DeactivatedAt = &now
+	}
+	return nil
+}
+
+// AfterFind decrypts PII before handlers, services, reports, and email
+// delivery see the model.
+func (u *User) AfterFind(tx *gorm.DB) error {
+	var err error
+	if u.Email, err = pii.Decrypt(u.Email); err != nil {
+		return err
+	}
+	if u.PhoneNumber, err = pii.Decrypt(u.PhoneNumber); err != nil {
+		return err
+	}
+	if u.FirstName, err = pii.Decrypt(u.FirstName); err != nil {
+		return err
+	}
+	if u.LastName, err = pii.Decrypt(u.LastName); err != nil {
+		return err
+	}
+	if u.Address, err = pii.Decrypt(u.Address); err != nil {
+		return err
+	}
 	if u.Role.ID != 0 {
 		u.RoleName = u.Role.Name
 	} else {
 		u.RoleName = ""
 	}
-	return
+	return nil
 }
 
 // GetID implements the Searchable interface for User.
@@ -195,9 +304,10 @@ func (u *User) GetID() uint {
 	return u.ID
 }
 
-// GetSearchableContent implements the Searchable interface for User.
+// GetSearchableContent deliberately excludes PII. Customer PII must not be
+// copied into the global-search table in plaintext.
 func (u *User) GetSearchableContent() string {
-	return strings.Join([]string{u.Username, u.FirstName, u.LastName, u.Email, u.PhoneNumber}, " ")
+	return u.Username
 }
 
 // GetEntityType implements the Searchable interface for User.
@@ -224,6 +334,28 @@ type UserNotificationSettings struct {
 	SMSNotificationsEnabled   bool
 	EmailAddress              string
 	PhoneNumber               string
+}
+
+func (s *UserNotificationSettings) BeforeSave(tx *gorm.DB) error {
+	for _, field := range []*string{&s.EmailAddress, &s.PhoneNumber} {
+		encrypted, err := pii.Encrypt(*field)
+		if err != nil {
+			return err
+		}
+		*field = encrypted
+	}
+	return nil
+}
+
+func (s *UserNotificationSettings) AfterFind(tx *gorm.DB) error {
+	var err error
+	if s.EmailAddress, err = pii.Decrypt(s.EmailAddress); err != nil {
+		return err
+	}
+	if s.PhoneNumber, err = pii.Decrypt(s.PhoneNumber); err != nil {
+		return err
+	}
+	return nil
 }
 
 // DemandForecast represents a product's demand forecast.
@@ -264,8 +396,10 @@ type PurchaseOrder struct {
 	ExpectedDeliveryDate *time.Time
 	ActualDeliveryDate   *time.Time
 	CreatedBy            uint  // UserID of the creator
-	ApprovedBy           *uint // UserID of the approver
+	ApprovedBy           *uint               // UserID of the approver
 	ApprovedAt           *time.Time
+	InputVATAmount       decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"InputVATAmount"`
+	LandedCostAmount     decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"LandedCostAmount"`
 	PurchaseOrderItems   []PurchaseOrderItem `gorm:"foreignKey:PurchaseOrderID"`
 }
 
@@ -294,13 +428,18 @@ type RefreshToken struct {
 // PurchaseOrderItem represents an item within a purchase order.
 type PurchaseOrderItem struct {
 	gorm.Model
-	PurchaseOrderID  uint `gorm:"not null"`
-	PurchaseOrder    PurchaseOrder
-	ProductID        uint `gorm:"not null"`
-	Product          Product
-	OrderedQuantity  float64 `gorm:"not null"`
-	ReceivedQuantity float64 `gorm:"default:0"` // Quantity actually received
-	UnitPrice        float64 `gorm:"not null"`
+	PurchaseOrderID      uint `gorm:"not null"`
+	PurchaseOrder        PurchaseOrder
+	ProductID            uint `gorm:"not null"`
+	Product              Product
+	OrderedQuantity      float64 `gorm:"not null"`  // in UnitID (or base when nil)
+	ReceivedQuantity     float64 `gorm:"default:0"` // in UnitID (or base when nil)
+	UnitID               *uint   `gorm:"index"`
+	Unit                 Unit    `gorm:"foreignKey:UnitID"`
+	UnitFactor           float64 `gorm:"type:numeric(18,6);not null;default:1"` // 1 purchase unit = factor base units
+	BaseOrderedQuantity  float64 `gorm:"type:numeric(18,6);not null;default:0"`
+	BaseReceivedQuantity float64 `gorm:"type:numeric(18,6);not null;default:0"`
+	UnitPrice            float64 `gorm:"not null"` // per purchase unit
 }
 
 // Transaction represents a payment transaction.

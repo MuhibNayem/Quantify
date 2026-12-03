@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -31,7 +32,32 @@ func InitDBFromDSN(dsn string) {
 		logrus.Fatalf("Failed to connect to database: %v", err)
 	}
 	db = opened
+	configurePool(db, 10, 2, 30*time.Minute, 5*time.Minute)
 	logrus.Info("Database connection established")
+}
+
+func configurePool(database *gorm.DB, maxOpen, maxIdle int, lifetime, idleTime time.Duration) {
+	sqlDB, err := database.DB()
+	if err != nil {
+		logrus.WithError(err).Warn("Could not configure database pool")
+		return
+	}
+	if maxOpen > 0 {
+		sqlDB.SetMaxOpenConns(maxOpen)
+	}
+	if maxIdle > 0 {
+		sqlDB.SetMaxIdleConns(maxIdle)
+	}
+	if lifetime > 0 {
+		sqlDB.SetConnMaxLifetime(lifetime)
+	}
+	if idleTime > 0 {
+		sqlDB.SetConnMaxIdleTime(idleTime)
+	}
+	logrus.WithFields(logrus.Fields{
+		"max_open": maxOpen, "max_idle": maxIdle,
+		"max_lifetime": lifetime.String(), "max_idle_time": idleTime.String(),
+	}).Info("Database connection pool configured")
 }
 
 func InitDB(cfg *config.Config) {
@@ -60,6 +86,7 @@ func InitDB(cfg *config.Config) {
 	}
 
 	logrus.Info("Database connection established")
+	configurePool(db, cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetime, cfg.DBConnMaxIdleTime)
 
 	// AutoMigrate is now run AFTER the embedded SQL migrations
 	// (see internal/bootstrap/app.go). The SQL migrations are the
@@ -147,6 +174,7 @@ func AutoMigrate() {
 		&domain.RolePermission{},
 		&domain.Order{},
 		&domain.OrderItem{},
+		&domain.OrderPayment{},
 		&domain.Return{},
 		&domain.ReturnItem{},
 		&domain.AuditLog{},
@@ -158,12 +186,16 @@ func AutoMigrate() {
 		&domain.Account{},
 		&domain.JournalEntry{},
 		&domain.JournalLine{},
+		&domain.Expense{},
+		&domain.TaxClass{},
 		&domain.AccountsReceivable{},
+		&domain.CustomerAdvanceApplication{},
 		&domain.Payment{},
 		&domain.PaymentAllocation{},
 		&domain.AccountsPayable{},
 		&domain.SupplierPayment{},
 		&domain.SupplierPaymentAllocation{},
+		&domain.PriceOverrideApproval{},
 	)
 
 	if err != nil {
@@ -240,6 +272,10 @@ func seedPermissions() map[string]domain.Permission {
 		// POS / Sales
 		{Name: "pos.access", Group: "POS", Description: "Access Point of Sale terminal"},
 		{Name: "pos.discount", Group: "POS", Description: "Apply manual discounts at checkout"},
+		{Name: "pos.price_override", Group: "POS", Description: "Override unit price on individual POS cart lines within policy guardrails"},
+		{Name: "pos.price_override_below_cost", Group: "POS", Description: "Approve or apply POS line price overrides below cost or margin floor"},
+		{Name: "pricing.read", Group: "Pricing", Description: "View price books and commercial prices"},
+		{Name: "pricing.write", Group: "Pricing", Description: "Manage price books and customer pricing"},
 		{Name: "orders.read", Group: "Orders", Description: "View order history"},
 		{Name: "orders.manage", Group: "Orders", Description: "Manage orders"},
 		// Returns
@@ -249,6 +285,10 @@ func seedPermissions() map[string]domain.Permission {
 		{Name: "reports.sales", Group: "Reports", Description: "View sales reports"},
 		{Name: "reports.inventory", Group: "Reports", Description: "View inventory reports"},
 		{Name: "reports.financial", Group: "Reports", Description: "View financial reports"},
+		{Name: "finance.manage", Group: "Finance", Description: "Close/reopen accounting periods and post manual journal entries"},
+		{Name: "expenses.read", Group: "Finance", Description: "View shop operating expenses"},
+		{Name: "expenses.write", Group: "Finance", Description: "Record and void shop operating expenses"},
+		{Name: "tax.manage", Group: "Finance", Description: "Create and manage product tax classes"},
 		// Bulk Operations
 		{Name: "bulk.import", Group: "System", Description: "Import data in bulk"},
 		{Name: "bulk.export", Group: "System", Description: "Export data in bulk"},
@@ -320,15 +360,19 @@ func seedRoles(permMap map[string]domain.Permission) {
 				permMap["customers.read"], permMap["customers.write"],
 				permMap["loyalty.read"], permMap["loyalty.write"],
 				permMap["pos.access"], permMap["pos.discount"],
+				permMap["pos.price_override"], permMap["pos.price_override_below_cost"],
+				permMap["pricing.read"], permMap["pricing.write"],
 				permMap["orders.read"], permMap["orders.manage"],
 				permMap["returns.request"], permMap["returns.manage"],
 				permMap["reports.sales"], permMap["reports.inventory"], permMap["reports.financial"],
+				permMap["finance.manage"], permMap["expenses.read"], permMap["expenses.write"], permMap["tax.manage"],
 				permMap["alerts.view"], permMap["alerts.manage"],
 				permMap["bulk.import"], permMap["bulk.export"],
 				permMap["users.view"], permMap["users.manage"],
 				permMap["settings.view"],
 				permMap["dashboard.view"],
-				permMap["inventory.view"], permMap["crm.view"], permMap["pos.view"],
+				permMap["inventory.view"], permMap["inventory.read"], permMap["inventory.write"],
+				permMap["crm.view"], permMap["pos.view"],
 				permMap["notifications.read"], permMap["notifications.write"],
 			)
 		case "Staff":
@@ -377,8 +421,14 @@ func seedSettings() {
 		// Manual Discount Policy (admin opt-in)
 		{Key: "manual_discount_enabled", Value: "false", Group: "Policy", Type: "boolean", Description: "Allow employees to apply manual discounts at checkout"},
 		{Key: "manual_discount_max_percent", Value: "10", Group: "Policy", Type: "number", Description: "Maximum percentage discount an employee may apply"},
-		{Key: "manual_discount_max_amount", Value: "0", Group: "Policy", Type: "number", Description: "Maximum fixed-amount discount (0 = no cap)"},
+		{Key: "manual_discount_max_amount", Value: "0", Group: "Policy", Type: "number", Description: "Maximum fixed-amount discount (0 = capped by manual_discount_max_percent)"},
 		{Key: "manual_discount_require_reason", Value: "true", Group: "Policy", Type: "boolean", Description: "Require a reason note for manual discounts"},
+		// Per-line Price Override / Bargaining Policy
+		{Key: "price_override_enabled", Value: "true", Group: "Policy", Type: "boolean", Description: "Allow authorized staff to negotiate custom per-line prices at POS"},
+		{Key: "price_override_require_reason", Value: "true", Group: "Policy", Type: "boolean", Description: "Require a reason when overriding a line item price at POS"},
+		{Key: "price_override_max_discount_percent", Value: "25", Group: "Policy", Type: "number", Description: "Maximum percent below catalog price a cashier may negotiate without manager approval"},
+		{Key: "price_override_min_margin_percent", Value: "0", Group: "Policy", Type: "number", Description: "Minimum gross margin percent above cost required without manager approval"},
+		{Key: "price_override_allow_below_cost", Value: "false", Group: "Policy", Type: "boolean", Description: "Allow managers with below-cost permission to approve sales below landed batch cost"},
 	}
 
 	for _, s := range settings {

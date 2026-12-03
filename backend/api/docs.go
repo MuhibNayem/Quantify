@@ -310,14 +310,153 @@ const docTemplate = `{
                 }
             }
         },
-        "/barcodes/generate": {
+        "/audit-logs": {
             "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Generates a barcode image (PNG) for a given product SKU or ID",
+                "description": "Returns paginated, filtered audit logs (newest first).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audit"
+                ],
+                "summary": "List audit logs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by action",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by entity",
+                        "name": "entity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Filter by user ID",
+                        "name": "userId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (RFC3339)",
+                        "name": "start",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (RFC3339)",
+                        "name": "end",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Limit",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/oidc/exchange": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Exchange an OIDC authorization code with PKCE for an app session",
+                "parameters": [
+                    {
+                        "description": "Authorization code and PKCE verifier",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handlers.oidcExchangeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "MFA challenge",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/barcode/generate": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Generates a barcode image (PNG) for a product SKU",
                 "consumes": [
                     "application/json"
                 ],
@@ -333,13 +472,8 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Product SKU",
                         "name": "sku",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Product ID",
-                        "name": "productId",
-                        "in": "query"
+                        "in": "query",
+                        "required": true
                     }
                 ],
                 "responses": {
@@ -365,6 +499,116 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/barcode/lookup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Retrieves product details by scanning its barcode or UPC",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "barcodes"
+                ],
+                "summary": "Lookup a product by barcode/UPC",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Barcode or UPC value",
+                        "name": "barcode",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.Product"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Product not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/barcode/resolve": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Resolves a product barcode, SKU, or active selling-unit barcode.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "barcodes"
+                ],
+                "summary": "Resolve a barcode to a product and selling unit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Barcode, UPC, or SKU",
+                        "name": "barcode",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "product and optional unit",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Product not found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -1302,6 +1546,244 @@ const docTemplate = `{
                 }
             }
         },
+        "/crm/customers/id/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Explicit ID lookup for admin workflows.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crm"
+                ],
+                "summary": "Get customer by database ID",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Customer user ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                        }
+                    },
+                    "404": {
+                        "description": "Customer not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Update customer details by user ID",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crm"
+                ],
+                "summary": "Update a customer",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Customer user ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Customer update request",
+                        "name": "customer",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_requests.UpdateCustomerRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Delete a customer by user ID",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crm"
+                ],
+                "summary": "Delete a customer",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Customer user ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/crm/customers/id/{id}/churn-risk": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crm"
+                ],
+                "summary": "Get customer churn risk by database ID",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Customer user ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Customer not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/crm/customers/lookup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Exact lookup by email, phone, or username (no ID).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crm"
+                ],
+                "summary": "Look up a customer by natural identifier",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Email, phone, or username",
+                        "name": "q",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Customer not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/crm/customers/phone/{phone}": {
             "get": {
                 "security": [
@@ -1440,114 +1922,6 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Customer not found",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            },
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Update customer details by user ID",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "crm"
-                ],
-                "summary": "Update a customer",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Customer user ID",
-                        "name": "identifier",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Customer update request",
-                        "name": "customer",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_requests.UpdateCustomerRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Delete a customer by user ID",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "crm"
-                ],
-                "summary": "Delete a customer",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Customer user ID",
-                        "name": "identifier",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -1827,6 +2201,416 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/features": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Effective feature flags",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/accounts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "List the chart of accounts",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.Account"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/ap-aging": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Accounts payable aging report",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_services.APAgingBucket"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/ar-aging": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Accounts receivable aging report",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_services.ARAgingBucket"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/balance-sheet": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Balance sheet",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_services.BalanceSheet"
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/income-statement": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Income statement (P\u0026L)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_services.IncomeStatement"
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/journal-entries": {
+            "get": {
+                "tags": [
+                    "finance"
+                ],
+                "summary": "List journal entries for audit",
+                "responses": {}
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Post a balanced manual journal entry",
+                "responses": {}
+            }
+        },
+        "/finance/payables": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "List outstanding (unpaid) payables to suppliers",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "filter by supplier",
+                        "name": "supplierId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.AccountsPayable"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/payments": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Record a customer payment against receivables",
+                "parameters": [
+                    {
+                        "description": "payment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handlers.RecordPaymentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.Payment"
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/periods": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "List accounting periods",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.AccountingPeriod"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Create an accounting period",
+                "responses": {}
+            }
+        },
+        "/finance/periods/{id}/close": {
+            "post": {
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Close an accounting period",
+                "responses": {}
+            }
+        },
+        "/finance/periods/{id}/reopen": {
+            "post": {
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Reopen a closed accounting period",
+                "responses": {}
+            }
+        },
+        "/finance/receivables": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "List outstanding (unpaid) receivables",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "filter by customer",
+                        "name": "customerId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.AccountsReceivable"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/supplier-payments": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "Record a payment to a supplier against payables",
+                "parameters": [
+                    {
+                        "description": "payment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handlers.RecordSupplierPaymentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.SupplierPayment"
+                        }
+                    }
+                }
+            }
+        },
+        "/finance/trial-balance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "finance"
+                ],
+                "summary": "General ledger trial balance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "from date (RFC3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "to date (RFC3339)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_services.TrialBalanceRow"
+                            }
                         }
                     }
                 }
@@ -2294,6 +3078,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/operations/retention/run": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Run the deactivated-user retention pass",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_services.RetentionResult"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/operations/retention/status": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Report the retention policy and eligible user count",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/payment/bkash/callback": {
             "get": {
                 "description": "Processes bKash payment callback",
@@ -2514,6 +3348,26 @@ const docTemplate = `{
                 }
             }
         },
+        "/pricing/quote": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "pricing"
+                ],
+                "summary": "Quote customer pricing",
+                "responses": {}
+            }
+        },
         "/products": {
             "get": {
                 "security": [
@@ -2673,65 +3527,6 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/inventory_backend_internal_domain.Product"
-                        }
-                    },
-                    "404": {
-                        "description": "Product not found",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/products/lookup": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Retrieves product details by scanning its barcode or UPC",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "barcodes"
-                ],
-                "summary": "Lookup a product by barcode/UPC",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Barcode or UPC value",
-                        "name": "barcode",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
                         }
                     },
                     "404": {
@@ -5856,6 +6651,55 @@ const docTemplate = `{
                 }
             }
         },
+        "/roles/sync": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Reconcile all local roles and permissions into Keycloak",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_services.RoleSyncResult"
+                        }
+                    },
+                    "502": {
+                        "description": "Keycloak synchronization failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/roles/sync/status": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Report local-to-Keycloak role drift",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_services.RoleSyncValidation"
+                        }
+                    }
+                }
+            }
+        },
         "/roles/{id}": {
             "put": {
                 "security": [
@@ -7399,11 +8243,12 @@ const docTemplate = `{
                 }
             }
         },
-        "/users/login": {
-            "post": {
-                "description": "Authenticate user and return a JWT token",
-                "consumes": [
-                    "application/json"
+        "/users/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
                 ],
                 "produces": [
                     "application/json"
@@ -7411,205 +8256,17 @@ const docTemplate = `{
                 "tags": [
                     "users"
                 ],
-                "summary": "Log in a user",
-                "parameters": [
-                    {
-                        "description": "User login request",
-                        "name": "user",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_requests.UserLoginRequest"
-                        }
-                    }
-                ],
+                "summary": "Get the authenticated user",
                 "responses": {
                     "200": {
-                        "description": "Login successful, returns JWT token",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
+                        "description": "OK",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "401": {
-                        "description": "Unauthorized: Invalid credentials",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/users/logout": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Invalidate both the access and refresh tokens",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "users"
-                ],
-                "summary": "Log out a user",
-                "parameters": [
-                    {
-                        "description": "Refresh token request",
-                        "name": "token",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_requests.RefreshTokenRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Logout successful",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/users/refresh-token": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Get a new access token using a refresh token",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "users"
-                ],
-                "summary": "Refresh access token",
-                "parameters": [
-                    {
-                        "description": "Refresh token request",
-                        "name": "token",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_requests.RefreshTokenRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "New access token",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized: Invalid refresh token",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/users/register": {
-            "post": {
-                "description": "Create a new user account",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "users"
-                ],
-                "summary": "Register a new user",
-                "parameters": [
-                    {
-                        "description": "User registration request",
-                        "name": "user",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_requests.UserRegisterRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
+                        "description": "Unauthorized",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -7625,20 +8282,16 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get details of a specific user by ID",
-                "consumes": [
-                    "application/json"
-                ],
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "users"
                 ],
-                "summary": "Get user details by ID",
+                "summary": "Get a user by ID",
                 "parameters": [
                     {
-                        "type": "integer",
+                        "type": "string",
                         "description": "User ID",
                         "name": "id",
                         "in": "path",
@@ -7649,25 +8302,12 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "404": {
-                        "description": "User not found",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -7714,7 +8354,8 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     },
                     "400": {
@@ -7832,7 +8473,8 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     },
                     "401": {
@@ -7851,6 +8493,53 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/deactivate": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Deactivate a user and start the retention clock",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                        }
+                    },
+                    "403": {
+                        "description": "Only Admins may deactivate users",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -7995,6 +8684,83 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/password": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Reset a user's password through the identity provider",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New password",
+                        "name": "password",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "502": {
+                        "description": "Identity provider error",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -8354,6 +9120,62 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handlers.RecordPaymentRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "customerId",
+                "method"
+            ],
+            "properties": {
+                "allocations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_services.PaymentAllocationInput"
+                    }
+                },
+                "amount": {
+                    "type": "number"
+                },
+                "customerId": {
+                    "type": "integer"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handlers.RecordSupplierPaymentRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "method",
+                "supplierId"
+            ],
+            "properties": {
+                "allocations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_services.SupplierPaymentAllocationInput"
+                    }
+                },
+                "amount": {
+                    "type": "number"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "supplierId": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handlers.ReturnRequest": {
             "type": "object",
             "required": [
@@ -8378,7 +9200,7 @@ const docTemplate = `{
                                 "type": "integer"
                             },
                             "quantity": {
-                                "type": "integer"
+                                "type": "number"
                             },
                             "reason": {
                                 "type": "string"
@@ -8387,6 +9209,238 @@ const docTemplate = `{
                     }
                 },
                 "order_number": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handlers.oidcExchangeRequest": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "codeVerifier": {
+                    "type": "string"
+                },
+                "redirectUri": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handlers.sessionResponse": {
+            "type": "object",
+            "properties": {
+                "challenge": {
+                    "type": "string"
+                },
+                "csrfToken": {
+                    "type": "string"
+                },
+                "expiresIn": {
+                    "type": "integer"
+                },
+                "mfaEnabled": {
+                    "type": "boolean"
+                },
+                "mfaRequired": {
+                    "type": "boolean"
+                },
+                "mfaSetupRequired": {
+                    "type": "boolean"
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "user": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.Account": {
+            "type": "object",
+            "properties": {
+                "Code": {
+                    "description": "\"1000\", \"4000\"",
+                    "type": "string"
+                },
+                "Description": {
+                    "type": "string"
+                },
+                "IsActive": {
+                    "type": "boolean"
+                },
+                "Name": {
+                    "description": "\"Cash\", \"Sales Revenue\"",
+                    "type": "string"
+                },
+                "System": {
+                    "description": "auto-created, cannot delete",
+                    "type": "boolean"
+                },
+                "Type": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.AccountType"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.AccountType": {
+            "type": "string",
+            "enum": [
+                "ASSET",
+                "LIABILITY",
+                "EQUITY",
+                "REVENUE",
+                "EXPENSE"
+            ],
+            "x-enum-varnames": [
+                "AccountAsset",
+                "AccountLiability",
+                "AccountEquity",
+                "AccountRevenue",
+                "AccountExpense"
+            ]
+        },
+        "inventory_backend_internal_domain.AccountingPeriod": {
+            "type": "object",
+            "properties": {
+                "ClosedAt": {
+                    "type": "string"
+                },
+                "ClosedBy": {
+                    "type": "integer"
+                },
+                "EndDate": {
+                    "type": "string"
+                },
+                "Name": {
+                    "type": "string"
+                },
+                "Notes": {
+                    "type": "string"
+                },
+                "StartDate": {
+                    "type": "string"
+                },
+                "Status": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.AccountsPayable": {
+            "type": "object",
+            "properties": {
+                "Amount": {
+                    "description": "total owed for this receipt",
+                    "type": "number"
+                },
+                "DueDate": {
+                    "type": "string"
+                },
+                "JournalEntryID": {
+                    "type": "integer"
+                },
+                "PaidAmount": {
+                    "type": "number"
+                },
+                "PurchaseOrder": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.PurchaseOrder"
+                },
+                "PurchaseOrderID": {
+                    "type": "integer"
+                },
+                "Status": {
+                    "description": "UNPAID, PARTIAL, PAID",
+                    "type": "string"
+                },
+                "Supplier": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Supplier"
+                },
+                "SupplierID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.AccountsReceivable": {
+            "type": "object",
+            "properties": {
+                "Amount": {
+                    "description": "original amount owed",
+                    "type": "number"
+                },
+                "Customer": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                },
+                "CustomerID": {
+                    "type": "integer"
+                },
+                "DueDate": {
+                    "type": "string"
+                },
+                "JournalEntryID": {
+                    "description": "entry that created this AR",
+                    "type": "integer"
+                },
+                "Order": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Order"
+                },
+                "OrderID": {
+                    "type": "integer"
+                },
+                "PaidAmount": {
+                    "type": "number"
+                },
+                "Status": {
+                    "description": "UNPAID, PARTIAL, PAID",
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }
@@ -8543,7 +9597,11 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
+                },
+                "unitCost": {
+                    "description": "UnitCost is the landed cost per base unit for this batch. COGS and\ninventory valuation use it so later price changes cannot rewrite history.",
+                    "type": "number"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -8674,7 +9732,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "predictedDemand": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "product": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Product"
@@ -8842,6 +9900,29 @@ const docTemplate = `{
                 "HasPendingReturn": {
                     "type": "boolean"
                 },
+                "IdempotencyKey": {
+                    "description": "IdempotencyKey deduplicates offline checkout replays. The SQL migration\nowns the unique index; tests and dev AutoMigrate treat it as a normal column.",
+                    "type": "string"
+                },
+                "ManualDiscountAmount": {
+                    "description": "computed currency amount",
+                    "type": "number"
+                },
+                "ManualDiscountBy": {
+                    "description": "employee who applied it",
+                    "type": "integer"
+                },
+                "ManualDiscountReason": {
+                    "type": "string"
+                },
+                "ManualDiscountType": {
+                    "description": "Manual discount applied by an employee at checkout (admin opt-in).",
+                    "type": "string"
+                },
+                "ManualDiscountValue": {
+                    "description": "the entered value (% or amount)",
+                    "type": "number"
+                },
                 "Returns": {
                     "type": "array",
                     "items": {
@@ -8916,6 +9997,41 @@ const docTemplate = `{
         "inventory_backend_internal_domain.OrderItem": {
             "type": "object",
             "properties": {
+                "BaseQuantity": {
+                    "description": "quantity deducted in base stock units",
+                    "type": "number"
+                },
+                "CatalogUnitPrice": {
+                    "description": "CatalogUnitPrice is the untiered catalog price at sale time. PriceSource\nrecords which commercial rule produced UnitPrice for audit/replay.",
+                    "type": "number"
+                },
+                "CustomerPriceID": {
+                    "type": "integer"
+                },
+                "LocationID": {
+                    "description": "location stock was deducted from, used to restock returns correctly",
+                    "type": "integer"
+                },
+                "PriceBookID": {
+                    "type": "integer"
+                },
+                "PriceRuleID": {
+                    "type": "integer"
+                },
+                "PriceSource": {
+                    "type": "string"
+                },
+                "Unit": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Unit"
+                },
+                "UnitCost": {
+                    "description": "batch cost per base unit at sale time",
+                    "type": "number"
+                },
+                "UnitID": {
+                    "description": "selling unit (nil = base unit)",
+                    "type": "integer"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -8941,16 +10057,93 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "returnedQty": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "totalPrice": {
                     "type": "number"
                 },
                 "unitPrice": {
                     "type": "number"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.Payment": {
+            "type": "object",
+            "properties": {
+                "Allocations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_domain.PaymentAllocation"
+                    }
+                },
+                "Amount": {
+                    "type": "number"
+                },
+                "Customer": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.User"
+                },
+                "CustomerID": {
+                    "type": "integer"
+                },
+                "JournalEntryID": {
+                    "type": "integer"
+                },
+                "Method": {
+                    "description": "cash, card, bkash, bank",
+                    "type": "string"
+                },
+                "Notes": {
+                    "type": "string"
+                },
+                "ReceivedAt": {
+                    "type": "string"
+                },
+                "ReceivedBy": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.PaymentAllocation": {
+            "type": "object",
+            "properties": {
+                "AccountsReceivable": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.AccountsReceivable"
+                },
+                "AccountsReceivableID": {
+                    "type": "integer"
+                },
+                "Amount": {
+                    "type": "number"
+                },
+                "PaymentID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -8988,6 +10181,24 @@ const docTemplate = `{
         "inventory_backend_internal_domain.Product": {
             "type": "object",
             "properties": {
+                "AllowFractional": {
+                    "description": "AllowFractional marks measured goods (wire, fabric, fuel) that can be\nsold in non-whole quantities (1.2 ft, 14 in). Countable goods stay whole.",
+                    "type": "boolean"
+                },
+                "BaseUnit": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Unit"
+                },
+                "BaseUnitID": {
+                    "description": "BaseUnit is the unit stock is tracked in. nil → countable \"each\".\nSellingPrice/PurchasePrice are expressed PER BASE UNIT by default.",
+                    "type": "integer"
+                },
+                "ProductUnits": {
+                    "description": "ProductUnits are the alternate units this product can be sold/purchased in.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_domain.ProductUnit"
+                    }
+                },
                 "barcodeUPC": {
                     "description": "Index for barcode lookups",
                     "type": "string"
@@ -9089,6 +10300,51 @@ const docTemplate = `{
                     "$ref": "#/definitions/inventory_backend_internal_domain.Product"
                 },
                 "productID": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.ProductUnit": {
+            "type": "object",
+            "properties": {
+                "Barcode": {
+                    "description": "unit-specific barcode (a coil ≠ a foot)",
+                    "type": "string"
+                },
+                "Factor": {
+                    "description": "1 of this unit = Factor base-stock-units",
+                    "type": "number"
+                },
+                "IsActive": {
+                    "type": "boolean"
+                },
+                "Price": {
+                    "description": "selling price per this unit (0 → derive)",
+                    "type": "number"
+                },
+                "ProductID": {
+                    "type": "integer"
+                },
+                "PurchasePrice": {
+                    "description": "purchase price per this unit (0 → derive)",
+                    "type": "number"
+                },
+                "Unit": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Unit"
+                },
+                "UnitID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
                     "type": "integer"
                 },
                 "updatedAt": {
@@ -9214,6 +10470,12 @@ const docTemplate = `{
         "inventory_backend_internal_domain.PurchaseOrderItem": {
             "type": "object",
             "properties": {
+                "baseOrderedQuantity": {
+                    "type": "number"
+                },
+                "baseReceivedQuantity": {
+                    "type": "number"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -9224,7 +10486,8 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "orderedQuantity": {
-                    "type": "integer"
+                    "description": "in UnitID (or base when nil)",
+                    "type": "number"
                 },
                 "product": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Product"
@@ -9239,10 +10502,21 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "receivedQuantity": {
-                    "description": "Quantity actually received",
+                    "description": "in UnitID (or base when nil)",
+                    "type": "number"
+                },
+                "unit": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Unit"
+                },
+                "unitFactor": {
+                    "description": "1 purchase unit = factor base units",
+                    "type": "number"
+                },
+                "unitID": {
                     "type": "integer"
                 },
                 "unitPrice": {
+                    "description": "per purchase unit",
                     "type": "number"
                 },
                 "updatedAt": {
@@ -9276,6 +10550,10 @@ const docTemplate = `{
                     "$ref": "#/definitions/gorm.DeletedAt"
                 },
                 "id": {
+                    "type": "integer"
+                },
+                "journalEntryID": {
+                    "description": "ledger entry posted when stock leaves",
                     "type": "integer"
                 },
                 "purchaseOrder": {
@@ -9353,7 +10631,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "reason": {
                     "type": "string"
@@ -9370,7 +10648,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "currentStock": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "deletedAt": {
                     "$ref": "#/definitions/gorm.DeletedAt"
@@ -9382,7 +10661,8 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "predictedDemand": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "product": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Product"
@@ -9402,7 +10682,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "suggestedOrderQuantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "supplier": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Supplier"
@@ -9432,6 +10712,10 @@ const docTemplate = `{
                     "$ref": "#/definitions/gorm.DeletedAt"
                 },
                 "id": {
+                    "type": "integer"
+                },
+                "journalEntryID": {
+                    "description": "ledger entry posted on approval",
                     "type": "integer"
                 },
                 "order": {
@@ -9497,7 +10781,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "reason": {
                     "type": "string"
@@ -9573,14 +10857,16 @@ const docTemplate = `{
                 },
                 "newQuantity": {
                     "description": "Snapshot of quantity after adjustment",
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "notes": {
                     "type": "string"
                 },
                 "previousQuantity": {
                     "description": "Snapshot of quantity before adjustment",
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "product": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Product"
@@ -9589,7 +10875,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "reasonCode": {
                     "description": "e.g., \"DAMAGED_GOODS\", \"STOCK_TAKE_CORRECTION\"",
@@ -9598,6 +10884,10 @@ const docTemplate = `{
                 "type": {
                     "description": "e.g., \"STOCK_IN\", \"STOCK_OUT\"",
                     "type": "string"
+                },
+                "unitCost": {
+                    "description": "valuation per base unit at the time of the move",
+                    "type": "number"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -9666,6 +10956,153 @@ const docTemplate = `{
                 }
             }
         },
+        "inventory_backend_internal_domain.SupplierPayment": {
+            "type": "object",
+            "properties": {
+                "Allocations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_domain.SupplierPaymentAllocation"
+                    }
+                },
+                "Amount": {
+                    "type": "number"
+                },
+                "JournalEntryID": {
+                    "type": "integer"
+                },
+                "Method": {
+                    "description": "cash, card, bkash, bank",
+                    "type": "string"
+                },
+                "Notes": {
+                    "type": "string"
+                },
+                "PaidAt": {
+                    "type": "string"
+                },
+                "PaidBy": {
+                    "type": "integer"
+                },
+                "Supplier": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Supplier"
+                },
+                "SupplierID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.SupplierPaymentAllocation": {
+            "type": "object",
+            "properties": {
+                "AccountsPayable": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.AccountsPayable"
+                },
+                "AccountsPayableID": {
+                    "type": "integer"
+                },
+                "Amount": {
+                    "type": "number"
+                },
+                "SupplierPaymentID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.Unit": {
+            "type": "object",
+            "properties": {
+                "Code": {
+                    "description": "ft, in, m, kg, lb, each, dozen",
+                    "type": "string"
+                },
+                "DimensionID": {
+                    "type": "integer"
+                },
+                "Factor": {
+                    "description": "relative to dimension base unit",
+                    "type": "number"
+                },
+                "IsBase": {
+                    "type": "boolean"
+                },
+                "Name": {
+                    "description": "Foot, Inch, Meter",
+                    "type": "string"
+                },
+                "Symbol": {
+                    "description": "ft, in, m",
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "dimension": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.UnitDimension"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.UnitDimension": {
+            "type": "object",
+            "properties": {
+                "BaseUnitID": {
+                    "description": "canonical unit for this dimension",
+                    "type": "integer"
+                },
+                "Code": {
+                    "description": "length, mass, volume, count, area, time",
+                    "type": "string"
+                },
+                "Name": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "inventory_backend_internal_domain.User": {
             "type": "object",
             "properties": {
@@ -9675,11 +11112,18 @@ const docTemplate = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "deactivatedAt": {
+                    "description": "DeactivatedAt starts the retention clock. It is set when an existing\nuser transitions from active to inactive, not when a pending account is\ncreated.",
+                    "type": "string"
+                },
                 "deletedAt": {
                     "$ref": "#/definitions/gorm.DeletedAt"
                 },
                 "email": {
                     "type": "string"
+                },
+                "emailVerified": {
+                    "type": "boolean"
                 },
                 "firstName": {
                     "type": "string"
@@ -9687,8 +11131,17 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "identityProvider": {
+                    "type": "string"
+                },
                 "isActive": {
                     "type": "boolean"
+                },
+                "keycloakSub": {
+                    "type": "string"
+                },
+                "lastLoginAt": {
+                    "type": "string"
                 },
                 "lastName": {
                     "type": "string"
@@ -9699,9 +11152,6 @@ const docTemplate = `{
                 },
                 "loyalty": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.LoyaltyAccount"
-                },
-                "password": {
-                    "type": "string"
                 },
                 "phoneNumber": {
                     "type": "string"
@@ -9797,7 +11247,8 @@ const docTemplate = `{
                     "format": "float64"
                 },
                 "itemCount": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "marginPercent": {
                     "type": "number",
@@ -9856,7 +11307,8 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "currentStock": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "daysSinceSale": {
                     "type": "integer"
@@ -9941,7 +11393,8 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "currentStock": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "daysOfStock": {
                     "type": "number",
@@ -10008,7 +11461,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number",
+                    "format": "float64"
                 },
                 "reason": {
                     "type": "string"
@@ -10091,8 +11545,11 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer",
-                    "minimum": 1
+                    "type": "number"
+                },
+                "unitId": {
+                    "description": "selling unit; nil/omitted = product base unit",
+                    "type": "integer"
                 }
             }
         },
@@ -10106,14 +11563,40 @@ const docTemplate = `{
                 "customerId": {
                     "type": "integer"
                 },
+                "dueDate": {
+                    "description": "for credit sales: when payment is due",
+                    "type": "string"
+                },
                 "items": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/inventory_backend_internal_requests.CheckoutItem"
                     }
                 },
-                "paymentMethod": {
+                "manualDiscountReason": {
                     "type": "string"
+                },
+                "manualDiscountType": {
+                    "description": "Manual discount (admin opt-in; requires pos.discount permission).",
+                    "type": "string",
+                    "enum": [
+                        "percent",
+                        "fixed"
+                    ]
+                },
+                "manualDiscountValue": {
+                    "type": "number",
+                    "minimum": 0
+                },
+                "paymentMethod": {
+                    "description": "\"credit\" = unpaid delivery (accounts receivable)",
+                    "type": "string",
+                    "enum": [
+                        "bkash",
+                        "card",
+                        "cash",
+                        "credit"
+                    ]
                 },
                 "pointsToRedeem": {
                     "description": "Optional points to redeem",
@@ -10146,7 +11629,6 @@ const docTemplate = `{
                 "email",
                 "firstName",
                 "lastName",
-                "password",
                 "phoneNumber",
                 "username"
             ],
@@ -10159,10 +11641,6 @@ const docTemplate = `{
                 },
                 "lastName": {
                     "type": "string"
-                },
-                "password": {
-                    "type": "string",
-                    "minLength": 6
                 },
                 "phoneNumber": {
                     "type": "string"
@@ -10270,9 +11748,12 @@ const docTemplate = `{
             ],
             "properties": {
                 "orderedQuantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "productId": {
+                    "type": "integer"
+                },
+                "unitId": {
                     "type": "integer"
                 },
                 "unitPrice": {
@@ -10530,7 +12011,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "receivedQuantity": {
-                    "type": "integer"
+                    "type": "number"
                 }
             }
         },
@@ -10546,17 +12027,6 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/inventory_backend_internal_requests.ReceivePOItemRequest"
                     }
-                }
-            }
-        },
-        "inventory_backend_internal_requests.RefreshTokenRequest": {
-            "type": "object",
-            "required": [
-                "refreshToken"
-            ],
-            "properties": {
-                "refreshToken": {
-                    "type": "string"
                 }
             }
         },
@@ -10607,7 +12077,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "reasonCode": {
                     "type": "string"
@@ -10637,7 +12107,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 }
             }
         },
@@ -10657,7 +12127,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "number"
                 },
                 "sourceLocationId": {
                     "type": "integer"
@@ -10776,21 +12246,6 @@ const docTemplate = `{
                 }
             }
         },
-        "inventory_backend_internal_requests.UserLoginRequest": {
-            "type": "object",
-            "required": [
-                "password",
-                "username"
-            ],
-            "properties": {
-                "password": {
-                    "type": "string"
-                },
-                "username": {
-                    "type": "string"
-                }
-            }
-        },
         "inventory_backend_internal_requests.UserNotificationSettingsRequest": {
             "type": "object",
             "properties": {
@@ -10805,43 +12260,6 @@ const docTemplate = `{
                 },
                 "smsNotificationsEnabled": {
                     "type": "boolean"
-                }
-            }
-        },
-        "inventory_backend_internal_requests.UserRegisterRequest": {
-            "type": "object",
-            "required": [
-                "password",
-                "role",
-                "username"
-            ],
-            "properties": {
-                "address": {
-                    "type": "string"
-                },
-                "email": {
-                    "type": "string"
-                },
-                "firstName": {
-                    "type": "string"
-                },
-                "lastName": {
-                    "type": "string"
-                },
-                "password": {
-                    "type": "string",
-                    "minLength": 6
-                },
-                "phoneNumber": {
-                    "type": "string"
-                },
-                "role": {
-                    "type": "string"
-                },
-                "username": {
-                    "type": "string",
-                    "maxLength": 50,
-                    "minLength": 3
                 }
             }
         },
@@ -10860,10 +12278,6 @@ const docTemplate = `{
                 "lastName": {
                     "type": "string"
                 },
-                "password": {
-                    "type": "string",
-                    "minLength": 6
-                },
                 "phoneNumber": {
                     "type": "string"
                 },
@@ -10874,6 +12288,59 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 50,
                     "minLength": 3
+                }
+            }
+        },
+        "inventory_backend_internal_services.APAgingBucket": {
+            "type": "object",
+            "properties": {
+                "Amount": {
+                    "type": "number"
+                },
+                "Count": {
+                    "type": "integer"
+                },
+                "Label": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_services.ARAgingBucket": {
+            "type": "object",
+            "properties": {
+                "Amount": {
+                    "type": "number"
+                },
+                "Count": {
+                    "type": "integer"
+                },
+                "Label": {
+                    "description": "Current, 1-30, 31-60, 61-90, 90+",
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_services.BalanceSheet": {
+            "type": "object",
+            "properties": {
+                "Assets": {
+                    "type": "number"
+                },
+                "Balanced": {
+                    "type": "boolean"
+                },
+                "Equity": {
+                    "type": "number"
+                },
+                "Liabilities": {
+                    "type": "number"
+                },
+                "RetainedEarnings": {
+                    "description": "net income rolled into equity",
+                    "type": "number"
+                },
+                "TotalLiabilitiesAndEquity": {
+                    "type": "number"
                 }
             }
         },
@@ -10892,7 +12359,7 @@ const docTemplate = `{
                                 "type": "integer"
                             },
                             "quantity": {
-                                "type": "integer"
+                                "type": "number"
                             },
                             "reason": {
                                 "type": "string"
@@ -10908,6 +12375,171 @@ const docTemplate = `{
                 },
                 "supplier_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "inventory_backend_internal_services.IncomeStatement": {
+            "type": "object",
+            "properties": {
+                "COGS": {
+                    "type": "number"
+                },
+                "Expenses": {
+                    "description": "non-COGS expenses",
+                    "type": "number"
+                },
+                "GrossProfit": {
+                    "type": "number"
+                },
+                "NetIncome": {
+                    "type": "number"
+                },
+                "Revenue": {
+                    "type": "number"
+                }
+            }
+        },
+        "inventory_backend_internal_services.PaymentAllocationInput": {
+            "type": "object",
+            "properties": {
+                "accountsReceivableID": {
+                    "type": "integer"
+                },
+                "amount": {
+                    "type": "number",
+                    "format": "float64"
+                }
+            }
+        },
+        "inventory_backend_internal_services.RetentionResult": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "type": "integer"
+                },
+                "cutoff": {
+                    "type": "string"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "purged": {
+                    "type": "integer"
+                }
+            }
+        },
+        "inventory_backend_internal_services.RoleSyncResult": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "compositesUpdated": {
+                    "type": "integer"
+                },
+                "inSync": {
+                    "type": "boolean"
+                },
+                "permissionRolesSynced": {
+                    "type": "integer"
+                },
+                "rolesDeleted": {
+                    "type": "integer"
+                },
+                "rolesSynced": {
+                    "type": "integer"
+                }
+            }
+        },
+        "inventory_backend_internal_services.RoleSyncValidation": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "compositeDrift": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inSync": {
+                    "type": "boolean"
+                },
+                "missingPermissionRoles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "missingRoles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "orphanedRoles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "permissionMetadataDrift": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "roleMetadataDrift": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "inventory_backend_internal_services.SupplierPaymentAllocationInput": {
+            "type": "object",
+            "properties": {
+                "accountsPayableID": {
+                    "type": "integer"
+                },
+                "amount": {
+                    "type": "number",
+                    "format": "float64"
+                }
+            }
+        },
+        "inventory_backend_internal_services.TrialBalanceRow": {
+            "type": "object",
+            "properties": {
+                "AccountID": {
+                    "type": "integer"
+                },
+                "Balance": {
+                    "description": "Balance is the net (debit-positive for asset/expense, credit-positive otherwise).",
+                    "type": "number"
+                },
+                "Code": {
+                    "type": "string"
+                },
+                "Name": {
+                    "type": "string"
+                },
+                "TotalCredit": {
+                    "type": "number"
+                },
+                "TotalDebit": {
+                    "type": "number"
+                },
+                "Type": {
+                    "type": "string"
                 }
             }
         }

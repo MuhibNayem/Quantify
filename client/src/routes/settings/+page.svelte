@@ -284,168 +284,148 @@
 		</div>
 
 		<!-- General Settings -->
-		<Tabs.Content value="general" class="space-y-4 pt-1 outline-none">
-			<div in:fly={{ y: 16, duration: 300 }} class="grid gap-4">
-				<!-- Business Profile Card -->
-				<section class="panel overflow-hidden">
-					<div class="panel-header items-start">
-						<div class="flex items-start gap-3.5">
-							<span
-								class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
-							>
-								<Building2 size={18} />
-							</span>
-							<div class="space-y-0.5">
-								<h2 class="section-title">{$t('settings.general.business_profile')}</h2>
-								<p class="text-sm text-muted-foreground">
-									{$t('settings.general.business_profile_desc')}
-								</p>
-							</div>
+		<Tabs.Content value="general" class="space-y-6 pt-1 outline-none">
+			<section in:fly={{ y: 12, duration: 260 }} class="panel overflow-hidden">
+				<div class="panel-header items-start">
+					<div class="flex items-center gap-3.5">
+						<span
+							class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary ring-1 ring-primary/20"
+						>
+							<Building2 size={18} />
+						</span>
+						<div>
+							<h2 class="section-title">{$t('settings.general.business_profile')}</h2>
+							<p class="mt-0.5 text-sm text-muted-foreground">
+								{$t('settings.general.business_profile_desc')}
+							</p>
 						</div>
 					</div>
-
-					<div class="panel-body">
-						<div class="max-w-xl space-y-2">
-							<Label class="ml-1" for="business-name">{$t('settings.general.business_name')}</Label>
-							<div class="flex gap-3">
-								<Input
-									id="business-name"
-									class={inputClass}
-									bind:value={settings['business_name']}
-									placeholder="e.g. Acme Corp"
-								/>
-								<Button
-									class="btn-soothe h-11 shrink-0 px-5"
-									onclick={() => saveSetting('business_name', settings['business_name'])}
-								>
-									<Save size={16} />
-									{$t('common.save')}
-								</Button>
-							</div>
-						</div>
-					</div>
-				</section>
-
-				<!-- Localization -->
-				<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Globe size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.currency')}</h2>
-									<p class="text-xs text-muted-foreground">Symbol updates with the code.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={currencyOptions}
-										bind:value={settings['currency_code']}
-										placeholder={$t('settings.general.select_currency')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => {
-										const selected = currencyOptions.find(
-											(c) => c.value === settings['currency_code']
-										);
-										if (selected) {
-											saveSetting('currency_code', selected.value);
-											saveSetting('currency_symbol', selected.symbol);
-											settings['currency_symbol'] = selected.symbol; // Update local state
-										}
-									}}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
-
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Clock size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.timezone')}</h2>
-									<p class="text-xs text-muted-foreground">Used for all timestamps.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={timezoneOptions}
-										bind:value={settings['timezone']}
-										placeholder={$t('settings.general.select_timezone')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => saveSetting('timezone', settings['timezone'])}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
-
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Globe size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.locale')}</h2>
-									<p class="text-xs text-muted-foreground">Interface language.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={localeOptions}
-										bind:value={settings['locale']}
-										placeholder={$t('settings.general.select_locale')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => saveSetting('locale', settings['locale'])}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
 				</div>
-			</div>
+
+				<div class="divide-y divide-border/60">
+					<!-- Business Name -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<Label class="text-sm font-semibold text-foreground" for="business-name">
+								{$t('settings.general.business_name')}
+							</Label>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Shown in the workspace sidebar, browser title, and printed receipts.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<Input
+								id="business-name"
+								class="glass-input h-10 w-full flex-1 px-3.5 text-sm"
+								bind:value={settings['business_name']}
+								placeholder="e.g. Matin Enterprise"
+							/>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('business_name', settings['business_name'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Currency -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.currency')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Formats prices, invoices, POS checkout, and financial statements.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={currencyOptions}
+									bind:value={settings['currency_code']}
+									placeholder={$t('settings.general.select_currency')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => {
+									const selected = currencyOptions.find(
+										(c) => c.value === settings['currency_code']
+									);
+									if (selected) {
+										saveSetting('currency_code', selected.value);
+										saveSetting('currency_symbol', selected.symbol);
+										settings['currency_symbol'] = selected.symbol;
+									}
+								}}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Timezone -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.timezone')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Used across orders, audit logs, and reporting date boundaries.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={timezoneOptions}
+									bind:value={settings['timezone']}
+									placeholder={$t('settings.general.select_timezone')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('timezone', settings['timezone'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Locale -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.locale')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Controls interface language and regional number formatting.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={localeOptions}
+									bind:value={settings['locale']}
+									placeholder={$t('settings.general.select_locale')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('locale', settings['locale'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+				</div>
+			</section>
 		</Tabs.Content>
 
 		<!-- Business Rules -->
@@ -654,7 +634,27 @@
 
 		<!-- Security / RBAC -->
 		<Tabs.Content value="security" class="pt-1 outline-none">
-			<div in:fly={{ y: 16, duration: 300 }}>
+			<div in:fly={{ y: 16, duration: 300 }} class="space-y-4">
+				<section class="panel overflow-hidden">
+					<div class="panel-header items-start">
+						<div class="flex items-start gap-3">
+							<span
+								class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
+							>
+								<ShieldCheck size={16} />
+							</span>
+							<div class="space-y-0.5">
+								<h2 class="section-title">Two-step verification</h2>
+								<p class="text-sm text-muted-foreground">
+									Add an authenticator app as a second factor after your password.
+								</p>
+							</div>
+						</div>
+						<Button variant="outline" class="h-10 px-4" onclick={() => goto('/mfa/setup')}>
+							Manage
+						</Button>
+					</div>
+				</section>
 				<RoleManager />
 			</div>
 		</Tabs.Content>

@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	"inventory/backend/internal/services"
 )
 
 type stubUploader struct {
@@ -32,6 +34,15 @@ func (s *stubUploader) UploadFileFromMultipart(string, string, *multipart.FileHe
 func (s *stubUploader) DownloadFile(string, string) (*minio.Object, error) { return nil, nil }
 func (s *stubUploader) GetFile(string, string) (*minio.Object, error)      { return nil, nil }
 func (s *stubUploader) BucketExists(context.Context, string) (bool, error) { return s.exists, s.err }
+func (s *stubUploader) Health(context.Context) error {
+	if s.err != nil {
+		return s.err
+	}
+	if !s.exists {
+		return minio.ErrorResponse{Code: "NoSuchBucket"}
+	}
+	return nil
+}
 
 func serveReady(t *testing.T, h *ReadyHandler) *httptest.ResponseRecorder {
 	t.Helper()
@@ -90,6 +101,21 @@ func TestReady_FailsWhenDependencyDown(t *testing.T) {
 	assert.Contains(t, failed, "amqp")
 	assert.Contains(t, failed, "minio")
 	assert.NotContains(t, failed, "redis", "healthy redis must not be reported as failed")
+}
+
+func TestReady_FailsWhenRequiredRoleSyncIsNotReady(t *testing.T) {
+	h := &ReadyHandler{
+		db:       newClosedDB(t),
+		redis:    newReadyTestRedis(t),
+		amqp:     nil,
+		uploader: &stubUploader{exists: false},
+		roleSync: services.NewRoleSyncService(nil, nil),
+	}
+
+	w := serveReady(t, h)
+
+	assert.Equal(t, 503, w.Code)
+	assert.Contains(t, failedDeps(t, w), "role_sync")
 }
 
 func TestReady_ReportsRedisDown(t *testing.T) {

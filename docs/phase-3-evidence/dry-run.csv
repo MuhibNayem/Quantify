@@ -1,0 +1,9 @@
+user_id,username,email,role,active,status,keycloak_sub,detail
+1,phase3-admin,phase3-admin@example.test,Admin,true,would_create,,
+2,phase3-staff,phase3-staff@example.test,Staff,true,would_create,,
+3,phase3-customer,phase3-customer@example.test,Customer,true,would_create,,
+4,phase3-linked,phase3-linked@example.test,Staff,true,would_link,b2382564-69b6-4be9-8609-a8db6dc16905,
+5,phase3-missing-email,,Staff,false,missing_email,,user has no email address
+6,phase3-invalid-email,not-an-email,Staff,false,invalid_email,,email address is not a single valid mailbox
+7,phase3-custom-role,phase3-custom@example.test,Custom,false,unsupported_role,,local role cannot be mapped to a Keycloak realm role
+8,ai-agent,ai-agent@quantify.com,Admin,true,skipped_ai_phase4,,AI service account is deferred to Phase 4

@@ -34,4 +34,12 @@ var (
 	AlertsFiredTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "alerts_fired_total", Help: "Alerts fired",
 	}, []string{"type"})
+
+	RoleSyncRunsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "role_sync_runs_total", Help: "Keycloak role synchronization runs",
+	}, []string{"status"})
+
+	RoleSyncInSync = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "role_sync_in_sync", Help: "1 when local roles/permissions match Keycloak",
+	})
 )

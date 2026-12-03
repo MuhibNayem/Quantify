@@ -17,10 +17,12 @@ type Uploader interface {
 	DownloadFile(bucketName, objectName string) (*minio.Object, error)
 	GetFile(bucketName string, objectName string) (*minio.Object, error)
 	BucketExists(ctx context.Context, bucketName string) (bool, error)
+	Health(ctx context.Context) error
 }
 
 type MinIOUploader struct {
-	Client *minio.Client
+	Client     *minio.Client
+	bucketName string
 }
 
 func NewMinIOUploader(cfg *config.Config) (*MinIOUploader, error) {
@@ -32,7 +34,24 @@ func NewMinIOUploader(cfg *config.Config) (*MinIOUploader, error) {
 		return nil, err
 	}
 
-	return &MinIOUploader{Client: minioClient}, nil
+	return &MinIOUploader{Client: minioClient, bucketName: cfg.MinioBucketName}, nil
+}
+
+func (u *MinIOUploader) Health(ctx context.Context) error {
+	if u == nil || u.Client == nil {
+		return minio.ErrorResponse{Code: "NoClient"}
+	}
+	if u.bucketName == "" {
+		return minio.ErrorResponse{Code: "NoBucket"}
+	}
+	exists, err := u.Client.BucketExists(ctx, u.bucketName)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	return u.Client.MakeBucket(ctx, u.bucketName, minio.MakeBucketOptions{})
 }
 
 func (u *MinIOUploader) UploadFile(bucketName, objectName string, file *bytes.Buffer, fileSize int64) (minio.UploadInfo, error) {

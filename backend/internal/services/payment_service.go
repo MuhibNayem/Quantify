@@ -20,6 +20,7 @@ import (
 	"inventory/backend/internal/config"
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/repository"
+	"inventory/backend/internal/units"
 )
 
 const (
@@ -88,7 +89,7 @@ func (s *paymentService) CreatePayment(paymentMethod string, total float64, tran
 	// Create a new transaction with a "pending" status
 	transaction := &domain.Transaction{
 		OrderID:              tranID,
-		Amount:               int64(total * 100), // Store amount in smallest currency unit
+		Amount:               units.ToCents(units.Dec(total)), // Store amount in smallest currency unit without float truncation
 		Currency:             currency,
 		PaymentMethod:        paymentMethod,
 		Status:               "pending",

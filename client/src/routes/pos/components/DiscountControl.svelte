@@ -37,6 +37,10 @@
 		{ id: 'fixed', label: $t('pos.discount.type_fixed'), icon: BadgePercent }
 	]);
 
+	const effectiveMaxAmount = $derived(
+		maxAmount > 0 ? maxAmount : Math.round(subtotal * maxPercent) / 100
+	);
+
 	function clearDiscount() {
 		discountValue = 0;
 		discountReason = '';
@@ -65,7 +69,7 @@
 
 	<div class="space-y-3 p-4">
 		<div class="flex rounded-lg bg-muted p-0.5">
-			{#each segments as seg}
+			{#each segments as seg (seg.id)}
 				<button
 					type="button"
 					onclick={() => (discountType = seg.id)}
@@ -89,10 +93,8 @@
 				<span class="num-mono text-[0.65rem] text-muted-foreground">
 					{#if discountType === 'percent'}
 						{$t('pos.discount.max_percent_hint', { max: maxPercent })}
-					{:else if maxAmount > 0}
-						{$t('pos.discount.max_amount_hint', { max: formatCurrency(maxAmount) })}
 					{:else}
-						{$t('pos.discount.no_cap_hint')}
+						{$t('pos.discount.max_amount_hint', { max: formatCurrency(effectiveMaxAmount) })}
 					{/if}
 				</span>
 			</div>
@@ -111,7 +113,7 @@
 					{#if discountType === 'percent'}
 						{$t('pos.discount.error_exceed_percent', { max: maxPercent })}
 					{:else}
-						{$t('pos.discount.error_exceed_amount', { max: formatCurrency(maxAmount) })}
+						{$t('pos.discount.error_exceed_amount', { max: formatCurrency(effectiveMaxAmount) })}
 					{/if}
 				</p>
 			{/if}

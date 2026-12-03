@@ -25,11 +25,20 @@ func TestPOReceiveFlow(t *testing.T) {
 
 	supplier := domain.Supplier{Name: "Acme Corp", Email: "acme@test.com"}
 	require.NoError(t, db.Create(&supplier).Error)
+	category := domain.Category{Name: "Hardware"}
+	require.NoError(t, db.Create(&category).Error)
+	subCategory := domain.SubCategory{Name: "Gadgets", CategoryID: category.ID}
+	require.NoError(t, db.Create(&subCategory).Error)
+	location := domain.Location{Name: "Receiving"}
+	require.NoError(t, db.Create(&location).Error)
 
 	product := domain.Product{
 		SKU:           "PO-SKU-1",
 		Name:          "Gadget",
+		CategoryID:    category.ID,
+		SubCategoryID: &subCategory.ID,
 		SupplierID:    supplier.ID,
+		LocationID:    location.ID,
 		PurchasePrice: 25.0,
 		SellingPrice:  50.0,
 		Status:        "Active",
@@ -58,7 +67,7 @@ func TestPOReceiveFlow(t *testing.T) {
 
 	receivedItems := []struct {
 		PurchaseOrderItemID uint
-		ReceivedQuantity    int
+		ReceivedQuantity    float64
 		BatchNumber         string
 		ExpiryDate          *time.Time
 	}{
@@ -80,11 +89,11 @@ func TestPOReceiveFlow(t *testing.T) {
 	require.NoError(t, db.Where("product_id = ?", product.ID).Find(&batches).Error)
 	assert.Len(t, batches, 2)
 
-	totalQty := 0
+	totalQty := 0.0
 	for _, b := range batches {
 		totalQty += b.Quantity
 	}
-	assert.Equal(t, 100, totalQty)
+	assert.Equal(t, 100.0, totalQty)
 
 	var adjustments []domain.StockAdjustment
 	require.NoError(t, db.Where("product_id = ? AND reason_code = ?", product.ID, "PURCHASE").Find(&adjustments).Error)

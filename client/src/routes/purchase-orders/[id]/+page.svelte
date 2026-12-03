@@ -2,16 +2,18 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { ArrowLeft, ShoppingCart } from 'lucide-svelte';
-	import { cn, poNumber } from '$lib/utils';
+	import { ArrowLeft, ShoppingCart, PackageCheck, CheckCircle2 } from 'lucide-svelte';
+	import { cn, poNumber, formatCurrency } from '$lib/utils';
 	import Breadcrumbs from '$lib/components/ui/breadcrumbs.svelte';
 	import ActivityHistory from '$lib/components/activity-history.svelte';
+	import ReceivePOModal from '../ReceivePOModal.svelte';
 
 	import { replenishmentApi } from '$lib/api/resources';
 	import { toast } from 'svelte-sonner';
 	import { invalidateAll, goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
 	import { auth } from '$lib/stores/auth';
+	import { settings } from '$lib/stores/settings';
 
 	// Types
 	import type { PageData } from './$types';
@@ -29,7 +31,29 @@
 		}
 	});
 
-	let isCancelling = false;
+	let isCancelling = $state(false);
+	let isApproving = $state(false);
+	let receiveOpen = $state(false);
+
+	function money(v: number): string {
+		void $settings.currency_code;
+		void $settings.locale;
+		return formatCurrency(v);
+	}
+
+	async function handleApprovePO() {
+		if (!purchaseOrder) return;
+		isApproving = true;
+		try {
+			await replenishmentApi.approvePO(purchaseOrder.ID);
+			toast.success(`${poNumber(purchaseOrder.ID)} approved — ready to receive goods`);
+			await invalidateAll();
+		} catch (e: any) {
+			toast.error('Failed to approve PO', { description: e?.response?.data?.error || e.message });
+		} finally {
+			isApproving = false;
+		}
+	}
 
 	async function handleCancelPO() {
 		if (
@@ -79,7 +103,7 @@
 		<!-- HEADER -->
 		<header class="page-header">
 			<a
-				href="/intelligence"
+				href="/purchase-orders"
 				class="flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<span
@@ -87,12 +111,31 @@
 				>
 					<ArrowLeft class="h-4 w-4" />
 				</span>
-				Back to Intelligence
+				Back to Purchase Orders
 			</a>
 			{#if purchaseOrder && !['CANCELLED', 'COMPLETED', 'RECEIVED'].includes(purchaseOrder.Status)}
-				<Button variant="destructive" size="sm" onclick={handleCancelPO} disabled={isCancelling}>
-					{isCancelling ? 'Cancelling...' : 'Cancel Order'}
-				</Button>
+				<div class="flex items-center gap-2">
+					{#if purchaseOrder.Status === 'DRAFT'}
+						<Button
+							size="sm"
+							onclick={handleApprovePO}
+							disabled={isApproving}
+							class="btn-soothe gap-1.5"
+						>
+							<CheckCircle2 class="h-4 w-4" />
+							{isApproving ? 'Approving...' : 'Approve Order'}
+						</Button>
+					{/if}
+					{#if ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'].includes(purchaseOrder.Status)}
+						<Button size="sm" onclick={() => (receiveOpen = true)} class="btn-soothe gap-1.5">
+							<PackageCheck class="h-4 w-4" />
+							Receive Goods
+						</Button>
+					{/if}
+					<Button variant="destructive" size="sm" onclick={handleCancelPO} disabled={isCancelling}>
+						{isCancelling ? 'Cancelling...' : 'Cancel Order'}
+					</Button>
+				</div>
 			{/if}
 		</header>
 
@@ -121,7 +164,7 @@
 									href="/suppliers/{purchaseOrder.SupplierID}"
 									class="text-base font-semibold text-foreground transition-colors hover:text-primary hover:underline"
 								>
-									{`Supplier #${purchaseOrder.SupplierID}`}
+									{purchaseOrder.Supplier?.Name || `Supplier #${purchaseOrder.SupplierID}`}
 								</a>
 							</div>
 							<div>
@@ -195,9 +238,26 @@
 														{item.Product?.Name || `Product ID: ${item.ProductID}`}
 													</a>
 												</td>
-												<td class="col-num">{item.OrderedQuantity}</td>
-												<td class="col-num">{item.ReceivedQuantity}</td>
-												<td class="col-num">${item.UnitPrice.toFixed(2)}</td>
+												<td class="col-num">
+													{item.OrderedQuantity}
+													<span class="ml-1 text-xs text-muted-foreground">
+														{item.Unit?.Symbol || 'base'}
+													</span>
+												</td>
+												<td class="col-num">
+													{item.ReceivedQuantity}
+													<span class="ml-1 text-xs text-muted-foreground">
+														{item.Unit?.Symbol || 'base'}
+													</span>
+												</td>
+												<td class="col-num">
+													{money(item.UnitPrice)}
+													{#if item.UnitFactor && item.UnitFactor !== 1}
+														<span class="ml-1 text-xs text-muted-foreground">
+															/ {item.Unit?.Symbol || 'unit'}
+														</span>
+													{/if}
+												</td>
 											</tr>
 										{/each}
 									{:else}
@@ -226,3 +286,5 @@
 		{/if}
 	</section>
 </div>
+
+<ReceivePOModal bind:open={receiveOpen} po={purchaseOrder} onreceived={() => invalidateAll()} />

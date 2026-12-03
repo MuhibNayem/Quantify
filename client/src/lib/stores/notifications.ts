@@ -1,8 +1,9 @@
 import { browser } from '$app/environment';
+import { API_BASE_URL } from '$lib/api';
 import { notificationsApi } from '$lib/api/resources';
 import type { Notification } from '$lib/types';
 import { get, writable } from 'svelte/store';
-import { auth } from './auth';
+import { auth, checkUserPermission } from './auth';
 
 type NotificationStoreState = {
 	items: Notification[];
@@ -14,19 +15,27 @@ type NotificationStoreState = {
 
 const deriveDefaultWsUrl = () => {
 	const explicit = import.meta.env.VITE_WS_BASE_URL;
-	if (explicit) return explicit;
-
-	const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8080/api/v1';
+	const rawBase = explicit || API_BASE_URL || 'http://localhost:8080/api/v1';
 	try {
-		const url = new URL(apiBase);
+		const url = new URL(rawBase);
+		// Ensure browser hostname matches the SPA origin when both are loopback
+		// so SameSite/host-only HttpOnly cookies are actually sent on /ws upgrade.
+		if (
+			browser &&
+			window.location.hostname === 'localhost' &&
+			url.hostname === '127.0.0.1'
+		) {
+			url.hostname = 'localhost';
+		}
 		url.pathname = '/ws';
 		url.search = '';
 		url.hash = '';
-		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+		if (url.protocol === 'https:') url.protocol = 'wss:';
+		else if (url.protocol === 'http:') url.protocol = 'ws:';
 		return url.toString();
 	} catch {
-		// fallback to localhost secure guess
-		return 'ws://127.0.0.1:8080/ws';
+		const host = browser ? window.location.hostname : 'localhost';
+		return `ws://${host}:8080/ws`;
 	}
 };
 
@@ -48,6 +57,8 @@ function createNotificationStore() {
 	let socket: WebSocket | null = null;
 	let reconnectHandle: ReturnType<typeof setTimeout> | null = null;
 	let initializing = false;
+	let reconnectAttempts = 0;
+	let authRejected = false;
 
 	const cleanupSocket = () => {
 		if (reconnectHandle) {
@@ -86,9 +97,10 @@ function createNotificationStore() {
 				loading: false,
 				error: null
 			}));
-		} catch (error: any) {
+		} catch (error: unknown) {
+			const respErr = error as { response?: { data?: { error?: string } }; message?: string };
 			const message =
-				error?.response?.data?.error || error?.message || 'Unable to load notifications';
+				respErr?.response?.data?.error || respErr?.message || 'Unable to load notifications';
 			update((state) => ({ ...state, loading: false, error: message }));
 		} finally {
 			initializing = false;
@@ -102,7 +114,7 @@ function createNotificationStore() {
 
 		let authTimeout: ReturnType<typeof setTimeout> | null = null;
 
-		// The access cookie authenticates the WebSocket handshake. The first
+		// The opaque session cookie authenticates the WebSocket handshake. The first
 		// message carries no token — it only tells the server to finish auth.
 		socket = new WebSocket(WS_BASE_URL);
 
@@ -116,8 +128,10 @@ function createNotificationStore() {
 		socket.onclose = () => {
 			if (authTimeout) clearTimeout(authTimeout);
 			update((state) => ({ ...state, connected: false }));
-			if (browser && currentUserId) {
-				reconnectHandle = setTimeout(connectSocket, 5000);
+			if (browser && currentUserId && !authRejected) {
+				const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempts));
+				reconnectAttempts = Math.min(reconnectAttempts + 1, 5);
+				reconnectHandle = setTimeout(connectSocket, delay);
 			}
 		};
 
@@ -131,12 +145,15 @@ function createNotificationStore() {
 
 				if (payload?.type === 'auth_ok') {
 					if (authTimeout) clearTimeout(authTimeout);
+					reconnectAttempts = 0;
+					authRejected = false;
 					update((state) => ({ ...state, connected: true }));
 					return;
 				}
 
 				if (payload?.type === 'auth_error') {
 					if (authTimeout) clearTimeout(authTimeout);
+					authRejected = true;
 					socket?.close();
 					return;
 				}
@@ -163,6 +180,9 @@ function createNotificationStore() {
 					const unreadCount = notification.IsRead ? state.unreadCount : state.unreadCount + 1;
 					return { ...state, items: nextItems, unreadCount };
 				});
+				if (browser) {
+					window.dispatchEvent(new CustomEvent('notification-received', { detail: notification }));
+				}
 			} catch (error) {
 				console.error('Failed to parse websocket payload', error);
 			}
@@ -173,7 +193,11 @@ function createNotificationStore() {
 		if (!browser) return;
 		const authState = get(auth);
 		const nextUserId = authState.user?.ID ?? null;
-		const hasPermission = authState.permissions?.includes('notifications.read');
+		const hasPermission = checkUserPermission(
+			authState.user,
+			authState.permissions ?? [],
+			'notifications.read'
+		);
 
 		if (!nextUserId || !hasPermission) {
 			currentUserId = null;
@@ -213,6 +237,22 @@ function createNotificationStore() {
 		});
 	};
 
+	const markNotificationUnread = async (notificationId: number) => {
+		if (!currentUserId) throw new Error('User not authenticated');
+		await notificationsApi.markUnread(currentUserId, notificationId);
+		update((state) => {
+			let increment = 0;
+			const items = state.items.map((item) => {
+				if (item.ID === notificationId && item.IsRead) {
+					increment = 1;
+					return { ...item, IsRead: false, ReadAt: null };
+				}
+				return item;
+			});
+			return { ...state, items, unreadCount: state.unreadCount + increment };
+		});
+	};
+
 	const markAllAsRead = async () => {
 		if (!currentUserId) throw new Error('User not authenticated');
 		await notificationsApi.markAllRead(currentUserId);
@@ -225,6 +265,34 @@ function createNotificationStore() {
 		}));
 	};
 
+	const deleteNotification = async (notificationId: number) => {
+		if (!currentUserId) throw new Error('User not authenticated');
+		await notificationsApi.remove(currentUserId, notificationId);
+		update((state) => {
+			const target = state.items.find((item) => item.ID === notificationId);
+			const decrement = target && !target.IsRead ? 1 : 0;
+			return {
+				...state,
+				items: state.items.filter((item) => item.ID !== notificationId),
+				unreadCount: Math.max(0, state.unreadCount - decrement)
+			};
+		});
+	};
+
+	const clearReadNotifications = async () => {
+		if (!currentUserId) throw new Error('User not authenticated');
+		const res = await notificationsApi.clearRead(currentUserId);
+		update((state) => ({
+			...state,
+			items: state.items.filter((item) => !item.IsRead)
+		}));
+		return res;
+	};
+
+	const syncUnreadCount = (count: number) => {
+		update((state) => ({ ...state, unreadCount: Math.max(0, count) }));
+	};
+
 	const refresh = async () => {
 		await fetchNotifications();
 	};
@@ -233,7 +301,11 @@ function createNotificationStore() {
 		subscribe,
 		update,
 		markNotificationRead,
+		markNotificationUnread,
 		markAllAsRead,
+		deleteNotification,
+		clearReadNotifications,
+		syncUnreadCount,
 		refresh
 	};
 }

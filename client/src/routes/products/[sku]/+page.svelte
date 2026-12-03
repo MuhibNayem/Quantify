@@ -3,13 +3,64 @@
 	import { page } from '$app/stores';
 	import { toast } from 'svelte-sonner';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { ArrowLeft, Info, History } from 'lucide-svelte';
+	import { ArrowLeft, Info, History, QrCode, Download, Printer } from 'lucide-svelte';
 	import Breadcrumbs from '$lib/components/ui/breadcrumbs.svelte';
 	import ActivityHistory from '$lib/components/activity-history.svelte';
+	import { barcodeApi } from '$lib/api/resources';
+	import { formatCurrency } from '$lib/utils';
+	import { Button } from '$lib/components/ui/button';
 	import type { PageData } from './$types';
 	import { auth } from '$lib/stores/auth';
+	import { settings } from '$lib/stores/settings';
 	import { goto } from '$app/navigation';
 	import { addRecent } from '$lib/recent';
+
+	const formatMoney = (amount?: number | null) =>
+		amount != null
+			? new Intl.NumberFormat($settings.locale || 'en-US', {
+					style: 'currency',
+					currency: $settings.currency_code || 'USD'
+				}).format(amount)
+			: 'N/A';
+
+	let labelFormat = $state<'qr' | 'code128'>('qr');
+	let selectedUnitId = $state<string>('');
+	let labelBlobUrl = $state<string | null>(null);
+	let loadingLabel = $state(false);
+
+	async function loadLabelPreview() {
+		if (!product?.SKU) return;
+		loadingLabel = true;
+		try {
+			const blob = await barcodeApi.generate({
+				sku: product.SKU,
+				format: labelFormat,
+				...(selectedUnitId ? { unitId: Number(selectedUnitId) } : {})
+			});
+			if (labelBlobUrl) URL.revokeObjectURL(labelBlobUrl);
+			labelBlobUrl = URL.createObjectURL(blob);
+		} catch {
+			// Ignore preview errors when endpoint unavailable.
+		} finally {
+			loadingLabel = false;
+		}
+	}
+
+	function downloadLabel() {
+		if (!labelBlobUrl || !product) return;
+		const a = document.createElement('a');
+		a.href = labelBlobUrl;
+		a.download = `${product.SKU}-${labelFormat}.png`;
+		a.click();
+	}
+
+	$effect(() => {
+		if (product?.SKU) {
+			void labelFormat;
+			void selectedUnitId;
+			void loadLabelPreview();
+		}
+	});
 
 	$effect(() => {
 		if (!auth.hasPermission('products.read')) {
@@ -120,13 +171,13 @@
 								<div class="min-w-0">
 									<dt class="overline">Purchase Price</dt>
 									<dd class="num-mono mt-1 text-foreground">
-										${product.PurchasePrice?.toFixed(2) || 'N/A'}
+										{formatMoney(product.PurchasePrice)}
 									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Selling Price</dt>
 									<dd class="num-mono mt-1 text-foreground">
-										${product.SellingPrice?.toFixed(2) || 'N/A'}
+										{formatMoney(product.SellingPrice)}
 									</dd>
 								</div>
 								<div class="min-w-0">
@@ -199,6 +250,63 @@
 									{/if}
 								</tbody>
 							</table>
+						</div>
+					</div>
+
+					<div class="panel p-5">
+						<div class="mb-3 flex items-center justify-between gap-2">
+							<div class="flex items-center gap-2">
+								<QrCode class="h-4 w-4 text-primary" />
+								<h2 class="section-title">Product Stickers</h2>
+							</div>
+							<div class="inline-flex rounded-md border border-border p-0.5 text-xs">
+								<button
+									type="button"
+									onclick={() => (labelFormat = 'qr')}
+									class="rounded px-2 py-0.5 {labelFormat === 'qr' ? 'bg-primary text-primary-foreground' : ''}"
+								>
+									QR
+								</button>
+								<button
+									type="button"
+									onclick={() => (labelFormat = 'code128')}
+									class="rounded px-2 py-0.5 {labelFormat === 'code128' ? 'bg-primary text-primary-foreground' : ''}"
+								>
+									Barcode
+								</button>
+							</div>
+						</div>
+
+						{#if product.ProductUnits && product.ProductUnits.length > 0 && labelFormat === 'qr'}
+							<select bind:value={selectedUnitId} class="glass-input mb-3 h-9 w-full px-2.5 text-xs">
+								<option value="">Base Product ({product.SKU})</option>
+								{#each product.ProductUnits as pu (pu.ID)}
+									<option value={String(pu.UnitID)}>
+										{pu.Unit?.Name || `Unit #${pu.UnitID}`} ({pu.Barcode || product.SKU})
+									</option>
+								{/each}
+							</select>
+						{/if}
+
+						<div class="flex min-h-[140px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-white p-4">
+							{#if loadingLabel}
+								<span class="text-xs text-muted-foreground">Rendering sticker...</span>
+							{:else if labelBlobUrl}
+								<img src={labelBlobUrl} alt="Product sticker" class="max-h-36 object-contain" />
+								<p class="mt-2 text-center font-mono text-xs text-black">{product.Name}</p>
+								<p class="font-mono text-[10px] text-neutral-600">{product.SKU}</p>
+							{/if}
+						</div>
+
+						<div class="mt-3 flex gap-2">
+							<Button variant="outline" size="sm" onclick={downloadLabel} disabled={!labelBlobUrl} class="flex-1 gap-1.5 text-xs">
+								<Download class="h-3.5 w-3.5" />
+								PNG
+							</Button>
+							<Button variant="outline" size="sm" onclick={() => window.print()} disabled={!labelBlobUrl} class="flex-1 gap-1.5 text-xs">
+								<Printer class="h-3.5 w-3.5" />
+								Print Sticker
+							</Button>
 						</div>
 					</div>
 

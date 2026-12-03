@@ -32,11 +32,15 @@ type POItemRequest struct {
 	ProductID       uint    `json:"productId" binding:"required"`
 	OrderedQuantity float64 `json:"orderedQuantity" binding:"required,gt=0"`
 	UnitPrice       float64 `json:"unitPrice" binding:"required,gt=0"`
+	UnitID          *uint   `json:"unitId,omitempty"`
 }
 
 // ReceivePORequest represents the request body for receiving goods for a purchase order.
 type ReceivePORequest struct {
-	Items []ReceivePOItemRequest `json:"items" binding:"required,min=1"`
+	Items            []ReceivePOItemRequest `json:"items" binding:"required,min=1"`
+	InputVATAmount   float64                `json:"inputVatAmount" binding:"omitempty,gte=0"`
+	LandedCostAmount float64                `json:"landedCostAmount" binding:"omitempty,gte=0"`
+	LandedCostMethod string                 `json:"landedCostMethod" binding:"omitempty,oneof=ap cash bank"`
 }
 
 // ReceivePOItemRequest represents an item being received for a purchase order.

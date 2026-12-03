@@ -23,7 +23,8 @@
 		Edit2
 	} from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { Loader2 } from 'lucide-svelte';
 	import { crmApi } from '$lib/api/resources';
 	import type { UserSummary } from '$lib/types';
 	import { auth } from '$lib/stores/auth';
@@ -46,6 +47,7 @@
 	let loading = $state(true);
 	let isModalOpen = $state(false);
 	let editingCustomer = $state<UserSummary | null>(null);
+	let savingCustomer = $state(false);
 	let pointsToAdd = $state(0);
 	let pointsToRedeem = $state(0);
 	let showFilters = $state(false);
@@ -80,23 +82,26 @@
 		isModalOpen = true;
 	};
 
-	const saveCustomer = async () => {
+	const saveCustomer = async (e?: SubmitEvent) => {
+		e?.preventDefault();
+		if (!customerForm.name.trim()) {
+			toast.warning('Customer name is required');
+			return;
+		}
 		const nameParts = customerForm.name.trim().split(' ');
 		const firstName = nameParts[0] || '';
 		const lastName = nameParts.slice(1).join(' ') || '';
 
 		const payload = {
-			username: customerForm.email, // Use email as username for now
+			username: customerForm.email || customerForm.phone,
 			email: customerForm.email,
 			firstName: firstName,
 			lastName: lastName,
 			phoneNumber: customerForm.phone,
-			// For new customers, password is required by backend but not in this simple form
-			// We can generate a random one or ask for it. For now, use a default implementation tweak or add password field
-			// Actually backend CreateCustomer requires password. I'll use a default temp one.
-			password: 'TempPassword123!'
+			role: 'Customer'
 		};
 
+		savingCustomer = true;
 		try {
 			if (editingCustomer) {
 				await crmApi.updateCustomer(editingCustomer.ID, payload);
@@ -110,6 +115,8 @@
 		} catch (error) {
 			console.error('Failed to save customer', error);
 			toast.error('Failed to save customer');
+		} finally {
+			savingCustomer = false;
 		}
 	};
 
@@ -583,88 +590,98 @@
 	</div>
 </div>
 
-<Dialog.Root bind:open={isModalOpen}>
-	<Dialog.Content class="overflow-hidden p-0 sm:max-w-[425px]">
-		<!-- Header -->
-		<div class="border-b border-border/70 bg-muted/40 px-6 py-5">
-			<Dialog.Title class="font-display text-xl font-semibold tracking-tight text-foreground">
-				{editingCustomer ? 'Edit Customer' : 'New Customer'}
-			</Dialog.Title>
-			<Dialog.Description class="mt-1 text-sm text-muted-foreground">
-				{editingCustomer
-					? "Update the customer's profile information."
-					: 'Add a new member to your customer base.'}
-			</Dialog.Description>
-		</div>
-
-		<!-- Body -->
-		<div class="space-y-4 px-6 py-5">
+<FormDrawer
+	bind:open={isModalOpen}
+	size="md"
+	overline="CRM · Customer"
+	title={editingCustomer ? 'Edit Customer' : 'New Customer'}
+	subtitle={editingCustomer
+		? "Update the customer's profile and contact details."
+		: 'Add a customer for POS billing, receivables, loyalty, and custom price books.'}
+	icon={Users}
+>
+	<form id="crm-customer-form" method="POST" onsubmit={saveCustomer} class="space-y-4">
+		<fieldset class="form-section space-y-4">
+			<legend class="form-legend">Customer Profile</legend>
 			{#key isModalOpen}
-				<!-- Name Field -->
-				<div class="space-y-1.5">
-					<label for="name" class="text-xs font-medium text-foreground">Full Name</label>
+				<div>
+					<label for="crm-name" class="field-label">
+						Full Name <span class="text-danger" aria-hidden="true">*</span>
+					</label>
 					<div class="relative">
 						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
 							<Users class="h-4 w-4 text-muted-foreground" />
 						</div>
 						<Input
-							id="name"
+							id="crm-name"
+							name="name"
+							required
+							autocomplete="name"
 							bind:value={customerForm.name}
-							placeholder="Jane Doe"
-							class="h-11 w-full rounded-md pl-9 text-sm"
+							placeholder="e.g. Rahim Electric Store"
+							class="glass-input h-10 w-full pl-9 text-sm"
 						/>
 					</div>
 				</div>
 
-				<!-- Email Field -->
-				<div class="space-y-1.5">
-					<label for="email" class="text-xs font-medium text-foreground">Email Address</label>
+				<div>
+					<label for="crm-email" class="field-label">Email Address</label>
 					<div class="relative">
 						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
 							<Mail class="h-4 w-4 text-muted-foreground" />
 						</div>
 						<Input
-							id="email"
+							id="crm-email"
+							name="email"
 							type="email"
+							autocomplete="email"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
 							bind:value={customerForm.email}
-							placeholder="jane@example.com"
-							class="h-11 w-full rounded-md pl-9 text-sm"
+							placeholder="customer@example.com"
+							class="glass-input h-10 w-full pl-9 text-sm"
 						/>
 					</div>
 				</div>
 
-				<!-- Phone Field -->
-				<div class="space-y-1.5">
-					<label for="phone" class="text-xs font-medium text-foreground">Phone Number</label>
+				<div>
+					<label for="crm-phone" class="field-label">Phone Number</label>
 					<div class="relative">
 						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
 							<Phone class="h-4 w-4 text-muted-foreground" />
 						</div>
 						<Input
-							id="phone"
+							id="crm-phone"
+							name="tel"
+							type="tel"
+							autocomplete="tel"
 							bind:value={customerForm.phone}
-							placeholder="+1 (555) 000-0000"
-							class="h-11 w-full rounded-md pl-9 text-sm"
+							placeholder="+880 1700-000000"
+							class="glass-input num-mono h-10 w-full pl-9 text-sm"
 						/>
 					</div>
 				</div>
 			{/key}
-		</div>
+		</fieldset>
+	</form>
 
-		<!-- Footer -->
-		<div
-			class="flex items-center justify-end gap-2 border-t border-border/70 bg-muted/40 px-6 py-4"
-		>
-			<Button
-				variant="ghost"
-				onclick={() => (isModalOpen = false)}
-				class="text-muted-foreground hover:text-foreground"
-			>
+	{#snippet footer()}
+		<div class="flex items-center justify-between gap-3">
+			<Button type="button" variant="ghost" onclick={() => (isModalOpen = false)}>
 				Cancel
 			</Button>
-			<Button onclick={saveCustomer} class="btn-soothe px-6">
+			<Button
+				type="submit"
+				form="crm-customer-form"
+				class="btn-soothe h-10 px-6"
+				disabled={savingCustomer}
+			>
+				{#if savingCustomer}
+					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+				{/if}
 				{editingCustomer ? 'Update Profile' : 'Create Profile'}
 			</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+	{/snippet}
+</FormDrawer>

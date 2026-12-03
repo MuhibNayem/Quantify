@@ -4,9 +4,12 @@
 <script lang="ts">
 	import { navSections } from '$lib/constants/navigation';
 	import { page } from '$app/stores';
+	import { resolve } from '$app/paths';
 	import { cn } from '$lib/utils';
-	import { auth } from '$lib/stores/auth';
-	import { LogOut, Menu, Sparkles } from 'lucide-svelte';
+	import { auth, checkUserPermission } from '$lib/stores/auth';
+	import { LogOut } from 'lucide-svelte';
+	import BrandMark from '$lib/components/ui/BrandMark.svelte';
+	import { settings } from '$lib/stores/settings';
 
 	let { user = null, open = $bindable(false) } = $props<{
 		user?: { Username?: string; Role?: string | { Name?: string } } | null;
@@ -31,7 +34,7 @@
 				...section,
 				items: section.items.filter((item) => {
 					if (!item.permission) return true;
-					return permissions.includes(item.permission);
+					return checkUserPermission($auth.user, permissions, item.permission);
 				})
 			}))
 			.filter((section) => section.items.length > 0)
@@ -47,19 +50,10 @@
 	const userName = $derived(user?.Username ?? 'Pending approval');
 </script>
 
-<!-- Mobile toggle -->
-<button
-	class="fixed top-4 left-4 z-50 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-sm transition-transform hover:scale-105 lg:hidden"
-	onclick={() => (open = !open)}
-	aria-label="Toggle navigation"
->
-	<Menu class="h-4 w-4" />
-</button>
-
 <!-- Mobile overlay -->
 {#if open}
 	<button
-		class="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-sm lg:hidden"
+		class="fixed inset-0 z-40 bg-slate-900/25 backdrop-blur-sm lg:hidden"
 		onclick={() => (open = false)}
 		aria-label="Close navigation"
 	></button>
@@ -75,20 +69,17 @@
 >
 	<!-- Brand -->
 	<div class="flex h-20 flex-shrink-0 items-center gap-3 border-b border-border/70 px-6">
-		<div
-			class="flex h-10 w-10 items-center justify-center rounded-xl shadow-sm"
-			style="background: var(--gradient-primary); box-shadow: 0 6px 18px -8px hsl(var(--primary) / 0.65);"
-		>
-			<Sparkles class="h-4 w-4 text-white" />
-		</div>
-		<div class="flex flex-col leading-none">
-			<span class="font-display text-[18px] font-semibold tracking-tight text-foreground">
-				Quantify
+		<BrandMark size={40} class="rounded-[11px] shadow-sm hover:scale-[1.03]" />
+		<div class="flex min-w-0 flex-col leading-none">
+			<span class="truncate font-display text-[17px] font-semibold tracking-tight text-foreground">
+				{$settings.business_name && $settings.business_name !== 'Quantify Business'
+					? $settings.business_name
+					: 'Quantify'}
 			</span>
 			<span
 				class="mt-1.5 text-[0.625rem] font-semibold tracking-[0.16em] text-muted-foreground uppercase"
 			>
-				Inventory OS
+				Commerce OS
 			</span>
 		</div>
 	</div>
@@ -96,14 +87,14 @@
 	<!-- Navigation -->
 	<nav class="flex flex-1 flex-col overflow-hidden">
 		<div class="custom-scrollbar flex-1 space-y-6 overflow-y-auto px-3 py-5">
-			{#each filteredSections as section}
+			{#each filteredSections as section (section.title)}
 				<div>
 					<p class="px-3 overline">{section.title}</p>
 					<div class="mt-2 space-y-0.5">
-						{#each section.items as item}
+						{#each section.items as item (item.href)}
 							{@const active = isActive(item.href, $page.url.pathname)}
 							<a
-								href={item.href}
+								href={resolve(item.href as '/')}
 								class={cn(
 									'group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13.5px] transition-colors duration-150',
 									active

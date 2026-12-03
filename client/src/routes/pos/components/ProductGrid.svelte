@@ -39,7 +39,7 @@
 				<select
 					bind:value={fetchStatus}
 					onchange={onFilterChange}
-					class="h-9 flex-1 cursor-pointer px-2 text-xs font-medium text-foreground sm:flex-none"
+					class="h-9 w-full flex-1 cursor-pointer px-2 text-xs font-medium text-foreground sm:w-auto sm:flex-none"
 					aria-label={$t('pos.products.filter_status.label')}
 				>
 					<option value="">{$t('pos.products.filter_status.all')}</option>

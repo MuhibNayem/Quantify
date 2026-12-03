@@ -4,6 +4,77 @@ All notable changes to the Quantify backend are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Phase 12] 2026-11-02 — Enterprise security & operations
+
+### Added
+
+- AES-256-GCM field-level encryption for user/customer/supplier PII and notification addresses, with deterministic email/phone encryption for uniqueness and exact lookup.
+- Startup backfill for legacy plaintext PII and removal of PII-bearing global search documents.
+- Migration `0021_pii_retention` with `users.deactivated_at` and retention index.
+- Daily deactivated-user retention job, deactivation endpoint, manual operations endpoints, Keycloak identity removal, session revocation, MFA/notification cleanup, local anonymization, and `PII_PURGE` audit.
+- Application-database backup CronJob in the backend Helm chart.
+- `scripts/phase12-dr-drill.sh` for app DB, Keycloak DB, and MinIO restore validation with RTO/RPO reporting.
+- PII, retention, and DR evidence plus updated security/data-retention/runbook documentation.
+
+## [Identity] 2026-10-31 — Keycloak-native registration, recovery, and OTP
+
+### Changed
+
+- Registration now creates keyless Keycloak identities with `VERIFY_EMAIL` and `UPDATE_PASSWORD` required actions and sends Keycloak's hosted verification email. The local profile is created unverified for RBAC/approval only.
+- Customer provisioning uses the same verified-email flow instead of a random server-generated password.
+- Forgot-password sends a Keycloak `UPDATE_PASSWORD` action email (15 minutes); unverified identities receive the verification link. The app no longer stores reset tokens.
+- MFA enrollment writes a Keycloak `otp` credential; login passes the code to Keycloak's password grant as `totp`; disable requires the current password and a fresh code. Legacy app-owned TOTP migrates after its next successful check.
+- Added ADR 0004 and updated identity, security, architecture, retention, runbook, and cutover documentation.
+- Keycloak bootstrap ensures the login action-email redirect URIs from `APP_PUBLIC_URL`.
+
+### Removed
+
+- App-owned password reset endpoint behavior (`410 Gone`) and dead managed-user password creation path.
+
+## [Identity] 2026-10-31 — Keycloak role and permission synchronization
+
+### Added
+
+- Complete role-catalogue mirror: every local role and permission is mirrored to Keycloak; permissions use managed `permission.<name>` realm roles and app roles use Keycloak composites.
+- Startup/periodic reconciliation (`ROLE_SYNC_ENABLED`, `ROLE_SYNC_INTERVAL`) with `POST /api/v1/roles/sync` and `GET /api/v1/roles/sync/status`.
+- User role changes now update Keycloak mappings, remove stale managed roles, and invalidate that user's opaque sessions.
+- Custom-role resolution during login, filtering Keycloak permission composites.
+- Strict role-name validation, reserved permission namespace, permission-ID validation, and role sync metrics.
+- Provisioner service account now receives `manage-realm` for role CRUD; documented in ADR 0003.
+
+## [Phase 11] 2026-10-31 — Scale & efficiency
+
+### Added
+
+- Configurable database pool (`DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`) with validation and Helm/Compose/env examples.
+- Migration `0020_scale_indexes`: trigram catalog search, FEFO batch selection, order history, inventory movement, ledger, audit, notification, and user-list indexes.
+- Short-TTL read caches for POS products (5 s) and settings (30 s, invalidated on update), plus nil-safe Redis helpers.
+- Capped result sizes for products, sales orders, returns, purchase orders, stocktakes, AR, and AP lists.
+- `scripts/phase11-load-test.sh` and `docs/performance.md` with reproducible load-test guidance.
+
+### Fixed
+
+- Readiness probes now query `schema_migrations` directly instead of constructing a golang-migrate driver per probe, which could exhaust the database connection pool under probe bursts.
+- API rate-limit rejections now return HTTP 429 through the shared error handler instead of an empty 200.
+
+## [Phase 0] 2026-10-30 — Enterprise guardrails
+
+### Added
+
+- Accepted ADRs for the Keycloak auth architecture and deployment-controlled phase flags.
+- Frozen threat model, data-retention policy, and rollback snapshot procedure.
+- `AUTH_PROVIDER`, `PRICING_ENGINE`, `UOM_PURCHASING`, and `OFFLINE_IDEMPOTENCY` flags with safe defaults, validation, environment examples, Compose/Helm wiring, and a read-only `GET /api/v1/features` endpoint.
+- CI gates for frontend type check/build, migration up/down/up, OpenAPI generated-file drift, and gitleaks secret scanning.
+
+### Changed
+
+- Regenerated `api/docs.go`, `api/swagger.json`, and `api/swagger.yaml` from current handler annotations (152 paths).
+- Added the missing `domain` import/typing needed for swagger generation in barcode and finance handlers.
+
+### Security
+
+- The historical `ZAI_API_KEY` in `ai-service/.env` (commit `c15d24d`) was revoked. The dead fingerprint is recorded in `.gitleaksignore`; the full-history secret scan is green.
+
 ## [Phase 7] 2026-XX-XX — Documentation
 
 ### Added
@@ -122,8 +193,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security notes
 
-- The hard-coded AI agent password (literal `rZQ$4Rs!6{QHaR{5Sra{]z_%n`) previously committed to source is no longer valid. The AI service (`ai-service/backend_client.py`) now reads the password from the `AI_AGENT_PASSWORD` env var, which the operator must set to the value logged on first backend boot. The value is **intentionally left empty** in `.env.example`.
-- Operators upgrading an existing deployment must set all required secrets (`JWT_SECRET`, `REFRESH_TOKEN_SECRET`, `MINIO_ACCESS_KEY_ID`, `MINIO_SECRET_ACCESS_KEY`, `SSLCOMMERZ_STORE_PASSWORD`, `RABBITMQ_URL`) to non-default values, otherwise the backend will refuse to start.
+- The historical hard-coded AI agent password was removed and revoked. The AI service now authenticates through Keycloak client credentials and never reads a local password.
+- Operators upgrading an existing deployment must set `SESSION_SECRET`, MinIO keys, `SSLCOMMERZ_STORE_PASSWORD`, and `RABBITMQ_URL` to non-default values, otherwise the backend will refuse to start.
 - The committed `backend/server` and `backend/cmd/server/server` binaries still contain the old AI agent password hash and should be rebuilt (`go build ./cmd/server`) before deployment.
 
 ## [Phase 2] 2026-XX-XX — Data integrity

@@ -250,6 +250,10 @@ func PutUserNotificationSettings(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to save user notification settings", http.StatusInternalServerError, err))
 		return
 	}
+	if err := repository.DB().First(&settings, settings.ID).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to reload user notification settings", http.StatusInternalServerError, err))
+		return
+	}
 
 	c.JSON(http.StatusOK, settings)
 }

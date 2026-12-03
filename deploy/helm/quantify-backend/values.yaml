@@ -165,6 +165,10 @@ config:
   # Database (host matches the quantify-infrastructure release).
   DB_HOST: quantify-infrastructure-postgresql
   DB_PORT: "5432"
+  DB_MAX_OPEN_CONNS: "50"
+  DB_MAX_IDLE_CONNS: "10"
+  DB_CONN_MAX_LIFETIME: 30m
+  DB_CONN_MAX_IDLE_TIME: 5m
   DB_NAME: inventory_db
   DB_USER: quantify
   # Redis cluster.
@@ -183,7 +187,25 @@ config:
   SALES_TRENDS_CACHE_TTL: 1h
   INVENTORY_TURNOVER_CACHE_TTL: 6h
   PROFIT_MARGIN_CACHE_TTL: 2h
-  REFRESH_TOKEN_TTL: 720h
+  PRICING_ENGINE: "false"
+  UOM_PURCHASING: "false"
+  OFFLINE_IDEMPOTENCY: "false"
+  MFA_ENFORCED_ROLES: Admin,Manager
+  KEYCLOAK_URL: http://quantify-identity:8080
+  KEYCLOAK_REALM: quantify
+  KEYCLOAK_BACKEND_CLIENT_ID: quantify-backend
+  KEYCLOAK_PROVISIONER_CLIENT_ID: quantify-provisioner
+  KEYCLOAK_TIMEOUT: 10s
+  ROLE_SYNC_ENABLED: "true"
+  ROLE_SYNC_INTERVAL: 5m
+  RETENTION_ENABLED: "true"
+  RETENTION_DAYS: "30"
+  OIDC_ISSUER_URL: https://auth.quantify.local/realms/quantify
+  OIDC_AUDIENCE: quantify-api
+  OIDC_CLIENT_ID: quantify-backend
+  OIDC_REDIRECT_URL: ""
+  OIDC_SCOPES: openid profile email
+  APP_PUBLIC_URL: https://app.quantify.local
   # Payment gateway hosts (non-secret).
   SSLCOMMERZ_API_HOST: https://securepay.sslcommerz.com
   SSLCOMMERZ_SUCCESS_URL: https://api.quantify.local/payment/success
@@ -204,13 +226,14 @@ config:
 # ---------------------------------------------------------------------------
 secrets:
   DB_PASSWORD: ""
-  JWT_SECRET: ""
-  REFRESH_TOKEN_SECRET: ""
+  SESSION_SECRET: ""
+  PII_ENCRYPTION_KEY: ""
+  KEYCLOAK_BACKEND_CLIENT_SECRET: ""
+  KEYCLOAK_PROVISIONER_CLIENT_SECRET: ""
   REDIS_PASSWORD: ""
   RABBITMQ_URL: ""
   MINIO_ACCESS_KEY_ID: ""
   MINIO_SECRET_ACCESS_KEY: ""
-  AI_AGENT_PASSWORD: ""
   SMTP_USER: ""
   SMTP_PASS: ""
   SSLCOMMERZ_STORE_ID: ""
@@ -219,6 +242,26 @@ secrets:
   BKASH_API_SECRET: ""
   BKASH_USERNAME: ""
   BKASH_PASSWORD: ""
+
+# Application database backup CronJob. The Keycloak database has its own
+# backup CronJob in the quantify-identity chart.
+backup:
+  enabled: true
+  schedule: "15 2 * * *"
+  retentionDays: 30
+  image: postgres:15-alpine
+  storage:
+    accessModes:
+      - ReadWriteOnce
+    size: 20Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 # Source secrets from an ExternalSecret (external-secrets.io) instead of the
 # in-chart Secret. Supports Vault / AWS Secrets Manager / GCP / Azure backends.

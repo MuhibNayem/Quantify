@@ -13,6 +13,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
+	"inventory/backend/internal/units"
 	"inventory/backend/internal/websocket"
 )
 
@@ -342,6 +343,7 @@ func (h *ReplenishmentHandler) UpdatePurchaseOrder(c *gin.Context) {
 			ProductID:       itemReq.ProductID,
 			OrderedQuantity: itemReq.OrderedQuantity,
 			UnitPrice:       itemReq.UnitPrice,
+			UnitID:          itemReq.UnitID,
 		})
 	}
 
@@ -403,7 +405,12 @@ func (h *ReplenishmentHandler) ReceivePurchaseOrder(c *gin.Context) {
 		})
 	}
 
-	po, err := h.PurchaseOrderService.ReceivePurchaseOrder(c.Request.Context(), poID, userID, serviceItems)
+	opts := services.ReceivePOOptions{
+		InputVATAmount:   units.Dec(req.InputVATAmount),
+		LandedCostAmount: units.Dec(req.LandedCostAmount),
+		LandedCostMethod: req.LandedCostMethod,
+	}
+	po, err := h.PurchaseOrderService.ReceivePurchaseOrderWithOptions(c.Request.Context(), poID, userID, serviceItems, opts)
 	if err != nil {
 		if appErr, ok := err.(*appErrors.AppError); ok {
 			c.Error(appErr)
@@ -485,6 +492,7 @@ func (h *ReplenishmentHandler) CreatePurchaseOrder(c *gin.Context) {
 			ProductID:       itemReq.ProductID,
 			OrderedQuantity: itemReq.OrderedQuantity,
 			UnitPrice:       itemReq.UnitPrice,
+			UnitID:          itemReq.UnitID,
 		})
 	}
 

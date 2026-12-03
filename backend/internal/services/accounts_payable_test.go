@@ -94,6 +94,21 @@ func TestPurchaseReceipt_FullCycle(t *testing.T) {
 	if !outstanding.IsZero() {
 		t.Fatalf("outstanding after settlement expected 0, got %s", outstanding)
 	}
+	// Open-only excludes PAID while ListAll retains settled bills for history/filtering.
+	openOnly, err := apSvc.ListOutstanding(nil)
+	if err != nil {
+		t.Fatalf("ListOutstanding failed: %v", err)
+	}
+	if len(openOnly) != 0 {
+		t.Fatalf("expected 0 open AP after full payment, got %d", len(openOnly))
+	}
+	allAP, err := apSvc.ListAll(nil)
+	if err != nil {
+		t.Fatalf("ListAll failed: %v", err)
+	}
+	if len(allAP) != 1 || allAP[0].Status != "PAID" {
+		t.Fatalf("expected 1 PAID AP in ListAll, got %+v", allAP)
+	}
 	assertAPBalanced(t, ledger)
 }
 

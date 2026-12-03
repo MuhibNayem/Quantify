@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/repository"
+	"strings"
 	"time"
 )
 
@@ -148,7 +149,23 @@ func (s *timeTrackingService) GetTeamStatus() ([]map[string]interface{}, error) 
 		activeMap[c.UserID] = c
 	}
 
-	var result []map[string]interface{}
+	weekClocks, err := s.repo.GetAllTimeClocksByDateRange(startOfWeek(), time.Now())
+	weeklyDurations := make(map[uint]time.Duration)
+	if err == nil {
+		now := time.Now()
+		for _, c := range weekClocks {
+			end := now
+			if c.ClockOut != nil {
+				end = *c.ClockOut
+			}
+			d := end.Sub(c.ClockIn)
+			if d > 0 {
+				weeklyDurations[c.UserID] += d
+			}
+		}
+	}
+
+	result := make([]map[string]interface{}, 0, len(users))
 	for _, u := range users {
 		status := "offline"
 		var clockIn time.Time
@@ -171,20 +188,37 @@ func (s *timeTrackingService) GetTeamStatus() ([]map[string]interface{}, error) 
 		if len(u.LastName) > 0 {
 			initials += string(u.LastName[0])
 		}
+		if initials == "" && len(u.Username) > 0 {
+			initials = strings.ToUpper(u.Username[:1])
+		}
 		if initials == "" {
 			initials = "U"
 		}
 
+		fullName := strings.TrimSpace(u.FirstName + " " + u.LastName)
+		if fullName == "" {
+			fullName = u.Username
+		}
+		roleName := u.Role.Name
+		if roleName == "" {
+			roleName = u.RoleName
+		}
+		if roleName == "" {
+			roleName = "Staff"
+		}
+
+		dur := weeklyDurations[u.ID]
+		hrsLabel := fmt.Sprintf("%dh %dm", int(dur.Hours()), int(dur.Minutes())%60)
+
 		result = append(result, map[string]interface{}{
 			"id":               u.ID,
-			"name":             u.FirstName + " " + u.LastName,
-			"role":             u.Role,
+			"name":             fullName,
+			"role":             roleName,
 			"status":           status,
 			"avatar":           initials,
 			"clockIn":          clockIn,
 			"hasActiveSession": hasClock,
-			"productivity":     85 + (int(u.ID) % 15), // Mock
-			"hours":            "0h 0m",               // Placeholder
+			"hours":            hrsLabel,
 		})
 	}
 	return result, nil

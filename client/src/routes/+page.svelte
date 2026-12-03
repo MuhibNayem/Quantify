@@ -86,8 +86,9 @@
 	const reorderCount = countUp(() => suggestions.length);
 
 	/* ── Demand Pulse chart data ── */
-	const chartPeak = $derived(Math.max(...chartSeries, 1));
-	const peakDay = $derived(chartSeries.indexOf(chartPeak) + 1);
+	const rawPeak = $derived(chartSeries.length ? Math.max(...chartSeries, 0) : 0);
+	const chartPeak = $derived(Math.max(rawPeak, 1));
+	const peakDay = $derived(rawPeak > 0 ? chartSeries.indexOf(rawPeak) + 1 : 0);
 	const chartAvg = $derived(chartSeries.length ? demandTotal / chartSeries.length : 0);
 
 	/* Draw-in: mount flat at the baseline, then tween up to the real values */
@@ -450,7 +451,7 @@
 							<div class="flex items-baseline justify-between gap-4">
 								<span class="text-xs text-muted-foreground">Peak day</span>
 								<span class="num-mono text-xs font-semibold">
-									{dayLabel(peakDay)} · {chartPeak.toLocaleString()}
+									{peakDay > 0 ? `${dayLabel(peakDay)} · ${rawPeak.toLocaleString()}` : 'No peak yet'}
 								</span>
 							</div>
 							<div class="flex items-baseline justify-between gap-4">

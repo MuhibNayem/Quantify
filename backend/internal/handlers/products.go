@@ -58,20 +58,66 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 		return
 	}
 
+	var subCategoryID *uint
+	if req.SubCategoryID != nil && *req.SubCategoryID > 0 {
+		var sub domain.SubCategory
+		if err := h.db.First(&sub, *req.SubCategoryID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid sub-category ID", http.StatusBadRequest, err))
+			return
+		}
+		sid := *req.SubCategoryID
+		subCategoryID = &sid
+	}
+
+	var baseUnitID *uint
+	if req.BaseUnitID != nil && *req.BaseUnitID > 0 {
+		var unit domain.Unit
+		if err := h.db.First(&unit, *req.BaseUnitID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid base unit ID", http.StatusBadRequest, err))
+			return
+		}
+		uid := *req.BaseUnitID
+		baseUnitID = &uid
+	}
+
+	var taxClassID *uint
+	if req.TaxClassID != nil && *req.TaxClassID > 0 {
+		var tc domain.TaxClass
+		if err := h.db.First(&tc, *req.TaxClassID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid tax class ID", http.StatusBadRequest, err))
+			return
+		}
+		tid := *req.TaxClassID
+		taxClassID = &tid
+	}
+
+	allowFractional := false
+	if req.AllowFractional != nil {
+		allowFractional = *req.AllowFractional
+	}
+
+	status := req.Status
+	if status == "" {
+		status = "Active"
+	}
+
 	product := domain.Product{
-		SKU:           req.SKU,
-		Name:          req.Name,
-		Description:   req.Description,
-		CategoryID:    req.CategoryID,
-		SubCategoryID: req.SubCategoryID,
-		SupplierID:    req.SupplierID,
-		Brand:         req.Brand,
-		PurchasePrice: req.PurchasePrice,
-		SellingPrice:  req.SellingPrice,
-		BarcodeUPC:    req.BarcodeUPC,
-		ImageURLs:     req.ImageURLs,
-		Status:        "Active", // Default status
-		LocationID:    req.LocationID,
+		SKU:             req.SKU,
+		Name:            req.Name,
+		Description:     req.Description,
+		CategoryID:      req.CategoryID,
+		SubCategoryID:   subCategoryID,
+		SupplierID:      req.SupplierID,
+		Brand:           req.Brand,
+		PurchasePrice:   req.PurchasePrice,
+		SellingPrice:    req.SellingPrice,
+		BarcodeUPC:      req.BarcodeUPC,
+		ImageURLs:       req.ImageURLs,
+		Status:          status,
+		LocationID:      req.LocationID,
+		BaseUnitID:      baseUnitID,
+		AllowFractional: allowFractional,
+		TaxClassID:      taxClassID,
 	}
 
 	if err := h.productRepo.CreateProduct(&product); err != nil {
@@ -86,7 +132,8 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 
 	// Invalidate relevant caches
 	repository.DeleteCache(fmt.Sprintf("product:%d", product.ID))
-	repository.DeleteCachePattern("products:*") // Invalidate all product list caches
+	repository.DeleteCachePattern("products:*")
+	repository.DeleteCachePattern("pos:products:*")
 
 	// Publish ProductCreatedEvent
 	payload := ProductEventPayload{
@@ -119,11 +166,17 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 // @Router /products [get]
 func (h *ProductHandler) ListProducts(c *gin.Context) {
 	var products []domain.Product
-	db := h.db.Preload("Category").Preload("SubCategory").Preload("Supplier").Preload("Location")
+	db := h.db.Preload("Category").Preload("SubCategory").Preload("Supplier").Preload("Location").Preload("BaseUnit.Dimension").Preload("TaxClass")
 
 	// Pagination
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 10
+	}
 	offset := (page - 1) * limit
 
 	// Search
@@ -214,7 +267,7 @@ func (h *ProductHandler) GetProduct(c *gin.Context) {
 		logrus.Errorf("Failed to unmarshal cached product for key %s: %v", cacheKey, err)
 	}
 
-	if err := h.db.Preload("Category").Preload("SubCategory").Preload("Supplier").Preload("Location").First(&product, id).Error; err != nil {
+	if err := h.db.Preload("Category").Preload("SubCategory").Preload("Supplier").Preload("Location").Preload("BaseUnit.Dimension").Preload("ProductUnits.Unit").Preload("TaxClass").First(&product, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, err))
 			return
@@ -318,20 +371,86 @@ func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 		return
 	}
 
-	// Create a map of updates from the request
-	updates := map[string]interface{}{
-		"Name":          req.Name,
-		"Description":   req.Description,
-		"CategoryID":    req.CategoryID,
-		"SubCategoryID": req.SubCategoryID,
-		"SupplierID":    req.SupplierID,
-		"Brand":         req.Brand,
-		"PurchasePrice": req.PurchasePrice,
-		"SellingPrice":  req.SellingPrice,
-		"BarcodeUPC":    req.BarcodeUPC,
-		"ImageURLs":     req.ImageURLs,
-		"Status":        req.Status,
-		"LocationID":    req.LocationID,
+	if req.SubCategoryID != nil && *req.SubCategoryID > 0 {
+		var sub domain.SubCategory
+		if err := h.db.First(&sub, *req.SubCategoryID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid sub-category ID", http.StatusBadRequest, err))
+			return
+		}
+	}
+	if req.BaseUnitID != nil && *req.BaseUnitID > 0 {
+		var unit domain.Unit
+		if err := h.db.First(&unit, *req.BaseUnitID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid base unit ID", http.StatusBadRequest, err))
+			return
+		}
+	}
+	if req.TaxClassID != nil && *req.TaxClassID > 0 {
+		var tc domain.TaxClass
+		if err := h.db.First(&tc, *req.TaxClassID).Error; err != nil {
+			c.Error(appErrors.NewAppError("Invalid tax class ID", http.StatusBadRequest, err))
+			return
+		}
+	}
+
+	// Build updates safely (supporting both full edits and partial field updates like inline price edits).
+	updates := map[string]interface{}{}
+	if req.Name != "" {
+		updates["Name"] = req.Name
+	}
+	if req.Description != "" {
+		updates["Description"] = req.Description
+	}
+	if req.CategoryID > 0 {
+		updates["CategoryID"] = req.CategoryID
+	}
+	if req.SupplierID > 0 {
+		updates["SupplierID"] = req.SupplierID
+	}
+	if req.Brand != "" {
+		updates["Brand"] = req.Brand
+	}
+	if req.PurchasePrice > 0 {
+		updates["PurchasePrice"] = req.PurchasePrice
+	}
+	if req.SellingPrice > 0 {
+		updates["SellingPrice"] = req.SellingPrice
+	}
+	if req.BarcodeUPC != "" {
+		updates["BarcodeUPC"] = req.BarcodeUPC
+	}
+	if req.ImageURLs != "" {
+		updates["ImageURLs"] = req.ImageURLs
+	}
+	if req.Status != "" {
+		updates["Status"] = req.Status
+	}
+	if req.LocationID > 0 {
+		updates["LocationID"] = req.LocationID
+	}
+	if req.SubCategoryID != nil {
+		if *req.SubCategoryID == 0 {
+			updates["sub_category_id"] = nil
+		} else {
+			updates["sub_category_id"] = *req.SubCategoryID
+		}
+	}
+	if req.BaseUnitID != nil {
+		if *req.BaseUnitID == 0 {
+			updates["base_unit_id"] = nil
+		} else {
+			updates["base_unit_id"] = *req.BaseUnitID
+		}
+	}
+	if req.TaxClassID != nil {
+		if *req.TaxClassID == 0 {
+			updates["tax_class_id"] = nil
+		} else {
+			updates["tax_class_id"] = *req.TaxClassID
+		}
+	}
+	if req.AllowFractional != nil {
+		updates["allow_fractional"] = *req.AllowFractional
 	}
 
 	// Update fields using the repository method
@@ -342,7 +461,8 @@ func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 
 	// Invalidate relevant caches
 	repository.DeleteCache(fmt.Sprintf("product:%d", product.ID))
-	repository.DeleteCachePattern("products:*") // Invalidate all product list caches
+	repository.DeleteCachePattern("products:*")
+	repository.DeleteCachePattern("pos:products:*")
 
 	// Publish ProductUpdatedEvent
 	payload := ProductEventPayload{

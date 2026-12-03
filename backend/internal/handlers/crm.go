@@ -4,6 +4,7 @@ import (
 	"context"
 	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
+	"inventory/backend/internal/pii"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
 	"net/http"
@@ -50,11 +51,6 @@ func (h *CRMHandler) ListCustomers(c *gin.Context) {
 		return
 	}
 
-	// Remove passwords
-	for i := range users {
-		users[i].Password = ""
-	}
-
 	c.JSON(http.StatusOK, gin.H{
 		"users":        users,
 		"totalItems":   total,
@@ -83,13 +79,12 @@ func (h *CRMHandler) CreateCustomer(c *gin.Context) {
 		return
 	}
 
-	user, err := h.crmService.CreateCustomer(&req)
+	user, err := h.crmService.CreateCustomer(c.Request.Context(), &req)
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to create customer", http.StatusInternalServerError, err))
 		return
 	}
 
-	user.Password = ""
 	c.JSON(http.StatusCreated, user)
 }
 
@@ -113,7 +108,6 @@ func (h *CRMHandler) GetCustomer(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -142,8 +136,20 @@ func (h *CRMHandler) lookupCustomer(ctx context.Context, identifier string) (*do
 	}
 
 	try := func(column string) (*domain.User, bool) {
+		value := identifier
+		if pii.Enabled() && (column == "email" || column == "phone_number") {
+			var err error
+			if column == "email" {
+				value, err = pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(identifier)))
+			} else {
+				value, err = pii.EncryptDeterministic(strings.TrimSpace(identifier))
+			}
+			if err != nil {
+				return nil, false
+			}
+		}
 		var u domain.User
-		err := h.customerQuery(ctx).Where("users."+column+" = ?", identifier).First(&u).Error
+		err := h.customerQuery(ctx).Where("users."+column+" = ?", value).First(&u).Error
 		return &u, err == nil
 	}
 
@@ -184,7 +190,6 @@ func (h *CRMHandler) GetCustomerByID(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -210,7 +215,6 @@ func (h *CRMHandler) LookupCustomer(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -269,7 +273,6 @@ func (h *CRMHandler) GetCustomerByUsername(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -292,7 +295,6 @@ func (h *CRMHandler) GetCustomerByEmail(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -315,7 +317,6 @@ func (h *CRMHandler) GetCustomerByPhone(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Customer not found", http.StatusNotFound, err))
 		return
 	}
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -351,7 +352,6 @@ func (h *CRMHandler) UpdateCustomer(c *gin.Context) {
 		return
 	}
 
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -374,7 +374,7 @@ func (h *CRMHandler) DeleteCustomer(c *gin.Context) {
 		return
 	}
 
-	if err := h.crmService.DeleteCustomer(uint(userID)); err != nil {
+	if err := h.crmService.DeleteCustomer(c.Request.Context(), uint(userID)); err != nil {
 		c.Error(appErrors.NewAppError("Failed to delete customer", http.StatusInternalServerError, err))
 		return
 	}

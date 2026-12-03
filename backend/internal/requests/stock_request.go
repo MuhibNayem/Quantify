@@ -1,12 +1,17 @@
 package requests
 
-import "time"
+import (
+	"time"
+
+	"github.com/shopspring/decimal"
+)
 
 // StockInBatchRequest represents the request body for adding new stock with batch information.
 type StockInBatchRequest struct {
-	Quantity    float64    `json:"quantity" binding:"required,gt=0"`
-	BatchNumber string     `json:"batchNumber" binding:"required"`
-	ExpiryDate  *time.Time `json:"expiryDate"` // Optional for non-perishable
+	Quantity      float64    `json:"quantity" binding:"required,gt=0"`
+	BatchNumber   string     `json:"batchNumber" binding:"required"`
+	ExpiryDate    *time.Time `json:"expiryDate"` // Optional for non-perishable
+	FundingSource string     `json:"fundingSource" binding:"omitempty,oneof=opening_balance adjustment"`
 }
 
 // StockAdjustmentRequest represents the request body for performing a manual stock adjustment.
@@ -16,19 +21,32 @@ type StockAdjustmentRequest struct {
 	ReasonCode string  `json:"reasonCode" binding:"required"`
 	Notes      string  `json:"notes"`
 }
+
+// CheckoutPayment represents a single tender leg in a split or single-method POS checkout.
+type CheckoutPayment struct {
+	Method    string          `json:"method" binding:"required,oneof=cash card bkash bank credit advance"`
+	Amount    decimal.Decimal `json:"amount" binding:"required"`
+	Reference string          `json:"reference"`
+}
+
 type CheckoutItem struct {
-	ProductID uint    `json:"productId" binding:"required"`
-	Quantity  float64 `json:"quantity" binding:"required,gt=0"`
-	UnitID    *uint   `json:"unitId"` // selling unit; nil/omitted = product base unit
+	ProductID            uint             `json:"productId" binding:"required"`
+	Quantity             float64          `json:"quantity" binding:"required,gt=0"`
+	UnitID               *uint            `json:"unitId"`                         // selling unit; nil/omitted = product base unit
+	OverrideUnitPrice    *decimal.Decimal `json:"overrideUnitPrice,omitempty"`    // negotiated/bargained price per selling unit
+	OverrideReason       string           `json:"overrideReason,omitempty"`       // audit reason for negotiated price
+	OverrideApprovalCode string           `json:"overrideApprovalCode,omitempty"` // single-use manager approval code for floor/margin exceptions
+	SaveAsCustomerPrice  bool             `json:"saveAsCustomerPrice,omitempty"`  // persist negotiated price as customer's default rate
 }
 
 type CheckoutRequest struct {
-	Items              []CheckoutItem `json:"items" binding:"required,dive"`
-	CustomerID         *uint          `json:"customerId"`
-	PaymentMethod      string         `json:"paymentMethod" binding:"required,oneof=bkash card cash credit"` // "credit" = unpaid delivery (accounts receivable)
-	PointsToRedeem     int            `json:"pointsToRedeem"`    // Optional points to redeem
-	RegisterLocationID *uint          `json:"registerLocationId" binding:"omitempty"` // Register-specific location override for stock deduction
-	DueDate            *time.Time     `json:"dueDate"`           // for credit sales: when payment is due
+	Items              []CheckoutItem    `json:"items" binding:"required,dive"`
+	CustomerID         *uint             `json:"customerId"`
+	PaymentMethod      string            `json:"paymentMethod" binding:"omitempty,oneof=bkash card cash bank credit advance split"` // "credit" = unpaid delivery (accounts receivable)
+	Payments           []CheckoutPayment `json:"payments" binding:"omitempty,dive"`
+	PointsToRedeem     int               `json:"pointsToRedeem"`                     // Optional points to redeem
+	RegisterLocationID *uint             `json:"registerLocationId" binding:"omitempty"` // Register-specific location override for stock deduction
+	DueDate            *time.Time        `json:"dueDate"`                            // for credit sales: when payment is due
 	// Manual discount (admin opt-in; requires pos.discount permission).
 	ManualDiscountType   string  `json:"manualDiscountType" binding:"omitempty,oneof=percent fixed"` // "" | "percent" | "fixed"
 	ManualDiscountValue  float64 `json:"manualDiscountValue" binding:"omitempty,gte=0"`

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -17,6 +19,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
+	"inventory/backend/internal/units"
 )
 
 // StockAdjustedEventPayload defines the payload for stock adjustment events.
@@ -84,35 +87,55 @@ func CreateBatch(c *gin.Context) {
 	}
 
 	err = repository.DB().Transaction(func(tx *gorm.DB) error {
-		var currentQuantity float64
-		if err := tx.Model(&domain.Batch{}).Where("product_id = ?", productID).
-			Select("COALESCE(SUM(quantity), 0)").Row().Scan(&currentQuantity); err != nil {
+		var lockedProduct domain.Product
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedProduct, productID).Error; err != nil {
 			return err
 		}
+		var existingBatches []domain.Batch
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("product_id = ?", productID).
+			Find(&existingBatches).Error; err != nil {
+			return err
+		}
+		currentQtyDec := decimal.Zero
+		for _, b := range existingBatches {
+			currentQtyDec = units.AddQtyDec(currentQtyDec, units.Dec(b.Quantity))
+		}
+		reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
+		unitCostDec := units.RoundPrice(units.Dec(product.PurchasePrice))
+		batchValDec := unitCostDec.Mul(reqQtyDec).Round(4)
+		batch.Quantity = reqQtyDec.InexactFloat64()
+		batch.UnitCost = unitCostDec.InexactFloat64()
+		batch.RemainingValue = &batchValDec
 
 		if err := tx.Create(&batch).Error; err != nil {
 			return err
 		}
 
+		newQtyDec := units.AddQtyDec(currentQtyDec, reqQtyDec)
+		reasonCode := "BATCH_CREATE"
+		if req.FundingSource == "opening_balance" {
+			reasonCode = "OPENING_STOCK"
+		}
 		adjustment := domain.StockAdjustment{
 			ProductID:        uint(productID),
 			LocationID:       product.LocationID,
 			Type:             "STOCK_IN",
-			Quantity:         req.Quantity,
-			UnitCost:         product.PurchasePrice,
-			ReasonCode:       "BATCH_CREATE",
+			Quantity:         reqQtyDec.InexactFloat64(),
+			UnitCost:         unitCostDec.InexactFloat64(),
+			ReasonCode:       reasonCode,
 			Notes:            fmt.Sprintf("Batch %s", req.BatchNumber),
 			AdjustedBy:       userID,
 			AdjustedAt:       time.Now(),
-			PreviousQuantity: currentQuantity,
-			NewQuantity:      currentQuantity + req.Quantity,
+			PreviousQuantity: currentQtyDec.InexactFloat64(),
+			NewQuantity:      newQtyDec.InexactFloat64(),
 		}
 		if err := tx.Create(&adjustment).Error; err != nil {
 			return err
 		}
 
 		ledger := services.NewLedgerService(repository.DB())
-		_, err := ledger.PostStockAdjustment(tx, &adjustment, product.PurchasePrice*req.Quantity, userID)
+		_, err := ledger.PostStockAdjustmentDecimal(tx, &adjustment, batchValDec, userID)
 		return err
 	})
 	if err != nil {
@@ -238,94 +261,111 @@ func CreateStockAdjustment(c *gin.Context) {
 	}
 
 	var adjustment domain.StockAdjustment
-	adjustmentCost := 0.0
+	adjustmentCostDec := decimal.Zero
+	reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
+	if !reqQtyDec.IsPositive() {
+		c.Error(appErrors.NewAppError("Adjustment quantity must be greater than zero", http.StatusBadRequest, nil))
+		return
+	}
 
 	// Start a database transaction
 	err = repository.DB().Transaction(func(tx *gorm.DB) error {
-		// Lock the batch rows for this product so concurrent stock
-		// adjustments serialize on the row-level lock instead of racing
-		// on a stale SUM read. The lock is honored by PostgreSQL/MySQL;
-		// SQLite ignores it, which is why this handler's correctness
-		// must additionally be verified on the production DB.
-		var currentQuantity float64
-		tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Model(&domain.Batch{}).Where("product_id = ?", productID).
-			Select("COALESCE(SUM(quantity), 0)").Row().Scan(&currentQuantity)
+		// Lock the product row first to serialize concurrent adjustments even
+		// when no batches exist yet, then lock the individual batch rows
+		// (PostgreSQL forbids FOR UPDATE directly on aggregate SUM queries).
+		var lockedProduct domain.Product
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedProduct, productID).Error; err != nil {
+			return fmt.Errorf("failed to lock product: %w", err)
+		}
+
+		var lockedBatches []domain.Batch
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("product_id = ?", productID).
+			Order("created_at asc, id asc").
+			Find(&lockedBatches).Error; err != nil {
+			return fmt.Errorf("failed to lock batches: %w", err)
+		}
+
+		currentQtyDec := decimal.Zero
+		for _, b := range lockedBatches {
+			currentQtyDec = units.AddQtyDec(currentQtyDec, units.Dec(b.Quantity))
+		}
 
 		adjustment = domain.StockAdjustment{
 			ProductID:        uint(productID),
 			LocationID:       product.LocationID, // Inherit from product's default location
 			Type:             req.Type,
-			Quantity:         req.Quantity,
+			Quantity:         reqQtyDec.InexactFloat64(),
 			ReasonCode:       req.ReasonCode,
 			Notes:            req.Notes,
 			AdjustedBy:       userID,
 			AdjustedAt:       time.Now(),
-			PreviousQuantity: currentQuantity,
+			PreviousQuantity: currentQtyDec.InexactFloat64(),
 		}
 
-		// Perform the actual stock adjustment in batches
+		// Perform the actual stock adjustment in batches using exact decimal math.
 		if req.Type == "STOCK_IN" {
-			// For simplicity, create a new batch for manual stock-in
+			unitCostDec := units.RoundPrice(units.Dec(product.PurchasePrice))
+			adjustmentCostDec = unitCostDec.Mul(reqQtyDec).Round(4)
+			remVal := adjustmentCostDec
 			batch := domain.Batch{
-				ProductID:   uint(productID),
-				LocationID:  product.LocationID,                              // Inherit from product's default location
-				BatchNumber: "MANUAL-" + time.Now().Format("20060102150405"), // Unique batch number
-				Quantity:    req.Quantity,
-				UnitCost:    product.PurchasePrice,
-				ExpiryDate:  nil, // Manual stock-in might not have expiry
+				ProductID:      uint(productID),
+				LocationID:     product.LocationID,
+				BatchNumber:    fmt.Sprintf("MANUAL-%d-%s", time.Now().UnixNano(), uuid.NewString()[:8]),
+				Quantity:       reqQtyDec.InexactFloat64(),
+				UnitCost:       unitCostDec.InexactFloat64(),
+				RemainingValue: &remVal,
+				ExpiryDate:     nil,
 			}
 			if err := tx.Create(&batch).Error; err != nil {
 				return fmt.Errorf("failed to add stock for adjustment: %w", err)
 			}
-			adjustment.UnitCost = product.PurchasePrice
-			adjustmentCost = product.PurchasePrice * req.Quantity
-			adjustment.NewQuantity = currentQuantity + req.Quantity
+			adjustment.UnitCost = unitCostDec.InexactFloat64()
+			adjustment.NewQuantity = units.AddQtyDec(currentQtyDec, reqQtyDec).InexactFloat64()
 		} else if req.Type == "STOCK_OUT" {
-			// For simplicity, reduce from existing batches (FIFO/FEFO logic would be more complex)
-			// This is a basic implementation and needs refinement for production
-			if currentQuantity < req.Quantity {
+			if currentQtyDec.LessThan(reqQtyDec) {
 				return fmt.Errorf("not enough stock for adjustment")
 			}
 
-			quantityToReduce := req.Quantity
-			var batchesToUpdate []domain.Batch
-			// Fetch batches ordered by creation date (FIFO) or expiry date (FEFO)
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("product_id = ? AND location_id = ?", productID, product.LocationID).
-				Order("created_at asc").Find(&batchesToUpdate).Error; err != nil {
-				return fmt.Errorf("failed to fetch batches for adjustment: %w", err)
+			// Prioritize batches at the product's default location, then any remaining locked batches.
+			ordered := make([]*domain.Batch, 0, len(lockedBatches))
+			for i := range lockedBatches {
+				if lockedBatches[i].LocationID == product.LocationID && lockedBatches[i].Quantity > 0 {
+					ordered = append(ordered, &lockedBatches[i])
+				}
+			}
+			for i := range lockedBatches {
+				if lockedBatches[i].LocationID != product.LocationID && lockedBatches[i].Quantity > 0 {
+					ordered = append(ordered, &lockedBatches[i])
+				}
 			}
 
-			for _, b := range batchesToUpdate {
-				if quantityToReduce == 0 {
+			remainingDec := reqQtyDec
+			fallbackCost := units.RoundPrice(units.Dec(product.PurchasePrice))
+			for _, b := range ordered {
+				if !remainingDec.IsPositive() {
 					break
 				}
-				consumed := b.Quantity
-				if consumed > quantityToReduce {
-					consumed = quantityToReduce
+				bQtyDec := units.Dec(b.Quantity)
+				consumedDec := bQtyDec
+				if consumedDec.GreaterThan(remainingDec) {
+					consumedDec = remainingDec
 				}
-				unitCost := b.UnitCost
-				if unitCost <= 0 {
-					unitCost = product.PurchasePrice
-				}
-				adjustmentCost += consumed * unitCost
+				adjustmentCostDec = adjustmentCostDec.Add(services.ConsumeBatchCost(b, bQtyDec, consumedDec, fallbackCost))
 
-				if b.Quantity >= quantityToReduce {
-					b.Quantity -= quantityToReduce
-					quantityToReduce = 0
-				} else {
-					quantityToReduce -= b.Quantity
-					b.Quantity = 0
-				}
-				if err := tx.Save(&b).Error; err != nil {
+				b.Quantity = units.SubQtyDec(bQtyDec, consumedDec).InexactFloat64()
+				remainingDec = units.SubQtyDec(remainingDec, consumedDec)
+				if err := tx.Save(b).Error; err != nil {
 					return fmt.Errorf("failed to update batch quantity: %w", err)
 				}
 			}
-			if req.Quantity > 0 {
-				adjustment.UnitCost = adjustmentCost / req.Quantity
+			if remainingDec.IsPositive() {
+				return fmt.Errorf("not enough stock for adjustment")
 			}
-			adjustment.NewQuantity = currentQuantity - req.Quantity
+			if reqQtyDec.IsPositive() {
+				adjustment.UnitCost = units.RoundPrice(adjustmentCostDec.Div(reqQtyDec)).InexactFloat64()
+			}
+			adjustment.NewQuantity = units.SubQtyDec(currentQtyDec, reqQtyDec).InexactFloat64()
 		}
 
 		if err := tx.Create(&adjustment).Error; err != nil {
@@ -333,7 +373,7 @@ func CreateStockAdjustment(c *gin.Context) {
 		}
 
 		ledger := services.NewLedgerService(repository.DB())
-		if _, err := ledger.PostStockAdjustment(tx, &adjustment, adjustmentCost, userID); err != nil {
+		if _, err := ledger.PostStockAdjustmentDecimal(tx, &adjustment, adjustmentCostDec, userID); err != nil {
 			return fmt.Errorf("failed to post stock adjustment to ledger: %w", err)
 		}
 

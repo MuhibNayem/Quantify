@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"inventory/backend/internal/domain"
 
 	"github.com/redis/go-redis/v9"
@@ -113,10 +114,25 @@ func (r *roleRepository) AssignPermissions(roleID uint, permissionIDs []uint, us
 		oldNames = append(oldNames, p.Name)
 	}
 
+	uniqueIDs := make([]uint, 0, len(permissionIDs))
+	seen := make(map[uint]struct{}, len(permissionIDs))
+	for _, id := range permissionIDs {
+		if id == 0 {
+			return fmt.Errorf("permission id 0 is invalid")
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
 	var perms []domain.Permission
-	if len(permissionIDs) > 0 {
-		if err := r.db.Where("id IN ?", permissionIDs).Find(&perms).Error; err != nil {
+	if len(uniqueIDs) > 0 {
+		if err := r.db.Where("id IN ?", uniqueIDs).Find(&perms).Error; err != nil {
 			return err
+		}
+		if len(perms) != len(uniqueIDs) {
+			return fmt.Errorf("one or more permission ids do not exist")
 		}
 	}
 

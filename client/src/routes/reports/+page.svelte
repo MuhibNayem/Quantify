@@ -104,12 +104,13 @@
 
 			const getResult = (index: number, defaultVal: any) => {
 				const res = results[index];
-				if (res.status === 'fulfilled') return res.value;
+				if (res.status === 'fulfilled') return res.value ?? defaultVal;
 				console.error(`Report ${index} failed:`, res.reason);
 				return defaultVal;
 			};
 
-			const heatmapData = getResult(0, []);
+			const rawHeatmap = getResult(0, []);
+			const heatmapData = Array.isArray(rawHeatmap) ? rawHeatmap : [];
 			const agingData = getResult(1, {});
 			const employeeData = getResult(2, []);
 			const gmroiRes = getResult(3, null);
@@ -227,7 +228,7 @@
 </script>
 
 <Tooltip.Provider>
-	<div class="min-h-screen bg-background p-6 lg:p-8">
+	<div class="w-full py-2">
 		<div class="mx-auto max-w-7xl space-y-6 pb-12">
 			<!-- Header -->
 			<header class="page-header">

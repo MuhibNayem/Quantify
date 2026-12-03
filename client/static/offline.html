@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Offline — Quantify</title>
+		<style>
+			body {
+				margin: 0;
+				min-height: 100vh;
+				display: grid;
+				place-items: center;
+				background: #f8fafc;
+				color: #0f172a;
+				font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+			}
+			main {
+				max-width: 34rem;
+				padding: 2rem;
+				text-align: center;
+			}
+			h1 {
+				font-size: 1.5rem;
+				margin: 0 0 0.75rem;
+			}
+			p {
+				line-height: 1.6;
+				color: #475569;
+			}
+			button {
+				margin-top: 1rem;
+				border: 0;
+				border-radius: 0.5rem;
+				padding: 0.65rem 1rem;
+				background: #0f766e;
+				color: white;
+				font: inherit;
+				cursor: pointer;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>You’re offline</h1>
+			<p>
+				Quantify is waiting for a connection. Any checkout already queued on this device will
+				replay automatically when the network returns.
+			</p>
+			<button type="button" onclick="location.reload()">Retry</button>
+		</main>
+	</body>
+</html>

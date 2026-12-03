@@ -1092,6 +1092,7 @@ export default {
             description: 'সেল নিশ্চিত করার আগে মোট এবং পেমেন্ট পর্যালোচনা করুন।',
             subtotal: 'সাবটোটাল',
             manual_discount: 'ম্যানুয়াল ছাড়',
+            loyalty_discount: 'লয়্যালটি পয়েন্ট',
             tax: 'ট্যাক্স ({rate}%)',
             total: 'মোট',
             payment: 'পেমেন্ট:',

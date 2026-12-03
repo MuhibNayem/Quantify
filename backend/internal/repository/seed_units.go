@@ -35,6 +35,7 @@ var dimensions = []dimensionSeed{
 	{"volume", "Volume", "liter"},
 	{"area", "Area", "square_meter"},
 	{"time", "Time", "second"},
+	{"packaging", "Packaging / Container", "pack"},
 }
 
 var unitCatalog = []unitSeed{
@@ -87,6 +88,18 @@ var unitCatalog = []unitSeed{
 	{"minute", "Minute", "min", "time", 60, false},
 	{"hour", "Hour", "h", "time", 3600, false},
 	{"day", "Day", "d", "time", 86400, false},
+
+	// Packaging / Container (product-specific factor defined on ProductUnit)
+	{"pack", "Pack", "pk", "packaging", 1, true},
+	{"coil", "Coil", "coil", "packaging", 1, false},
+	{"bundle", "Bundle", "bdl", "packaging", 1, false},
+	{"roll", "Roll", "roll", "packaging", 1, false},
+	{"box", "Box", "box", "packaging", 1, false},
+	{"carton", "Carton", "ctn", "packaging", 1, false},
+	{"bag", "Bag", "bag", "packaging", 1, false},
+	{"sack", "Sack", "sack", "packaging", 1, false},
+	{"crate", "Crate", "crt", "packaging", 1, false},
+	{"pallet", "Pallet", "plt", "packaging", 1, false},
 }
 
 // SeedUnits idempotently inserts the universal dimension + unit catalog and

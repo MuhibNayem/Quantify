@@ -92,6 +92,55 @@ docker compose exec backend go run ./cmd/migrator \
 
 ---
 
+## Identity setup
+
+The application owns the visible sign-in, registration, and account screens.
+Keycloak is called server-side by the backend and hosts the verification,
+password-creation, and password-reset action pages reached from email links.
+`/login` itself remains the app screen.
+
+```bash
+# Required root .env values
+KEYCLOAK_DB_PASSWORD=...
+KEYCLOAK_ADMIN_PASSWORD=...
+KEYCLOAK_BACKEND_CLIENT_SECRET=...
+KEYCLOAK_PROVISIONER_CLIENT_SECRET=...
+KEYCLOAK_AI_CLIENT_SECRET=...
+SESSION_SECRET=...
+```
+
+Bearer/JWKS validation is enabled when `OIDC_ISSUER_URL` is set. The issuer
+must be reachable from the backend and must match the issuer inside tokens. For
+local Bearer testing, set `KEYCLOAK_HOSTNAME=http://keycloak:8080` and
+`OIDC_ISSUER_URL=http://keycloak:8080/realms/quantify`; leave
+`OIDC_ISSUER_URL` empty for the normal app-session-only flow. Production
+requires an absolute `https` issuer.
+
+Start the identity stack and run the one-shot bootstrap:
+
+```bash
+docker compose up -d --build keycloak-db keycloak
+docker compose up -d keycloak-bootstrap
+docker compose logs -f keycloak-bootstrap
+```
+
+Verify discovery and JWKS:
+
+```bash
+curl -fsS http://localhost:8081/realms/quantify/.well-known/openid-configuration
+curl -fsS http://localhost:8081/realms/quantify/protocol/openid-connect/certs
+```
+
+The first human registration becomes an active Admin. Later self-registered
+accounts are Staff or Customer and stay pending until an administrator approves
+them from the Users page. MFA is optional and can be enabled under
+Settings → Security → Two-step verification.
+
+The admin console is for development only. In production it is not exposed by
+the public ingress.
+
+---
+
 ## Seeding data
 
 ```bash
@@ -122,6 +171,10 @@ Inserts two users (idempotent, `ON CONFLICT DO NOTHING`):
 | RabbitMQ Management | http://localhost:15672 | user / password |
 | MinIO Console | http://localhost:9001 | minioadmin4321 / minioadmin4321 |
 | Mailhog | http://localhost:8025 | — |
+| Keycloak (OIDC) | http://localhost:8081 | — |
+| Keycloak Admin | http://localhost:8081/admin | admin / `KEYCLOAK_ADMIN_PASSWORD` |
+| Keycloak Management | http://localhost:9005 | health / metrics |
+| Keycloak PostgreSQL | localhost:5434 | keycloak / `KEYCLOAK_DB_PASSWORD` |
 | PostgreSQL | localhost:5432 | user / password |
 | PostgreSQL Replica | localhost:5433 | user / password |
 | Redis Cluster | localhost:6379–6381 | redispass |
@@ -159,6 +212,23 @@ lsof -i :8080   # find the process
 
 Change the port in `.env` (e.g. `BACKEND_PORT=8081`) and restart.
 
+### Keycloak won't start
+
+```bash
+docker compose logs --tail=100 keycloak keycloak-db
+curl -fsS http://localhost:9005/health/ready
+```
+
+`--optimized` requires an image built with the same database options. The
+repository image is built with `KC_DB=postgres`; do not override `KC_DB` at
+runtime. If the realm volume is stale after a realm edit, recreate the identity
+database with `docker compose down -v` (destroys all local data).
+
+### Login succeeds but the app session is not sent over HTTP
+
+Cookies are `Secure` whenever `APP_ENV` is not `dev`/`test`. Use HTTPS, or set
+`APP_ENV=dev` for a plain-HTTP local run.
+
 ### Redis cluster won't form
 
 ```bash
@@ -171,11 +241,10 @@ Look for `cluster_state:ok`.
 ### Backend won't start — config validation failure
 
 The backend **fails fast** if critical secrets are missing or set to known
-defaults (`my_secret_key`, `password`, `minioadmin4321`, etc.). Update
-`backend/.env` with non-default values for:
+defaults (`password`, `minioadmin4321`, etc.). Update `backend/.env` with
+non-default values for:
 
-- `JWT_SECRET`
-- `REFRESH_TOKEN_SECRET`
+- `SESSION_SECRET`
 - `MINIO_ACCESS_KEY_ID` / `MINIO_SECRET_ACCESS_KEY`
 - `SSLCOMMERZ_STORE_PASSWORD`
 - `RABBITMQ_URL`

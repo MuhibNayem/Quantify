@@ -5,19 +5,13 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import { Select } from '$lib/components/ui/select';
-	import {
-		Dialog,
-		DialogContent,
-		DialogDescription,
-		DialogHeader,
-		DialogTitle,
-		DialogFooter
-	} from '$lib/components/ui/dialog';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
 	import { Label } from '$lib/components/ui/label';
 	import { Switch } from '$lib/components/ui/switch';
 	import HelpTip from '$lib/components/ui/help-tip.svelte';
 	import { formatDateTime, formatCurrency } from '$lib/utils';
 	import { cn } from '$lib/utils';
+	import { settings } from '$lib/stores/settings';
 	import { promotionsApi, productsApi, categoriesApi, subCategoriesApi } from '$lib/api/resources';
 	import type { Promotion, Product, Category, SubCategory } from '$lib/types';
 	import {
@@ -28,7 +22,6 @@
 		Tag,
 		CalendarRange,
 		Percent,
-		DollarSign,
 		AlertCircle,
 		Layers,
 		CheckCircle2
@@ -126,10 +119,10 @@
 	const subCategoryOptions = $derived(
 		subCategories.map((s) => ({ value: String(s.ID), label: s.Name }))
 	);
-	const discountTypeOptions = [
+	const discountTypeOptions = $derived([
 		{ value: 'PERCENTAGE', label: 'Percentage (%)' },
-		{ value: 'FIXED_AMOUNT', label: 'Fixed Amount ($)' }
-	];
+		{ value: 'FIXED_AMOUNT', label: `Fixed Amount (${$settings.currency_symbol})` }
+	]);
 
 	onMount(async () => {
 		await loadPromotions();
@@ -162,9 +155,10 @@
 
 		if (catId) {
 			try {
-				subCategories = await subCategoriesApi.list(catId);
-			} catch (e) {
-				console.error(e);
+				const subs = await subCategoriesApi.list(catId);
+				subCategories = Array.isArray(subs) ? subs.filter(Boolean) : [];
+			} catch {
+				subCategories = [];
 			}
 		} else {
 			subCategories = [];
@@ -197,9 +191,14 @@
 	function openEditDialog(promo: Promotion) {
 		editingId = promo.ID;
 		if (promo.CategoryID) {
-			subCategoriesApi.list(promo.CategoryID).then((subs) => {
-				subCategories = subs;
-			});
+			subCategoriesApi
+				.list(promo.CategoryID)
+				.then((subs) => {
+					subCategories = Array.isArray(subs) ? subs.filter(Boolean) : [];
+				})
+				.catch(() => {
+					subCategories = [];
+				});
 		} else {
 			subCategories = [];
 		}
@@ -250,16 +249,16 @@
 		return { type: 'Global', name: 'All Items' };
 	}
 
-	function onCategoryChange(e: CustomEvent<string>) {
-		handleCategorySelect(e.detail);
+	function onCategoryChange(val: string) {
+		handleCategorySelect(val);
 	}
 
-	function onSubCategoryChange(e: CustomEvent<string>) {
-		$form.subCategoryId = Number(e.detail);
+	function onSubCategoryChange(val: string) {
+		$form.subCategoryId = val ? Number(val) : null;
 	}
 
-	function onDiscountTypeChange(e: CustomEvent<string>) {
-		$form.discountType = e.detail as any;
+	function onDiscountTypeChange(val: string) {
+		$form.discountType = val as 'PERCENTAGE' | 'FIXED_AMOUNT';
 	}
 </script>
 
@@ -411,40 +410,38 @@
 		{/if}
 	</div>
 
-	<!-- Create/Edit Dialog -->
-	<Dialog bind:open={isDialogOpen}>
-		<DialogContent
-			class="gap-0 overflow-visible rounded-xl border border-border bg-card p-0 shadow-lg sm:max-w-[650px]"
-		>
-			<!-- Header -->
-			<div class="rounded-t-xl border-b border-border bg-muted/40 px-8 pt-8 pb-6">
-				<DialogHeader>
-					<DialogTitle class="font-display text-2xl font-semibold text-foreground">
-						{editingId ? 'Edit Promotion' : 'Create Promotion'}</DialogTitle
-					>
-					<DialogDescription class="text-muted-foreground">
-						Configure discount rules and targeting. Higher priority rules override overlapping ones.
-					</DialogDescription>
-				</DialogHeader>
-			</div>
-
-			<form
-				method="POST"
-				use:enhance
-				id="promotion-form"
-				class="custom-scrollbar grid max-h-[70vh] gap-6 overflow-y-auto px-8 py-6"
-			>
-				<div class="grid grid-cols-2 gap-4">
-					<div class="space-y-2">
-						<Label class="overline">Name</Label>
-						<Input bind:value={$form.name} placeholder="e.g. Summer Sale" class={inputClass} />
+	<!-- Create/Edit Slide-Over Drawer -->
+	<FormDrawer
+		bind:open={isDialogOpen}
+		size="lg"
+		overline="Marketing · Promotion"
+		title={editingId ? 'Edit Promotion' : 'Create Promotion'}
+		subtitle="Configure discount rules and targeting. Higher priority rules override overlapping ones."
+		icon={Tag}
+	>
+		<form method="POST" use:enhance id="promotion-form" class="space-y-5">
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Campaign Identity</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="promo-name" class="field-label">
+							Name <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="promo-name"
+							required
+							bind:value={$form.name}
+							placeholder="e.g. Summer Sale"
+							class={inputClass}
+						/>
 						{#if $errors.name}
-							<p class="text-xs font-semibold text-danger">{$errors.name}</p>
+							<p class="mt-1 text-xs font-semibold text-danger" role="alert">{$errors.name}</p>
 						{/if}
 					</div>
-					<div class="space-y-2">
-						<Label class="overline">Priority</Label>
+					<div>
+						<label for="promo-priority" class="field-label">Priority</label>
 						<Input
+							id="promo-priority"
 							type="number"
 							bind:value={$form.priority}
 							min="0"
@@ -453,36 +450,47 @@
 					</div>
 				</div>
 
-				<div class="space-y-2">
-					<Label class="overline">Description</Label>
-					<Input bind:value={$form.description} placeholder="Internal note..." class={inputClass} />
+				<div>
+					<label for="promo-desc" class="field-label">Description</label>
+					<Input
+						id="promo-desc"
+						bind:value={$form.description}
+						placeholder="Internal note..."
+						class={inputClass}
+					/>
 				</div>
+			</fieldset>
 
-				<div class="grid grid-cols-2 gap-4 rounded-xl bg-muted/50 p-5">
-					<div class="space-y-2">
-						<Label class="flex items-center gap-1 font-semibold text-foreground">
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Discount & Schedule</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<span class="field-label flex items-center gap-1">
 							Discount Type
 							<HelpTip
 								text="PERCENTAGE applies a % off the price; FIXED_AMOUNT subtracts a flat currency value."
 							/>
-						</Label>
+						</span>
 						<Select
 							value={$form.discountType}
 							options={discountTypeOptions}
-							on:change={onDiscountTypeChange}
+							onchange={onDiscountTypeChange}
 							placeholder="Select Type"
-							class={selectClass}
+							style="h-10"
 						/>
 					</div>
-					<div class="space-y-2">
-						<Label class="font-semibold text-foreground">Value</Label>
+					<div>
+						<label for="promo-value" class="field-label">
+							Value <span class="text-danger" aria-hidden="true">*</span>
+						</label>
 						<div class="relative">
 							<Input
+								id="promo-value"
 								type="number"
 								bind:value={$form.discountValue}
 								min="0"
 								step="0.01"
-								class="{inputClass} num-mono pl-10 text-base font-semibold text-primary"
+								class="{inputClass} num-mono h-10 pl-10 text-base font-semibold text-primary"
 							/>
 							<div
 								class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
@@ -490,188 +498,195 @@
 								{#if $form.discountType === 'PERCENTAGE'}
 									<Percent class="h-4 w-4" />
 								{:else}
-									<DollarSign class="h-4 w-4" />
+									<span class="text-xs font-semibold">{$settings.currency_symbol}</span>
 								{/if}
 							</div>
 						</div>
 					</div>
 				</div>
 
-				<div class="grid grid-cols-2 gap-4">
-					<div class="space-y-2">
-						<Label class="overline">Start Date</Label>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="promo-start" class="field-label">
+							Start Date <span class="text-danger" aria-hidden="true">*</span>
+						</label>
 						<Input
+							id="promo-start"
 							type="datetime-local"
 							bind:value={$form.startDate}
-							class="{inputClass} num-mono"
+							class="{inputClass} num-mono h-10"
 						/>
 						{#if $errors.startDate}
-							<p class="text-xs font-semibold text-danger">{$errors.startDate}</p>
+							<p class="mt-1 text-xs font-semibold text-danger" role="alert">{$errors.startDate}</p>
 						{/if}
 					</div>
-					<div class="space-y-2">
-						<Label class="overline">End Date</Label>
-						<Input type="datetime-local" bind:value={$form.endDate} class="{inputClass} num-mono" />
+					<div>
+						<label for="promo-end" class="field-label">
+							End Date <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="promo-end"
+							type="datetime-local"
+							bind:value={$form.endDate}
+							class="{inputClass} num-mono h-10"
+						/>
 						{#if $errors.endDate}
-							<p class="text-xs font-semibold text-danger">{$errors.endDate}</p>
+							<p class="mt-1 text-xs font-semibold text-danger" role="alert">{$errors.endDate}</p>
 						{/if}
 					</div>
 				</div>
+			</fieldset>
 
-				<div class="surface-1 space-y-4 p-5">
-					<div class="flex items-center gap-2">
-						<Layers class="h-4 w-4 text-primary" />
-						<Label class="text-sm font-semibold text-foreground">Targeting Rules</Label>
-					</div>
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Targeting Rules</legend>
 
-					<div class="flex rounded-lg bg-muted p-1">
-						{#each [{ val: 'CATEGORY', label: 'Category' }, { val: 'SUBCATEGORY', label: 'Sub-Category' }, { val: 'PRODUCT', label: 'Product' }] as option}
-							<label class="relative flex-1 cursor-pointer">
-								<input
-									type="radio"
-									class="peer sr-only"
-									name="target"
-									value={option.val}
-									bind:group={$form.targetType}
-								/>
-								<div
-									class="flex items-center justify-center rounded-md py-2 text-sm font-semibold text-muted-foreground transition-all duration-200 peer-checked:bg-card peer-checked:text-primary peer-checked:shadow-sm"
-								>
-									{option.label}
-								</div>
-							</label>
-						{/each}
-					</div>
+				<div class="flex rounded-lg bg-muted p-1">
+					{#each [{ val: 'CATEGORY', label: 'Category' }, { val: 'SUBCATEGORY', label: 'Sub-Category' }, { val: 'PRODUCT', label: 'Product' }] as option}
+						<label class="relative flex-1 cursor-pointer">
+							<input
+								type="radio"
+								class="peer sr-only"
+								name="target"
+								value={option.val}
+								bind:group={$form.targetType}
+							/>
+							<div
+								class="flex items-center justify-center rounded-md py-2 text-xs font-semibold text-muted-foreground transition-all duration-200 peer-checked:bg-card peer-checked:text-primary peer-checked:shadow-sm"
+							>
+								{option.label}
+							</div>
+						</label>
+					{/each}
+				</div>
 
-					<div class="min-h-[80px] space-y-4 pt-1">
-						{#if $form.targetType === 'CATEGORY' || $form.targetType === 'SUBCATEGORY'}
-							<div in:fly={{ y: 5, duration: 200 }} class="space-y-2">
-								<Label class="overline">Select Category</Label>
-								<Select
-									value={$form.categoryId ? String($form.categoryId) : ''}
-									options={categoryOptions}
-									on:change={onCategoryChange}
-									placeholder="Choose a category..."
-									class={selectClass}
+				<div class="space-y-4 pt-1">
+					{#if $form.targetType === 'CATEGORY' || $form.targetType === 'SUBCATEGORY'}
+						<div in:fly={{ y: 5, duration: 200 }}>
+							<span class="field-label">Select Category</span>
+							<Select
+								value={$form.categoryId ? String($form.categoryId) : ''}
+								options={categoryOptions}
+								onchange={onCategoryChange}
+								placeholder="Choose a category..."
+								style="h-10"
+							/>
+						</div>
+					{/if}
+
+					{#if $form.targetType === 'SUBCATEGORY'}
+						<div in:fly={{ y: 5, duration: 200 }}>
+							<span class="field-label">Select Sub-Category</span>
+							<Select
+								value={$form.subCategoryId ? String($form.subCategoryId) : ''}
+								options={subCategoryOptions}
+								onchange={onSubCategoryChange}
+								disabled={!$form.categoryId || subCategories.length === 0}
+								placeholder="Choose a sub-category..."
+								style="h-10"
+							/>
+						</div>
+					{/if}
+
+					{#if $form.targetType === 'PRODUCT'}
+						<div in:fly={{ y: 5, duration: 200 }}>
+							<label for="promo-product-search" class="field-label">Find Product</label>
+							<div class="group relative">
+								<Search class="absolute top-3 left-3 h-4 w-4 text-muted-foreground" />
+								<Input
+									id="promo-product-search"
+									class="{inputClass} h-10 pl-10"
+									placeholder="Search by name or SKU..."
+									bind:value={productSearch}
+									oninput={(e) => searchProducts(e.currentTarget.value)}
 								/>
 							</div>
-						{/if}
 
-						{#if $form.targetType === 'SUBCATEGORY'}
-							<div in:fly={{ y: 5, duration: 200 }} class="space-y-2">
-								<Label class="overline">Select Sub-Category</Label>
-								<Select
-									value={$form.subCategoryId ? String($form.subCategoryId) : ''}
-									options={subCategoryOptions}
-									on:change={onSubCategoryChange}
-									disabled={!$form.categoryId || subCategories.length === 0}
-									placeholder="Choose a sub-category..."
-									class={selectClass}
-								/>
-							</div>
-						{/if}
-
-						{#if $form.targetType === 'PRODUCT'}
-							<div in:fly={{ y: 5, duration: 200 }} class="space-y-2">
-								<Label class="overline">Find Product</Label>
-								<div class="group relative">
-									<Search class="absolute top-3.5 left-3 h-4 w-4 text-muted-foreground" />
-									<Input
-										class="{inputClass} pl-10"
-										placeholder="Search by name or SKU..."
-										bind:value={productSearch}
-										oninput={(e) => searchProducts(e.currentTarget.value)}
-									/>
+							{#if products.length > 0}
+								<div class="mt-2 px-1 text-xs font-medium text-muted-foreground">
+									Found {products.length} matches
 								</div>
-
-								{#if products.length > 0}
-									<div class="mt-2 px-1 text-xs font-medium text-muted-foreground">
-										Found {products.length} matches
-									</div>
-									<div class="custom-scrollbar surface-2 mt-2 max-h-[160px] overflow-y-auto p-1">
-										{#each products as textProd}
-											<button
-												class="group flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted {$form.productId ===
-												textProd.ID
-													? 'bg-accent text-accent-foreground'
-													: ''}"
-												onclick={() => ($form.productId = textProd.ID)}
-											>
-												<span class="truncate font-medium text-foreground">{textProd.Name}</span>
-												<span class="badge-neutral num-mono">{textProd.SKU}</span>
-											</button>
-										{/each}
-									</div>
-								{/if}
-								{#if $form.productId}
-									<div
-										class="mt-3 flex items-center justify-between gap-3 rounded-lg border border-success/25 bg-success/10 px-3 py-2.5 text-success"
-									>
-										<div class="flex items-center gap-2 text-sm font-medium">
-											<CheckCircle2 class="h-4 w-4 text-success" />
-											Product Selected
-										</div>
-										<span
-											class="num-mono rounded-md border border-success/30 bg-card px-2 py-0.5 text-xs"
-											>ID: {$form.productId}</span
+								<div class="custom-scrollbar surface-2 mt-2 max-h-[160px] overflow-y-auto p-1">
+									{#each products as textProd}
+										<button
+											type="button"
+											class="group flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted {$form.productId ===
+											textProd.ID
+												? 'bg-accent text-accent-foreground'
+												: ''}"
+											onclick={() => ($form.productId = textProd.ID)}
 										>
+											<span class="truncate font-medium text-foreground">{textProd.Name}</span>
+											<span class="badge-neutral num-mono">{textProd.SKU}</span>
+										</button>
+									{/each}
+								</div>
+							{/if}
+							{#if $form.productId}
+								<div
+									class="mt-3 flex items-center justify-between gap-3 rounded-lg border border-success/25 bg-success/10 px-3 py-2.5 text-success"
+								>
+									<div class="flex items-center gap-2 text-sm font-medium">
+										<CheckCircle2 class="h-4 w-4 text-success" />
+										Product Selected
 									</div>
-								{/if}
-							</div>
-						{/if}
-					</div>
+									<span class="num-mono rounded-md border border-success/30 bg-card px-2 py-0.5 text-xs"
+										>ID: {$form.productId}</span
+									>
+								</div>
+							{/if}
+						</div>
+					{/if}
 				</div>
+			</fieldset>
 
-				<div
-					class={cn(
-						'flex items-center gap-3 rounded-xl border p-4 transition-colors duration-200',
-						$form.isActive ? 'border-success/30 bg-success/10' : 'border-border bg-muted/50'
-					)}
-				>
-					<Switch bind:checked={$form.isActive} id="active-mode" />
-					<div class="flex flex-col">
-						<Label
-							for="active-mode"
-							class={cn(
-								'cursor-pointer text-sm font-semibold transition-colors',
-								$form.isActive ? 'text-success' : 'text-muted-foreground'
-							)}
-						>
-							{$form.isActive ? 'Promotion Active' : 'Promotion Inactive'}
-						</Label>
-						<span
-							class={cn(
-								'text-xs transition-colors',
-								$form.isActive ? 'text-success/80' : 'text-muted-foreground'
-							)}
-						>
-							{$form.isActive
-								? 'Live immediately upon saving'
-								: 'Saved as draft, not visible to customers'}
-						</span>
-					</div>
-				</div>
-			</form>
-
-			<!-- Footer -->
 			<div
-				class="flex flex-wrap items-center justify-end gap-3 rounded-b-xl border-t border-border bg-muted/40 px-8 py-5"
+				class={cn(
+					'flex items-center gap-3 rounded-xl border p-4 transition-colors duration-200',
+					$form.isActive ? 'border-success/30 bg-success/10' : 'border-border bg-muted/50'
+				)}
 			>
-				<DialogFooter class="gap-3">
-					<Button
-						variant="secondary"
-						onclick={() => (isDialogOpen = false)}
-						class="btn-soft h-10 px-4 text-sm font-medium">Cancel</Button
+				<Switch bind:checked={$form.isActive} id="active-mode" />
+				<div class="flex flex-col">
+					<Label
+						for="active-mode"
+						class={cn(
+							'cursor-pointer text-sm font-semibold transition-colors',
+							$form.isActive ? 'text-success' : 'text-muted-foreground'
+						)}
 					>
-					<Button
-						type="submit"
-						form="promotion-form"
-						class="btn-soothe h-10 px-6 text-sm font-semibold"
+						{$form.isActive ? 'Promotion Active' : 'Promotion Inactive'}
+					</Label>
+					<span
+						class={cn(
+							'text-xs transition-colors',
+							$form.isActive ? 'text-success/80' : 'text-muted-foreground'
+						)}
 					>
-						{editingId ? 'Save Changes' : 'Create Promotion'}
-					</Button>
-				</DialogFooter>
+						{$form.isActive
+							? 'Live immediately upon saving'
+							: 'Saved as draft, not visible to customers'}
+					</span>
+				</div>
 			</div>
-		</DialogContent>
-	</Dialog>
+		</form>
+
+		{#snippet footer()}
+			<div class="flex items-center justify-between gap-3">
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => (isDialogOpen = false)}
+				>
+					Cancel
+				</Button>
+				<Button
+					type="submit"
+					form="promotion-form"
+					class="btn-soothe h-10 px-6 text-sm font-semibold"
+				>
+					{editingId ? 'Save Changes' : 'Create Promotion'}
+				</Button>
+			</div>
+		{/snippet}
+	</FormDrawer>
 </div>

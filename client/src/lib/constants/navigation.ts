@@ -4,6 +4,7 @@ import {
 	Boxes,
 	Workflow,
 	ActivitySquare,
+	Bell,
 	BellRing,
 	UploadCloud,
 	Users2,
@@ -15,6 +16,7 @@ import {
 	ShoppingCart,
 	Tag,
 	PackageMinus,
+	BadgeDollarSign,
 	ShieldCheck,
 	Landmark
 } from 'lucide-svelte';
@@ -127,12 +129,26 @@ export const navSections: NavSection[] = [
 				href: '/promotions',
 				icon: Tag,
 				permission: 'products.write'
+			},
+			{
+				label: 'Pricing',
+				description: 'Contracts & price books',
+				href: '/pricing',
+				icon: BadgeDollarSign,
+				permission: 'pricing.read'
 			}
 		]
 	},
 	{
 		title: 'Control',
 		items: [
+			{
+				label: 'Notification Center',
+				description: 'Inbox & past notification history',
+				href: '/notifications',
+				icon: Bell,
+				permission: 'notifications.read'
+			},
 			{
 				label: 'Alerts & Notifications',
 				description: 'Thresholds, incidents, escalations',

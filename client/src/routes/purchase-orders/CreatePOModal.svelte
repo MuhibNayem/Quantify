@@ -1,0 +1,358 @@
+<script lang="ts">
+	import { replenishmentApi, suppliersApi, productsApi, unitsApi } from '$lib/api/resources';
+	import type { Supplier, Product, PurchaseOrder, Unit } from '$lib/types';
+	import { formatCurrency } from '$lib/utils';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import Select from '$lib/components/ui/select/select.svelte';
+	import { settings } from '$lib/stores/settings';
+	import { toast } from 'svelte-sonner';
+	import { Plus, Trash2, ShoppingBag, Loader2 } from 'lucide-svelte';
+
+	type POItemDraft = {
+		productId: string;
+		orderedQuantity: number;
+		unitPrice: number;
+		unitId: string;
+	};
+
+	let {
+		open = $bindable(false),
+		oncreated
+	}: {
+		open: boolean;
+		oncreated: (po: PurchaseOrder) => void | Promise<void>;
+	} = $props();
+
+	let suppliers = $state<Supplier[]>([]);
+	let products = $state<Product[]>([]);
+	let units = $state<Unit[]>([]);
+	let loadingCatalog = $state(false);
+	let submitting = $state(false);
+
+	let supplierId = $state('');
+	let orderDate = $state('');
+	let expectedDeliveryDate = $state('');
+	let items = $state<POItemDraft[]>([]);
+
+	const formId = 'create-po-drawer-form';
+	const todayDateInput = () => new Date().toISOString().slice(0, 10);
+
+	function resetForm() {
+		supplierId = suppliers[0] ? String(suppliers[0].ID) : '';
+		orderDate = todayDateInput();
+		expectedDeliveryDate = '';
+		const defaultProduct = products[0];
+		items = [
+			{
+				productId: defaultProduct ? String(defaultProduct.ID) : '',
+				orderedQuantity: 1,
+				unitPrice: defaultProduct?.PurchasePrice ?? 0,
+				unitId: ''
+			}
+		];
+	}
+
+	async function loadCatalogRefs() {
+		if (suppliers.length > 0 && products.length > 0) {
+			if (!orderDate) resetForm();
+			return;
+		}
+		loadingCatalog = true;
+		try {
+			const [supRes, prodRes, unitRes] = await Promise.all([
+				suppliersApi.list().catch(() => []),
+				productsApi.list(1, 200).catch(() => ({ products: [] })),
+				unitsApi.list().catch(() => [])
+			]);
+			suppliers = Array.isArray(supRes) ? supRes : [];
+			products = Array.isArray(prodRes?.products) ? prodRes.products : [];
+			units = Array.isArray(unitRes) ? unitRes : [];
+			resetForm();
+		} finally {
+			loadingCatalog = false;
+		}
+	}
+
+	$effect(() => {
+		if (open) {
+			void loadCatalogRefs();
+		}
+	});
+
+	const supplierOptions = $derived(
+		suppliers.map((s) => ({ value: String(s.ID), label: s.Name }))
+	);
+
+	const productOptions = $derived(
+		products.map((p) => ({
+			value: String(p.ID),
+			label: `${p.Name} (${p.SKU})`
+		}))
+	);
+
+	const unitOptions = $derived([
+		{ value: '', label: 'Base unit' },
+		...units.map((u) => ({ value: String(u.ID), label: `${u.Name} (${u.Symbol})` }))
+	]);
+
+	function handleProductChange(index: number, nextProductId: string) {
+		const matched = products.find((p) => String(p.ID) === nextProductId);
+		items[index] = {
+			...items[index],
+			productId: nextProductId,
+			unitPrice: matched ? Number(matched.PurchasePrice || 0) : items[index].unitPrice
+		};
+		items = [...items];
+	}
+
+	function addLine() {
+		const fallback = products[0];
+		items = [
+			...items,
+			{
+				productId: fallback ? String(fallback.ID) : '',
+				orderedQuantity: 1,
+				unitPrice: fallback?.PurchasePrice ?? 0,
+				unitId: ''
+			}
+		];
+	}
+
+	function removeLine(index: number) {
+		if (items.length <= 1) return;
+		items = items.filter((_, i) => i !== index);
+	}
+
+	const grandTotal = $derived(
+		items.reduce(
+			(sum, line) => sum + (Number(line.orderedQuantity) || 0) * (Number(line.unitPrice) || 0),
+			0
+		)
+	);
+
+	async function handleSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		if (!supplierId) {
+			toast.error('Please select a supplier');
+			return;
+		}
+		if (!orderDate) {
+			toast.error('Order date is required');
+			return;
+		}
+		const validItems = items.filter((l) => l.productId && Number(l.orderedQuantity) > 0);
+		if (validItems.length === 0) {
+			toast.error('Add at least one line item with a valid product and positive quantity');
+			return;
+		}
+
+		submitting = true;
+		try {
+			const created = await replenishmentApi.createPO({
+				supplierId: Number(supplierId),
+				orderDate: new Date(`${orderDate}T00:00:00Z`).toISOString(),
+				...(expectedDeliveryDate
+					? { expectedDeliveryDate: new Date(`${expectedDeliveryDate}T00:00:00Z`).toISOString() }
+					: {}),
+				items: validItems.map((l) => ({
+					productId: Number(l.productId),
+					orderedQuantity: Number(l.orderedQuantity),
+					unitPrice: Number(l.unitPrice || 0),
+					...(l.unitId ? { unitId: Number(l.unitId) } : {})
+				}))
+			});
+			toast.success('Purchase Order created');
+			open = false;
+			resetForm();
+			await oncreated(created);
+		} catch (err: unknown) {
+			const msg =
+				(err as { response?: { data?: { error?: string } }; message?: string })?.response?.data
+					?.error || 'Failed to create purchase order';
+			toast.error('Create PO failed', { description: msg });
+		} finally {
+			submitting = false;
+		}
+	}
+</script>
+
+<FormDrawer
+	bind:open
+	size="xl"
+	overline="Procurement · Purchase Order"
+	title="New Purchase Order"
+	subtitle="Select a supplier and build line items for a draft replenishment order."
+	icon={ShoppingBag}
+>
+	{#if loadingCatalog}
+		<div class="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+			<Loader2 class="h-4 w-4 animate-spin text-primary" />
+			Loading suppliers & products…
+		</div>
+	{:else}
+		<form id={formId} method="POST" onsubmit={handleSubmit} class="space-y-5">
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Order Header</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+					<div>
+						<label class="field-label">
+							Supplier <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Select
+							bind:value={supplierId}
+							options={supplierOptions}
+							placeholder="Choose supplier"
+							style="h-10"
+						/>
+					</div>
+					<div>
+						<label for="po-order-date" class="field-label">
+							Order Date <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="po-order-date"
+							type="date"
+							bind:value={orderDate}
+							class="glass-input num-mono h-10"
+							required
+						/>
+					</div>
+					<div>
+						<label for="po-expected-date" class="field-label">Expected Delivery</label>
+						<Input
+							id="po-expected-date"
+							type="date"
+							bind:value={expectedDeliveryDate}
+							class="glass-input num-mono h-10"
+						/>
+					</div>
+				</div>
+			</fieldset>
+
+			<fieldset class="form-section space-y-3">
+				<div class="flex items-center justify-between gap-2">
+					<legend class="form-legend mb-0">Order Line Items ({items.length})</legend>
+					<Button type="button" size="sm" variant="outline" class="h-8 gap-1.5" onclick={addLine}>
+						<Plus class="h-3.5 w-3.5" />
+						Add Item
+					</Button>
+				</div>
+
+				<div class="space-y-3">
+					{#each items as item, idx (idx)}
+						{@const lineSubtotal =
+							(Number(item.orderedQuantity) || 0) * (Number(item.unitPrice) || 0)}
+						<div class="space-y-3 rounded-xl border border-border/70 bg-background/45 p-3.5">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0 flex-1">
+									<label class="field-label">Product #{idx + 1}</label>
+									<Select
+										value={item.productId}
+										options={productOptions}
+										placeholder="Select product"
+										style="h-10"
+										onchange={(val) => handleProductChange(idx, val)}
+									/>
+								</div>
+								<Button
+									type="button"
+									size="icon"
+									variant="ghost"
+									class="mt-6 h-9 w-9 shrink-0 text-danger hover:bg-danger/10"
+									disabled={items.length <= 1}
+									onclick={() => removeLine(idx)}
+									aria-label="Remove line"
+								>
+									<Trash2 class="h-4 w-4" />
+								</Button>
+							</div>
+
+							<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+								<div>
+									<label class="field-label" for={`po-qty-${idx}`}>Qty</label>
+									<Input
+										id={`po-qty-${idx}`}
+										type="number"
+										inputmode="decimal"
+										min="0.01"
+										step="any"
+										bind:value={item.orderedQuantity}
+										class="glass-input num-mono h-10 px-2.5 text-sm"
+										required
+									/>
+								</div>
+								<div>
+									<label class="field-label" for={`po-cost-${idx}`}>
+										Unit Cost ({$settings.currency_symbol})
+									</label>
+									<Input
+										id={`po-cost-${idx}`}
+										type="number"
+										inputmode="decimal"
+										min="0"
+										step="0.01"
+										bind:value={item.unitPrice}
+										class="glass-input num-mono h-10 px-2.5 text-sm"
+										required
+									/>
+								</div>
+								<div class="col-span-2 sm:col-span-1">
+									<label class="field-label">Unit</label>
+									<Select
+										bind:value={item.unitId}
+										options={unitOptions}
+										placeholder="Base"
+										style="h-10"
+									/>
+								</div>
+							</div>
+
+							<div class="flex items-center justify-between border-t border-border/50 pt-2 text-xs">
+								<span class="text-muted-foreground">Line subtotal</span>
+								<span class="num-mono font-semibold text-foreground">
+									{formatCurrency(lineSubtotal)}
+								</span>
+							</div>
+						</div>
+					{/each}
+				</div>
+			</fieldset>
+		</form>
+	{/if}
+
+	{#snippet footer()}
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div>
+				<p class="text-[11px] font-medium text-muted-foreground uppercase">Estimated Total</p>
+				<p class="font-display text-lg font-bold text-foreground num-mono">
+					{formatCurrency(grandTotal)}
+				</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<Button
+					type="button"
+					variant="outline"
+					onclick={() => (open = false)}
+					disabled={submitting}
+				>
+					Cancel
+				</Button>
+				<Button
+					type="submit"
+					form={formId}
+					class="btn-soothe h-10 px-5"
+					disabled={submitting || loadingCatalog}
+				>
+					{#if submitting}
+						<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+						Creating…
+					{:else}
+						Create Purchase Order
+					{/if}
+				</Button>
+			</div>
+		</div>
+	{/snippet}
+</FormDrawer>

@@ -11,7 +11,10 @@ func SendEmail(cfg *config.Config, to, subject, body string) error {
 		return fmt.Errorf("SMTP host not configured")
 	}
 
-	auth := smtp.PlainAuth("", cfg.SMTPUser, cfg.SMTPPass, cfg.SMTPHost)
+	var auth smtp.Auth
+	if cfg.SMTPUser != "" || cfg.SMTPPass != "" {
+		auth = smtp.PlainAuth("", cfg.SMTPUser, cfg.SMTPPass, cfg.SMTPHost)
+	}
 
 	msg := []byte("To: " + to + "\r\n" +
 		"Subject: " + subject + "\r\n" +

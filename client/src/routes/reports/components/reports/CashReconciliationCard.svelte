@@ -45,19 +45,26 @@
 			</p>
 		{/if}
 		{#each cashReconciliation as item}
+			{@const raw = item as any}
+			{@const cashierName =
+				raw.CashierName ||
+				[raw.User?.FirstName, raw.User?.LastName].filter(Boolean).join(' ') ||
+				raw.User?.Username ||
+				`Cashier #${raw.UserID ?? ''}`}
+			{@const disc = Number(raw.Discrepancy ?? raw.Variance ?? 0)}
 			<div
 				class="flex items-center justify-between gap-3 rounded-[calc(var(--radius)_-_6px)] px-2.5 py-2 transition-colors hover:bg-muted/50"
 			>
-				<span class="min-w-0 truncate text-sm font-medium text-foreground">{item.CashierName}</span>
+				<span class="min-w-0 truncate text-sm font-medium text-foreground">{cashierName}</span>
 				<div class="shrink-0 text-right">
 					<p class="mb-1 overline">{$t('reports.cash_reconciliation.discrepancy')}</p>
 					<span
-						class="num-mono inline-flex items-center rounded-[calc(var(--radius)_-_8px)] border border-border/70 bg-muted/50 px-2.5 py-1 text-xs font-semibold {item.Discrepancy <
+						class="num-mono inline-flex items-center rounded-[calc(var(--radius)_-_8px)] border border-border/70 bg-muted/50 px-2.5 py-1 text-xs font-semibold {disc <
 						0
 							? 'text-danger'
 							: 'text-success'}"
 					>
-						{formatCurrency(item.Discrepancy)}
+						{formatCurrency(disc)}
 					</span>
 				</div>
 			</div>

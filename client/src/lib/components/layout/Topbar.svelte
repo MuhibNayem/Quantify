@@ -14,7 +14,8 @@
 		Moon,
 		Rows2,
 		Rows3,
-		RefreshCcw
+		RefreshCcw,
+		Menu
 	} from 'lucide-svelte';
 	import { toggleMode } from 'mode-watcher';
 	import { goto } from '$app/navigation';
@@ -22,7 +23,10 @@
 	import NotificationBell from '$lib/components/notifications/NotificationBell.svelte';
 	import { density } from '$lib/stores/density';
 
-	const { user = null } = $props<{ user?: { Username?: string } | null }>();
+	const { user = null, onToggleSidebar } = $props<{
+		user?: { Username?: string } | null;
+		onToggleSidebar?: () => void;
+	}>();
 
 	let search = $state('');
 	let searchFocused = $state(false);
@@ -117,10 +121,21 @@
 </script>
 
 <header
-	class="glass-chrome sticky top-0 z-40 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6"
+	class="glass-chrome sticky top-0 z-40 flex h-16 items-center justify-between gap-3 border-b px-4 sm:px-6"
 >
-	<!-- Search -->
-	<div class="relative hidden w-full max-w-sm sm:block">
+	<div class="flex min-w-0 flex-1 items-center gap-3">
+		{#if onToggleSidebar}
+			<button
+				type="button"
+				onclick={onToggleSidebar}
+				aria-label="Toggle navigation"
+				class="glass-pill flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:scale-105 lg:hidden"
+			>
+				<Menu class="h-4 w-4" />
+			</button>
+		{/if}
+		<!-- Search -->
+		<div class="relative hidden w-full max-w-sm sm:block">
 		<Search
 			class="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
 		/>
@@ -146,7 +161,7 @@
 		</kbd>
 
 		{#if searchFocused && hasSearched && !searching}
-			<div class="glass-float absolute top-12 left-0 z-50 w-full overflow-hidden rounded-xl">
+			<div class="glass-float absolute top-12 left-0 z-[90] w-full overflow-hidden rounded-xl">
 				{#if searchResults.length === 0}
 					<div class="px-4 py-6 text-center text-sm text-muted-foreground">
 						No results for “{search}”
@@ -182,6 +197,7 @@
 				{/if}
 			</div>
 		{/if}
+		</div>
 	</div>
 
 	<!-- Actions -->

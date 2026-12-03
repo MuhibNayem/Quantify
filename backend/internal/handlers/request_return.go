@@ -3,14 +3,16 @@ package handlers
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
+	"inventory/backend/internal/units"
 )
 
 type ReturnRequest struct {
@@ -53,8 +55,11 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var order domain.Order
-		if err := tx.Where("order_number = ? AND user_id = ?", req.OrderNumber, userID).First(&order).Error; err != nil {
-			return fmt.Errorf("order not found or does not belong to user")
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_number = ?", req.OrderNumber).First(&order).Error; err != nil {
+			return fmt.Errorf("order not found")
+		}
+		if !h.canRequestReturnForOrder(tx, userID, order) {
+			return fmt.Errorf("order does not belong to user")
 		}
 
 		var count int64
@@ -77,34 +82,29 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 			return fmt.Errorf("failed to create return record: %w", err)
 		}
 
-		orderItemIDs := make([]uint, len(req.Items))
-		for i, item := range req.Items {
-			orderItemIDs[i] = item.OrderItemID
-		}
-
-		var orderItems []domain.OrderItem
-		if err := tx.Where("id IN ? AND order_id = ?", orderItemIDs, order.ID).Find(&orderItems).Error; err != nil {
+		// Load ALL items on the order so manual discounts, loyalty redemptions,
+		// and tax are accurately prorated across the full order.
+		var allOrderItems []domain.OrderItem
+		if err := tx.Where("order_id = ?", order.ID).Find(&allOrderItems).Error; err != nil {
 			return fmt.Errorf("failed to fetch order items: %w", err)
 		}
 
-		orderItemMap := make(map[uint]domain.OrderItem)
-		for _, oi := range orderItems {
+		orderItemMap := make(map[uint]domain.OrderItem, len(allOrderItems))
+		for _, oi := range allOrderItems {
 			orderItemMap[oi.ID] = oi
 		}
 
-		var totalRefundAmount float64
-		var returnItems []domain.ReturnItem
-
-		// Refund at the tax rate actually charged on this order, not the
-		// current global setting (which may have changed since the sale).
-		taxRate := 0.0
-		if order.Subtotal > 0 {
-			taxRate = (order.TaxAmount / order.Subtotal) * 100.0
-		} else if val, err := h.Settings.GetSetting("tax_rate_percentage"); err == nil {
-			if v, err := strconv.ParseFloat(val, 64); err == nil {
-				taxRate = v
-			}
+		var priorReturns []domain.Return
+		if err := tx.Where("order_id = ? AND status IN ?", order.ID, []string{"APPROVED", "COMPLETED"}).Find(&priorReturns).Error; err != nil {
+			return fmt.Errorf("failed to fetch prior returns: %w", err)
 		}
+		priorRefunded := decimal.Zero
+		for _, pr := range priorReturns {
+			priorRefunded = priorRefunded.Add(units.Dec(pr.RefundAmount))
+		}
+
+		requestedQtyByItem := make(map[uint]decimal.Decimal, len(req.Items))
+		var returnItems []domain.ReturnItem
 
 		for _, item := range req.Items {
 			orderItem, ok := orderItemMap[item.OrderItemID]
@@ -112,21 +112,31 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 				return fmt.Errorf("order item %d not found in order", item.OrderItemID)
 			}
 
-			if item.Quantity > (orderItem.Quantity - orderItem.ReturnedQty) {
+			reqQtyDec := units.RoundQtyDec(units.Dec(item.Quantity))
+			prevReq := requestedQtyByItem[item.OrderItemID]
+			totalReqForLine := units.AddQtyDec(prevReq, reqQtyDec)
+			availableToReturn := units.SubQtyDec(units.Dec(orderItem.Quantity), units.Dec(orderItem.ReturnedQty))
+			if totalReqForLine.GreaterThan(availableToReturn) {
 				return fmt.Errorf("invalid return quantity for item %d", item.OrderItemID)
+			}
+			requestedQtyByItem[item.OrderItemID] = totalReqForLine
+
+			condition := item.Condition
+			if condition == "" {
+				condition = "GOOD"
 			}
 
 			returnItems = append(returnItems, domain.ReturnItem{
 				ReturnID:    returnRecord.ID,
 				OrderItemID: orderItem.ID,
 				ProductID:   orderItem.ProductID,
-				Quantity:    item.Quantity,
-				Condition:   item.Condition,
+				Quantity:    reqQtyDec.InexactFloat64(),
+				Condition:   condition,
 				Reason:      item.Reason,
 			})
-
-			totalRefundAmount += computeRefund(orderItem.UnitPrice, item.Quantity, taxRate/100.0)
 		}
+
+		totalRefundDec := computeProratedRefundDec(allOrderItems, requestedQtyByItem, order, priorRefunded)
 
 		if len(returnItems) > 0 {
 			if err := tx.Create(&returnItems).Error; err != nil {
@@ -134,7 +144,7 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 			}
 		}
 
-		returnRecord.RefundAmount = totalRefundAmount
+		returnRecord.RefundAmount = totalRefundDec.InexactFloat64()
 		if err := tx.Save(&returnRecord).Error; err != nil {
 			return fmt.Errorf("failed to update return amount: %w", err)
 		}

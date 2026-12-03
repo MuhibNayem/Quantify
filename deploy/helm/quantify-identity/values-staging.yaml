@@ -1,0 +1,53 @@
+replicaCount: 2
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+podAntiAffinity:
+  enabled: true
+  type: preferred
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+ingress:
+  enabled: true
+  host: auth.staging.quantify.dev
+  tls:
+    enabled: true
+    secretName: quantify-identity-staging-tls
+    issuer: letsencrypt-staging
+
+keycloak:
+  hostname: https://auth.staging.quantify.dev
+  optimized: false
+
+smtp:
+  host: smtp.staging.quantify.dev
+  port: "587"
+  from: noreply@staging.quantify.dev
+  replyTo: noreply@staging.quantify.dev
+  auth: "false"
+  starttls: "true"
+  ssl: "false"
+
+externalSecrets:
+  enabled: true
+  remoteRef: quantify/identity-staging
+
+backup:
+  enabled: true
+  retentionDays: 14

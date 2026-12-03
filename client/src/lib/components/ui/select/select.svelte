@@ -1,11 +1,12 @@
-<!-- client/src/lib/components/ui/select/select.svelte -->
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
-	import { fly } from 'svelte/transition';
+	import { createEventDispatcher, tick } from 'svelte';
+	import { Check, ChevronDown } from 'lucide-svelte';
 	import { cn } from '$lib/utils';
-	import { browser } from '$app/environment';
 
-	const dispatch = createEventDispatcher();
+	type SelectOption = {
+		value: string | number;
+		label: string;
+	};
 
 	let {
 		value = $bindable(''),
@@ -14,153 +15,248 @@
 		label = '',
 		disabled = false,
 		style = '',
-		class: className = ''
+		class: className = '',
+		onchange
 	}: {
-		value?: string;
-		options?: { value: string; label: string }[];
+		value?: string | number;
+		options?: SelectOption[];
 		placeholder?: string;
 		label?: string;
 		disabled?: boolean;
 		style?: string;
 		class?: string;
+		onchange?: (value: string) => void;
 	} = $props();
 
+	const dispatch = createEventDispatcher<{ change: string }>();
+
 	let isOpen = $state(false);
+	let highlightedIndex = $state(-1);
 	let selectRef: HTMLElement | null = null;
 	let triggerRef: HTMLButtonElement | null = null;
-	let dropdownPosition = $state('bottom');
+	let menuRef = $state<HTMLUListElement | null>(null);
+
+	let menuCoords = $state({
+		top: undefined as number | undefined,
+		bottom: undefined as number | undefined,
+		left: 0,
+		minWidth: 180,
+		maxHeight: 260,
+		placement: 'bottom' as 'bottom' | 'top'
+	});
+
+	const normalizedValue = $derived(value === null || value === undefined ? '' : String(value));
+	const selectedOption = $derived(options.find((o) => String(o.value) === normalizedValue));
+	const selectedLabel = $derived(selectedOption?.label || placeholder);
+	const hasSelection = $derived(Boolean(selectedOption));
+
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				node.remove();
+			}
+		};
+	}
+
+	function updatePosition() {
+		if (!triggerRef || typeof window === 'undefined') return;
+		const rect = triggerRef.getBoundingClientRect();
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		const margin = 8;
+		const gap = 6;
+
+		const spaceBelow = Math.max(0, vh - rect.bottom - margin);
+		const spaceAbove = Math.max(0, rect.top - margin);
+		const openAbove = spaceBelow < 210 && spaceAbove > spaceBelow;
+		const availHeight = openAbove ? spaceAbove - gap : spaceBelow - gap;
+		const maxHeight = Math.max(120, Math.min(280, availHeight));
+
+		const minWidth = Math.max(rect.width, 160);
+		const maxAllowedWidth = vw - margin * 2;
+		const clampedLeft = Math.max(
+			margin,
+			Math.min(rect.left, vw - Math.min(minWidth, maxAllowedWidth) - margin)
+		);
+
+		menuCoords = {
+			top: openAbove ? undefined : rect.bottom + gap,
+			bottom: openAbove ? vh - rect.top + gap : undefined,
+			left: clampedLeft,
+			minWidth: Math.min(minWidth, maxAllowedWidth),
+			maxHeight,
+			placement: openAbove ? 'top' : 'bottom'
+		};
+	}
+
+	async function openMenu() {
+		if (disabled) return;
+		isOpen = true;
+		const idx = options.findIndex((o) => String(o.value) === normalizedValue);
+		highlightedIndex = idx >= 0 ? idx : options.length > 0 ? 0 : -1;
+		await tick();
+		updatePosition();
+	}
+
+	function closeMenu() {
+		isOpen = false;
+		highlightedIndex = -1;
+	}
 
 	const toggleDropdown = () => {
-		if (!disabled) {
-			isOpen = !isOpen;
+		if (disabled) return;
+		if (isOpen) {
+			closeMenu();
+		} else {
+			void openMenu();
 		}
 	};
 
-	const selectOption = (optionValue: string) => {
-		value = optionValue;
-		isOpen = false;
-		dispatch('change', value);
+	const selectOption = (optionValue: string | number) => {
+		const strVal = String(optionValue);
+		value = strVal;
+		closeMenu();
+		onchange?.(strVal);
+		dispatch('change', strVal);
+		triggerRef?.focus();
 	};
 
-	const selectedLabel = $derived(options.find((o) => o.value === value)?.label || placeholder);
-
-	const checkPosition = () => {
-		if (triggerRef && isOpen) {
-			const rect = triggerRef.getBoundingClientRect();
-			const spaceBelow = window.innerHeight - rect.bottom;
-			// If less than 250px below, and more space above, flip to top
-			if (spaceBelow < 250 && rect.top > 250) {
-				dropdownPosition = 'top';
-			} else {
-				dropdownPosition = 'bottom';
+	function handleKeydown(e: KeyboardEvent) {
+		if (disabled) return;
+		if (!isOpen) {
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+				e.preventDefault();
+				void openMenu();
 			}
-		}
-	};
-
-	$effect(() => {
-		if (!browser || !isOpen) {
 			return;
 		}
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			closeMenu();
+			triggerRef?.focus();
+		} else if (e.key === 'ArrowDown') {
+			e.preventDefault();
+			if (options.length > 0) {
+				highlightedIndex = (highlightedIndex + 1) % options.length;
+			}
+		} else if (e.key === 'ArrowUp') {
+			e.preventDefault();
+			if (options.length > 0) {
+				highlightedIndex = (highlightedIndex - 1 + options.length) % options.length;
+			}
+		} else if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			if (highlightedIndex >= 0 && highlightedIndex < options.length) {
+				selectOption(options[highlightedIndex].value);
+			}
+		} else if (e.key === 'Tab') {
+			closeMenu();
+		}
+	}
 
-		checkPosition();
-
-		const handleClickOutside = (event: MouseEvent) => {
-			if (selectRef && !selectRef.contains(event.target as Node)) {
-				isOpen = false;
+	$effect(() => {
+		if (!isOpen || typeof window === 'undefined') return;
+		const handleOutside = (event: MouseEvent) => {
+			const target = event.target as Node | null;
+			if (
+				target &&
+				selectRef &&
+				!selectRef.contains(target) &&
+				(!menuRef || !menuRef.contains(target))
+			) {
+				closeMenu();
 			}
 		};
-
-		const handleResizeScroll = () => {
-			checkPosition();
-		};
-
-		document.addEventListener('click', handleClickOutside);
-		window.addEventListener('resize', handleResizeScroll);
-		window.addEventListener('scroll', handleResizeScroll, true);
-
+		const handleReposition = () => updatePosition();
+		window.addEventListener('mousedown', handleOutside);
+		window.addEventListener('scroll', handleReposition, true);
+		window.addEventListener('resize', handleReposition);
 		return () => {
-			document.removeEventListener('click', handleClickOutside);
-			window.removeEventListener('resize', handleResizeScroll);
-			window.removeEventListener('scroll', handleResizeScroll, true);
+			window.removeEventListener('mousedown', handleOutside);
+			window.removeEventListener('scroll', handleReposition, true);
+			window.removeEventListener('resize', handleReposition);
 		};
 	});
 </script>
 
-<div class={cn('relative w-full', style, className)} bind:this={selectRef}>
-	<!-- Floating Label -->
+<div class={cn('relative w-full min-w-0', className)} bind:this={selectRef}>
 	{#if label}
-		<span
-			class={cn(
-				'pointer-events-none absolute left-3 z-10 font-medium text-foreground transition-all duration-200 ease-in-out',
-				value || isOpen
-					? '-top-2 rounded-sm bg-card px-1 text-xs'
-					: 'top-1/2 -translate-y-1/2 text-base',
-				disabled && 'opacity-50'
-			)}
-		>
-			{label}
-		</span>
+		<span class="overline mb-1.5 block text-muted-foreground">{label}</span>
 	{/if}
 
-	<!-- Select Trigger -->
 	<button
-		bind:this={triggerRef}
 		type="button"
-		class={cn(
-			'flex h-12 w-full items-center justify-between rounded-md border border-input bg-card px-4 text-left text-sm font-medium text-foreground shadow-xs transition-all outline-none',
-			'focus:border-primary focus:ring-[3px] focus:ring-ring/30',
-			'appearance-none',
-			disabled && 'cursor-not-allowed bg-muted opacity-50',
-			value && label && 'pt-2'
-		)}
+		bind:this={triggerRef}
 		onclick={toggleDropdown}
-		aria-haspopup="listbox"
-		aria-label={label || placeholder}
-		aria-expanded={isOpen}
+		onkeydown={handleKeydown}
 		{disabled}
+		aria-haspopup="listbox"
+		aria-expanded={isOpen}
+		class={cn(
+			'glass-input flex h-10 w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-sm whitespace-nowrap transition-all',
+			isOpen && 'border-primary ring-3 ring-ring/15',
+			disabled && 'cursor-not-allowed opacity-50',
+			style
+		)}
 	>
-		<span class={cn(value ? 'text-foreground' : 'text-muted-foreground')}>
+		<span class={cn('min-w-0 flex-1 truncate', hasSelection ? 'font-medium text-foreground' : 'text-muted-foreground')}>
 			{selectedLabel}
 		</span>
-		<svg
+		<ChevronDown
+			size={15}
 			class={cn(
-				'h-4 w-4 text-muted-foreground transition-transform duration-300',
-				isOpen && 'rotate-180'
+				'shrink-0 text-muted-foreground transition-transform duration-200 ease-out',
+				isOpen && 'rotate-180 text-primary'
 			)}
-			fill="none"
-			stroke="currentColor"
-			viewBox="0 0 24 24"
-			xmlns="http://www.w3.org/2000/svg"
-		>
-			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"
-			></path>
-		</svg>
+		/>
 	</button>
 
-	<!-- Dropdown Options -->
 	{#if isOpen}
 		<ul
-			class={cn(
-				'glass-float custom-scrollbar absolute z-20 max-h-60 w-full overflow-auto rounded-xl p-1',
-				dropdownPosition === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'
-			)}
-			transition:fly={{ y: dropdownPosition === 'top' ? 10 : -10, duration: 150 }}
+			use:portal
+			bind:this={menuRef}
 			role="listbox"
+			data-select-menu
+			data-placement={menuCoords.placement}
+			onpointerdown={(e) => e.stopPropagation()}
+			onmousedown={(e) => e.stopPropagation()}
+			style="{menuCoords.top !== undefined ? `top: ${menuCoords.top}px;` : `bottom: ${menuCoords.bottom}px;`} left: {menuCoords.left}px; min-width: {menuCoords.minWidth}px; max-height: {menuCoords.maxHeight}px;"
+			class="glass-float pointer-events-auto fixed z-[200] overflow-y-auto rounded-xl p-1.5 shadow-xl"
 		>
-			{#each options as option (option.value)}
-				<li role="option" aria-selected={value === option.value}>
-					<button
-						type="button"
+			{#if options.length === 0}
+				<li class="px-3 py-2.5 text-center text-xs text-muted-foreground">No options available</li>
+			{:else}
+				{#each options as option, idx (String(option.value))}
+					{@const isSelected = String(option.value) === normalizedValue}
+					{@const isHighlighted = idx === highlightedIndex}
+					<li
+						role="option"
+						aria-selected={isSelected}
 						class={cn(
-							'w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted',
-							value === option.value && 'bg-accent text-accent-foreground'
+							'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition-colors duration-100 select-none',
+							isSelected
+								? 'bg-primary/12 font-medium text-primary'
+								: isHighlighted
+									? 'bg-muted/80 text-foreground'
+									: 'text-foreground/90 hover:bg-muted/65'
 						)}
-						onclick={() => selectOption(option.value)}
+						onmousedown={(e) => {
+							e.preventDefault();
+							e.stopPropagation();
+							selectOption(option.value);
+						}}
+						onmouseenter={() => (highlightedIndex = idx)}
+						onkeydown={(e) => e.key === 'Enter' && selectOption(option.value)}
+						tabindex="-1"
 					>
-						{option.label}
-					</button>
-				</li>
-			{/each}
+						<span class="truncate">{option.label}</span>
+						{#if isSelected}
+							<Check class="h-3.5 w-3.5 shrink-0 text-primary" />
+						{/if}
+					</li>
+				{/each}
+			{/if}
 		</ul>
 	{/if}
 </div>

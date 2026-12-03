@@ -37,7 +37,7 @@
 		processingId = returnId;
 		try {
 			await returnsApi.processReturn(returnId, action, notes);
-			toast.success(`Return ${action}ed successfully`);
+			toast.success(`Return ${action === 'approve' ? 'approved' : 'rejected'} successfully`);
 			loadReturns();
 			if (isRejectModalOpen) isRejectModalOpen = false;
 			if (isDetailsOpen) isDetailsOpen = false;

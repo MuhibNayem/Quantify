@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { t } from '$lib/i18n';
+	import { formatCurrency } from '$lib/utils';
+	import { settings } from '$lib/stores/settings';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Input } from '$lib/components/ui/input';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import HelpTip from '$lib/components/ui/help-tip.svelte';
 	import { replenishmentApi, reportsApi } from '$lib/api/resources';
@@ -105,7 +107,11 @@
 	const startExport = async () => {
 		exportStatus = 'pending';
 		try {
-			const job = await reportsApi.exportReport({ format: exportFormat });
+			const job = await reportsApi.exportReport({
+				format: exportFormat,
+				startDate: new Date(`${reportRange.startDate}T00:00:00Z`).toISOString(),
+				endDate: new Date(`${reportRange.endDate}T23:59:59Z`).toISOString()
+			});
 			exportJobId = job.jobId || job.id || job.ID;
 			exportStatus = 'processing';
 			toast.success('Export started', {
@@ -158,6 +164,10 @@
 
 	// Helper for safe number formatting
 	const fmt = (v: number | undefined) => (v ?? 0).toLocaleString();
+	const moneyFmt = (v: number | undefined) => {
+		void $settings.currency_code;
+		return formatCurrency(v ?? 0);
+	};
 
 	const generateSparkline = (data: any[] | undefined) => {
 		if (!data || data.length === 0) return '0,40 100,40';
@@ -313,15 +323,12 @@
 					</div>
 				</div>
 				<div class="flex flex-wrap gap-2">
-					<a href="/intelligence" class="no-underline">
-						<Button variant="outline" class="{btnSecondary} h-9 gap-1.5 px-3 text-xs font-semibold">
-							View Suggestions <ArrowRight class="h-3.5 w-3.5" />
-						</Button>
-					</a>
-					<a href="/purchase-orders" class="no-underline">
-						<Button variant="outline" class="{btnSecondary} h-9 gap-1.5 px-3 text-xs font-semibold">
-							View Purchase Orders <ArrowRight class="h-3.5 w-3.5" />
-						</Button>
+					<a
+						href="/purchase-orders"
+						class={buttonVariants({ variant: 'outline' }) +
+							' h-9 gap-1.5 px-3 text-xs font-semibold no-underline'}
+					>
+						View Purchase Orders <ArrowRight class="h-3.5 w-3.5" />
 					</a>
 				</div>
 			{:else}
@@ -633,7 +640,7 @@
 					<div class="flex justify-between text-sm text-muted-foreground">
 						<p>{$t('intelligence.reports.turnover.avg_inventory_value')}</p>
 						<p class="num-mono font-semibold text-foreground">
-							${fmt(reportResults.turnover?.averageInventoryValue)}
+							{moneyFmt(reportResults.turnover?.averageInventoryValue)}
 						</p>
 					</div>
 					<div class="flex justify-between text-sm text-muted-foreground">
@@ -697,13 +704,13 @@
 					<div class="flex justify-between text-sm text-muted-foreground">
 						<p>{$t('intelligence.reports.margin.gross_profit')}</p>
 						<p class="num-mono font-semibold text-foreground">
-							${fmt(reportResults.margin?.grossProfit)}
+							{moneyFmt(reportResults.margin?.grossProfit)}
 						</p>
 					</div>
 					<div class="flex justify-between text-sm text-muted-foreground">
 						<p>{$t('intelligence.reports.margin.total_revenue')}</p>
 						<p class="num-mono font-semibold text-foreground">
-							${fmt(reportResults.margin?.totalRevenue)}
+							{moneyFmt(reportResults.margin?.totalRevenue)}
 						</p>
 					</div>
 					<p class="text-xs text-muted-foreground">

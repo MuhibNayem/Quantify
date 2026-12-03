@@ -1,0 +1,97 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - complementary [ref=e4]:
+      - generic [ref=e5]:
+        - generic [ref=e9]:
+          - generic [ref=e10]: Quantify
+          - generic [ref=e11]: Muse · Inventory OS
+        - generic [ref=e12]: v10.0.0
+      - generic [ref=e13]:
+        - generic [ref=e14]: Live ledger · Real-time
+        - heading "Orchestrate Your Business" [level=1] [ref=e17]
+        - paragraph [ref=e18]: Seamlessly connect inventory, POS, and supply chain in one fluid system.
+        - generic [ref=e19]:
+          - generic [ref=e20]:
+            - generic [ref=e21]: Trial Balance
+            - generic [ref=e22]: Q3 · FY2026
+          - generic [ref=e24]:
+            - generic [ref=e25]:
+              - text: Net position
+              - generic [ref=e26]: $0.00
+            - generic [ref=e27]: +12.4%
+          - generic [ref=e32]:
+            - generic [ref=e33]:
+              - generic [ref=e34]: Account
+              - generic [ref=e35]:
+                - generic [ref=e36]: Debit
+                - generic [ref=e37]: Credit
+            - generic [ref=e38]:
+              - generic [ref=e39]:
+                - generic [ref=e40]: Cash & Bank
+                - generic [ref=e41]: "1010"
+              - generic [ref=e42]:
+                - generic [ref=e43]: 412,806.20
+                - generic [ref=e44]: —
+            - generic [ref=e45]:
+              - generic [ref=e46]:
+                - generic [ref=e47]: Accounts Receivable
+                - generic [ref=e48]: "1120"
+              - generic [ref=e49]:
+                - generic [ref=e50]: 186,240.00
+                - generic [ref=e51]: —
+            - generic [ref=e52]:
+              - generic [ref=e53]:
+                - generic [ref=e54]: Inventory
+                - generic [ref=e55]: "1140"
+              - generic [ref=e56]:
+                - generic [ref=e57]: 342,918.55
+                - generic [ref=e58]: —
+            - generic [ref=e59]:
+              - generic [ref=e60]:
+                - generic [ref=e61]: Accounts Payable
+                - generic [ref=e62]: "2010"
+              - generic [ref=e63]:
+                - generic [ref=e64]: —
+                - generic [ref=e65]: 128,402.10
+            - generic [ref=e66]:
+              - generic [ref=e67]:
+                - generic [ref=e68]: Sales Revenue
+                - generic [ref=e69]: "4010"
+              - generic [ref=e70]:
+                - generic [ref=e71]: —
+                - generic [ref=e72]: 512,886.40
+          - generic [ref=e73]:
+            - generic [ref=e74]: Reconciled · just now
+            - generic [ref=e76]: 42 accounts
+      - generic [ref=e77]:
+        - paragraph [ref=e78]: Secured by Industry Standard Text Encryption
+        - generic [ref=e80]:
+          - generic [ref=e81]: SOC 2
+          - generic [ref=e82]: AES-256
+          - generic [ref=e83]: 99.99%
+    - generic [ref=e87]:
+      - banner [ref=e88]:
+        - text: Welcome Back
+        - heading "Orchestrate Your Business" [level=2] [ref=e89]
+        - paragraph [ref=e90]: Sign in to access your dashboard
+      - generic [ref=e92]:
+        - generic [ref=e93]:
+          - generic [ref=e94]: Username
+          - textbox "Username" [ref=e96]:
+            - /placeholder: Enter your username
+        - generic [ref=e97]:
+          - generic [ref=e98]:
+            - generic [ref=e99]: Password
+            - link "Forgot password?" [ref=e100] [cursor=pointer]:
+              - /url: "#"
+          - textbox "Password" [ref=e102]:
+            - /placeholder: ••••••••
+        - generic [ref=e103]:
+          - button "Sign In" [ref=e104]
+          - paragraph [ref=e105]: Secured by Industry Standard Text Encryption
+      - paragraph [ref=e107]:
+        - text: Don't have an account?
+        - link "Create one here" [ref=e108] [cursor=pointer]:
+          - /url: /register
+  - generic:
+    - region "Notifications alt+T"

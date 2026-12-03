@@ -9,13 +9,31 @@ import { enqueue, syncQueue, updateCount, type QueuedMutation } from './offline-
 const defaultHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
 export const API_BASE_URL =
 	import.meta.env.VITE_API_BASE_URL || `http://${defaultHost}:8080/api/v1`;
-const AUTH_SERVICE_URL = import.meta.env.VITE_AUTH_SERVICE_URL || `${API_BASE_URL}/users`;
+export const AUTH_BASE_URL = import.meta.env.VITE_AUTH_BASE_URL || `${API_BASE_URL}/auth`;
 
 const api = axios.create({
 	baseURL: API_BASE_URL,
 	// Session cookies are httpOnly; the browser sends them automatically.
 	withCredentials: true
 });
+
+let refreshPromise: Promise<string | undefined> | null = null;
+
+function runRefreshOnce(): Promise<string | undefined> {
+	if (!refreshPromise) {
+		refreshPromise = axios
+			.post(`${AUTH_BASE_URL}/refresh`, {}, { withCredentials: true })
+			.then((res) => {
+				const token = typeof res.data?.csrfToken === 'string' ? res.data.csrfToken : undefined;
+				setCsrfToken(token);
+				return token;
+			})
+			.finally(() => {
+				refreshPromise = null;
+			});
+	}
+	return refreshPromise;
+}
 
 function readCookie(name: string): string {
 	if (!browser) return '';
@@ -46,12 +64,30 @@ api.interceptors.request.use(
 	(error) => Promise.reject(error)
 );
 
-// Offline mutation queue: persist write operations while offline and replay them on reconnect
+// Offline mutation queue: only checkout is safe to replay without an
+// operator-visible conflict workflow. Other mutations must fail while offline
+// rather than being silently applied later.
+function isOfflineReplayable(config: { method?: string; url?: string }) {
+	return (
+		config.method?.toLowerCase() === 'post' &&
+		Boolean(config.url?.includes('/sales/checkout'))
+	);
+}
+
 api.interceptors.request.use(
 	async (config) => {
-		const method = config.method?.toLowerCase() ?? '';
-		const isMutation = ['post', 'put', 'patch', 'delete'].includes(method);
+		const isMutation = ['post', 'put', 'patch', 'delete'].includes(
+			config.method?.toLowerCase() ?? ''
+		);
+		if (browser && isOfflineReplayable(config)) {
+			if (!config.headers['Idempotency-Key']) {
+				config.headers['Idempotency-Key'] = crypto.randomUUID();
+			}
+		}
 		if (browser && !navigator.onLine && isMutation) {
+			if (!isOfflineReplayable(config)) {
+				return config;
+			}
 			await enqueue({
 				method: config.method!.toUpperCase() as QueuedMutation['method'],
 				url: config.url!,
@@ -70,10 +106,19 @@ api.interceptors.request.use(
 const isAuthEndpoint = (url?: string) =>
 	Boolean(
 		url &&
-			(url.includes('/users/login') ||
-				url.includes('/users/refresh-token') ||
-				url.includes('/users/logout'))
+			(url.includes('/auth/login') ||
+				url.includes('/auth/refresh') ||
+				url.includes('/auth/logout') ||
+				url.includes('/auth/forgot-password') ||
+				url.includes('/auth/reset-password') ||
+				url.includes('/auth/oidc/exchange'))
 	);
+
+function redirectToLogin() {
+	if (!browser || window.location.pathname.startsWith('/login')) return;
+	const returnTo = `${window.location.pathname}${window.location.search}`;
+	window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+}
 
 api.interceptors.response.use(
 	(response) => {
@@ -94,6 +139,33 @@ api.interceptors.response.use(
 		}
 
 		const originalRequest = error.config;
+		if (
+			originalRequest &&
+			isOfflineReplayable(originalRequest) &&
+			!error.response &&
+			!originalRequest.headers?.['X-Offline-Replay'] &&
+			!originalRequest.headers?.['x-offline-replay']
+		) {
+			// A transport failure may happen after the server committed the
+			// checkout. The same idempotency key makes replay safe. Do not
+			// enqueue a mutation that is already a queue replay.
+			await enqueue({
+				method: 'POST',
+				url: originalRequest.url!,
+				data:
+					typeof originalRequest.data === 'string'
+						? JSON.parse(originalRequest.data)
+						: originalRequest.data,
+				headers: originalRequest.headers as unknown as Record<string, string>
+			});
+			return Promise.resolve({
+				data: { queued: true, offline: true, networkError: true },
+				status: 202,
+				statusText: 'Queued After Transport Error',
+				headers: {},
+				config: originalRequest
+			});
+		}
 		if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
 			if (isAuthEndpoint(originalRequest.url)) {
 				return Promise.reject(error);
@@ -101,18 +173,14 @@ api.interceptors.response.use(
 
 			originalRequest._retry = true;
 			try {
-				// Refresh rotates both cookies and the CSRF token. JWTs never
-				// enter JavaScript; the CSRF token is non-secret.
-				const refresh = await axios.post(
-					`${AUTH_SERVICE_URL}/refresh-token`,
-					{},
-					{ withCredentials: true }
-				);
-				setCsrfToken(refresh.data?.csrfToken);
+				// Deduplicate concurrent 401 refreshes so parallel boot requests
+				// never stampede /auth/refresh or rotate CSRF out from under each other.
+				await runRefreshOnce();
 				return api(originalRequest);
 			} catch (refreshError) {
 				console.error('Session refresh failed:', refreshError);
 				await auth.logout();
+				redirectToLogin();
 			}
 		}
 
@@ -120,15 +188,18 @@ api.interceptors.response.use(
 	}
 );
 
-// Replay queued mutations automatically when connectivity returns
+// Replay queued mutations automatically when connectivity returns, and once
+// at startup so a queued checkout is not stranded until the next network event.
 if (browser) {
-	window.addEventListener('online', async () => {
+	const replay = async () => {
 		await updateCount();
 		const result = await syncQueue(api);
 		if (result.synced > 0) {
 			window.dispatchEvent(new CustomEvent('offline-sync', { detail: result }));
 		}
-	});
+	};
+	window.addEventListener('online', replay);
+	if (navigator.onLine) void replay();
 }
 
 export default api;

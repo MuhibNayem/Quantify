@@ -71,6 +71,9 @@ helm dependency update deploy/helm/quantify-infrastructure
 helm upgrade --install quantify-infrastructure deploy/helm/quantify-infrastructure \
   -n quantify --wait
 
+helm upgrade --install quantify-identity deploy/helm/quantify-identity \
+  -n quantify --wait
+
 helm upgrade --install quantify-backend deploy/helm/quantify-backend \
   -n quantify --wait
 

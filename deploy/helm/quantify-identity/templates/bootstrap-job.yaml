@@ -1,0 +1,106 @@
+{{- if .Values.bootstrap.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "quantify-identity.fullname" . }}-bootstrap
+  labels:
+    {{- include "quantify-identity.labels" . | nindent 4 }}
+data:
+  bootstrap.sh: |-
+{{ .Files.Get "files/bootstrap.sh" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "quantify-identity.fullname" . }}-bootstrap
+  labels:
+    {{- include "quantify-identity.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.bootstrap.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.bootstrap.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "quantify-identity.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "quantify-identity.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        - name: wait-for-keycloak
+          image: {{ .Values.bootstrap.waitImage }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              until wget -qO- "http://{{ include "quantify-identity.fullname" . }}:{{ .Values.service.managementPort }}/health/ready" >/dev/null 2>&1; do
+                sleep 3
+              done
+      containers:
+        - name: bootstrap
+          image: {{ include "quantify-identity.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /opt/keycloak/bootstrap.sh
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: KC_URL
+              value: http://{{ include "quantify-identity.fullname" . }}:{{ .Values.service.httpPort }}
+            - name: KEYCLOAK_REALM
+              value: {{ .Values.keycloak.realm | quote }}
+            - name: KEYCLOAK_ADMIN
+              value: {{ .Values.keycloak.adminUser | quote }}
+            - name: KEYCLOAK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "quantify-identity.secretName" . }}
+                  key: admin-password
+            - name: KEYCLOAK_BACKEND_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "quantify-identity.secretName" . }}
+                  key: backend-client-secret
+            - name: KEYCLOAK_PROVISIONER_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "quantify-identity.secretName" . }}
+                  key: provisioner-client-secret
+            - name: KEYCLOAK_AI_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "quantify-identity.secretName" . }}
+                  key: ai-client-secret
+          resources:
+            {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /opt/keycloak/bootstrap.sh
+              subPath: bootstrap.sh
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: {{ include "quantify-identity.fullname" . }}-bootstrap
+            defaultMode: 0755
+        - name: tmp
+          emptyDir: {}
+{{- end }}

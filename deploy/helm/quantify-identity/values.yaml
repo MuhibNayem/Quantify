@@ -1,0 +1,219 @@
+replicaCount: 2
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.8.1"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+terminationGracePeriodSeconds: 60
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  httpPort: 8080
+  managementPort: 9000
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: auth.quantify.local
+  paths:
+    - path: /realms
+      pathType: Prefix
+    - path: /resources
+      pathType: Prefix
+  tls:
+    enabled: true
+    secretName: quantify-identity-tls
+    issuer: letsencrypt-prod
+  sslRedirect: true
+  proxyBodySize: 8m
+  proxyReadTimeout: 300
+  proxySendTimeout: 300
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+probes:
+  startup:
+    path: /health/ready
+    port: management
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readiness:
+    path: /health/ready
+    port: management
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  liveness:
+    path: /health/live
+    port: management
+    initialDelaySeconds: 0
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 6
+
+podAntiAffinity:
+  enabled: true
+  type: preferred
+  topologyKey: kubernetes.io/hostname
+
+topologySpreadConstraints:
+  enabled: true
+  maxSkew: 1
+  topologyKey: topology.kubernetes.io/zone
+  whenUnsatisfiable: ScheduleAnyway
+
+keycloak:
+  hostname: https://auth.quantify.local
+  realm: quantify
+  adminUser: admin
+  db:
+    host: quantify-infrastructure-postgresql
+    port: "5432"
+    name: keycloak
+    user: keycloak
+  proxyHeaders: xforwarded
+  httpEnabled: true
+  logLevel: INFO
+  javaOpts: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+  optimized: false
+  extraEnv: []
+
+smtp:
+  host: smtp.quantify.local
+  port: "587"
+  from: noreply@quantify.local
+  replyTo: noreply@quantify.local
+  auth: "false"
+  starttls: "true"
+  ssl: "false"
+
+secrets:
+  adminPassword: ""
+  dbPassword: ""
+  backendClientSecret: ""
+  provisionerClientSecret: ""
+  aiClientSecret: ""
+  smtpUser: ""
+  smtpPassword: ""
+
+externalSecrets:
+  enabled: false
+  secretStoreName: vault-backend
+  secretStoreKind: ClusterSecretStore
+  refreshInterval: 1h
+  remoteRef: quantify/identity
+  targetName: ""
+
+bootstrap:
+  enabled: true
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  waitImage: busybox:1.36
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  retentionDays: 14
+  image: postgres:16-alpine
+  storage:
+    size: 20Gi
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    scrapeTimeout: 10s
+    path: /metrics
+    labels: {}
+
+alerts:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: true
+  ingressNamespaces:
+    - ingress-nginx
+  ingressPodLabels:
+    app.kubernetes.io/name: ingress-nginx
+  appNamespaces:
+    - quantify
+  infraNamespace: quantify
+  monitoringNamespaces:
+    - monitoring
+  monitoringPodLabels:
+    app.kubernetes.io/name: prometheus
+  egress:
+    extraRules: []
+
+nodeSelector: {}
+tolerations: []

@@ -21,6 +21,17 @@ func main() {
 	dsn := flag.String("dsn", os.Getenv("DATABASE_URL"), "Postgres DSN")
 	flag.Parse()
 
+	if *dsn == "" {
+		*dsn = fmt.Sprintf(
+			"postgres://%s:%s@%s:%s/%s?sslmode=disable",
+			os.Getenv("DB_USER"),
+			os.Getenv("DB_PASSWORD"),
+			os.Getenv("DB_HOST"),
+			os.Getenv("DB_PORT"),
+			os.Getenv("DB_NAME"),
+		)
+	}
+
 	m, err := migrate.New(fmt.Sprintf("file://%s", *dir), *dsn)
 	if err != nil {
 		log.Fatal(err)

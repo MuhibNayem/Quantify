@@ -10,7 +10,9 @@
 	import DetailsModal from '$lib/components/DetailsModal.svelte';
 	import type { DetailBuilderContext, DetailSection } from '$lib/components/DetailsModal.svelte';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog.svelte';
-	import { UserCheck, Shield, ClipboardList, CheckCircle2, Pencil } from 'lucide-svelte';
+	import { Select } from '$lib/components/ui/select';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { UserCheck, Shield, ClipboardList, CheckCircle2, Pencil, Mail, Loader2 } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 	import { goto } from '$app/navigation';
@@ -51,7 +53,9 @@
 	let detailModalOpen = $state(false);
 	let detailResourceId = $state<number | null>(null);
 	let detailModalSubtitle = $state<string | null>(null);
+	let editDrawerOpen = $state(false);
 	let roles = $state<Role[]>([]);
+	const roleOptions = $derived(roles.map((r) => ({ value: r.Name, label: r.Name })));
 
 	const userStatusBadge = (isActive: boolean) =>
 		isActive
@@ -158,7 +162,8 @@
 	};
 
 	// Load users when activeTab changes
-	let initialLoadDone = false;
+	let initialLoadDone = $state(false);
+	let savingUser = $state(false);
 
 	onMount(async () => {
 		try {
@@ -195,11 +200,7 @@
 
 	const editUser = (user: UserSummary) => {
 		selectUser(user);
-		// Scroll to form
-		const formElement = document.getElementById('user-edit-form');
-		if (formElement) {
-			formElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-		}
+		editDrawerOpen = true;
 	};
 
 	const openUserDetails = (user: UserSummary) => {
@@ -211,10 +212,10 @@
 
 	const updateUser = async () => {
 		if (!selectedUser) return;
+		savingUser = true;
 		try {
 			await usersApi.update(selectedUser.ID, {
 				username: form.username,
-				password: form.password || undefined,
 				role: form.role,
 				firstName: form.firstName || undefined,
 				lastName: form.lastName || undefined,
@@ -222,11 +223,33 @@
 				phoneNumber: form.phoneNumber || undefined,
 				address: form.address || undefined
 			});
+			if (form.password) {
+				await usersApi.resetPassword(selectedUser.ID, form.password);
+				form.password = '';
+			}
 			toast.success('User updated');
+			editDrawerOpen = false;
 			await loadUsers();
 		} catch (error: any) {
 			const errorMessage = error.response?.data?.error || 'Unable to update user';
 			toast.error('Failed to Update User', { description: errorMessage });
+		} finally {
+			savingUser = false;
+		}
+	};
+
+	const sendResetLink = async () => {
+		if (!selectedUser?.Email) {
+			toast.error('This user has no email address');
+			return;
+		}
+		try {
+			await usersApi.requestPasswordReset(selectedUser.Email);
+			toast.success('Reset link requested', { description: selectedUser.Email });
+		} catch (error: any) {
+			toast.error('Could not request a reset link', {
+				description: error.response?.data?.error || 'Please try again later'
+			});
 		}
 	};
 
@@ -440,122 +463,203 @@
 				</table>
 			</div>
 		</section>
-
-		<!-- User Details -->
-		<section
-			id="user-edit-form"
-			class="panel overflow-hidden"
-			data-animate="fade-up"
-			style="animation-delay: 140ms;"
-		>
-			<div class="panel-header items-start">
-				<div class="space-y-0.5">
-					<h2 class="section-title">{$t('users.form.title')}</h2>
-					<p class="text-sm text-muted-foreground">{$t('users.form.subtitle')}</p>
-				</div>
-				{#if selectedUser}
-					<span class="num-mono text-xs text-muted-foreground">
-						{$t('users.form.editing')} #{selectedUser.ID}
-					</span>
-				{/if}
-			</div>
-			{#if !selectedUser}
-				<div class="panel-body">
-					<p class="text-sm text-muted-foreground">{$t('users.form.select_prompt')}</p>
-				</div>
-			{:else}
-				<div class="panel-body space-y-6">
-					<!-- Credentials -->
-					<div class="space-y-3">
-						<p class="overline">{$t('users.form.sections.credentials')}</p>
-						<div class="grid gap-3 sm:grid-cols-2">
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.username')}
-								bind:value={form.username}
-							/>
-							<Input
-								type="password"
-								class={inputClass}
-								placeholder={$t('users.form.fields.password_placeholder')}
-								bind:value={form.password}
-							/>
-						</div>
-						<select bind:value={form.role} aria-label={$t('users.form.fields.select_role')}>
-							<option value="" disabled>{$t('users.form.fields.select_role')}</option>
-							{#each roles as role}
-								<option value={role.Name}>{role.Name}</option>
-							{/each}
-						</select>
-					</div>
-
-					<!-- Personal Info -->
-					<div class="space-y-3">
-						<p class="overline">{$t('users.form.sections.personal')}</p>
-						<div class="grid gap-3 sm:grid-cols-2">
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.first_name')}
-								bind:value={form.firstName}
-							/>
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.last_name')}
-								bind:value={form.lastName}
-							/>
-							<Input
-								type="email"
-								class={inputClass}
-								placeholder={$t('users.form.fields.email')}
-								bind:value={form.email}
-							/>
-							<Input
-								type="tel"
-								class={inputClass}
-								placeholder={$t('users.form.fields.phone')}
-								bind:value={form.phoneNumber}
-							/>
-							<Input
-								class="{inputClass} sm:col-span-2"
-								placeholder={$t('users.form.fields.address')}
-								bind:value={form.address}
-							/>
-						</div>
-					</div>
-
-					<div class="flex flex-col gap-2.5 border-t border-border/70 pt-4 sm:flex-row">
-						{#if auth.hasPermission('users.manage')}
-							<Button class="btn-soothe h-11 flex-1 font-semibold" onclick={updateUser}>
-								{$t('users.form.buttons.save')}
-							</Button>
-							<Button
-								variant="outline"
-								class="h-11 flex-1 font-semibold"
-								onclick={() => approveUser()}
-								disabled={selectedUser.IsActive}
-							>
-								{$t('users.form.buttons.approve')}
-							</Button>
-							<Button
-								variant="ghost"
-								class="h-11 flex-1 border border-danger/25 font-semibold text-danger hover:bg-danger/10 hover:text-danger"
-								onclick={() => deleteUser()}
-							>
-								{$t('users.form.buttons.delete')}
-							</Button>
-						{:else}
-							<div
-								class="w-full rounded-md border border-warning/25 bg-warning/10 p-4 text-center text-sm text-warning"
-							>
-								{$t('users.form.read_only')}
-							</div>
-						{/if}
-					</div>
-				</div>
-			{/if}
-		</section>
 	</div>
 </div>
+
+<FormDrawer
+	bind:open={editDrawerOpen}
+	size="lg"
+	overline="Access Control · User Profile"
+	title={selectedUser ? `Edit ${selectedUser.Username}` : $t('users.form.title')}
+	subtitle={$t('users.form.subtitle')}
+	icon={UserCheck}
+>
+	{#if selectedUser}
+		<form
+			id="user-profile-edit-form"
+			method="POST"
+			onsubmit={(e) => {
+				e.preventDefault();
+				updateUser();
+			}}
+			class="space-y-5"
+		>
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">{$t('users.form.sections.credentials')}</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="user-username" class="field-label">
+							{$t('users.form.fields.username')}
+							<span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="user-username"
+							required
+							autocomplete="username"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.username')}
+							bind:value={form.username}
+						/>
+					</div>
+
+					<div>
+						<label for="user-password" class="field-label">Reset Password</label>
+						<Input
+							id="user-password"
+							type="password"
+							autocomplete="new-password"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.password_placeholder')}
+							bind:value={form.password}
+						/>
+					</div>
+				</div>
+
+				<div>
+					<label class="field-label">Assigned Role</label>
+					<Select
+						bind:value={form.role}
+						options={roleOptions}
+						placeholder={$t('users.form.fields.select_role')}
+						style="h-10"
+					/>
+				</div>
+			</fieldset>
+
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">{$t('users.form.sections.personal')}</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="user-first" class="field-label">{$t('users.form.fields.first_name')}</label>
+						<Input
+							id="user-first"
+							autocomplete="given-name"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.first_name')}
+							bind:value={form.firstName}
+						/>
+					</div>
+
+					<div>
+						<label for="user-last" class="field-label">{$t('users.form.fields.last_name')}</label>
+						<Input
+							id="user-last"
+							autocomplete="family-name"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.last_name')}
+							bind:value={form.lastName}
+						/>
+					</div>
+
+					<div>
+						<label for="user-email" class="field-label">{$t('users.form.fields.email')}</label>
+						<Input
+							id="user-email"
+							type="email"
+							autocomplete="email"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.email')}
+							bind:value={form.email}
+						/>
+					</div>
+
+					<div>
+						<label for="user-phone" class="field-label">{$t('users.form.fields.phone')}</label>
+						<Input
+							id="user-phone"
+							type="tel"
+							autocomplete="tel"
+							class="glass-input num-mono h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.phone')}
+							bind:value={form.phoneNumber}
+						/>
+					</div>
+				</div>
+
+				<div>
+					<label for="user-address" class="field-label">{$t('users.form.fields.address')}</label>
+					<textarea
+						id="user-address"
+						rows="2"
+						autocomplete="street-address"
+						class="glass-textarea w-full px-3 py-2 text-sm"
+						placeholder={$t('users.form.fields.address')}
+						bind:value={form.address}
+					></textarea>
+				</div>
+			</fieldset>
+		</form>
+	{/if}
+
+	{#snippet footer()}
+		{#if selectedUser && auth.hasPermission('users.manage')}
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap items-center gap-1.5">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="h-9 text-xs"
+						onclick={sendResetLink}
+						disabled={!selectedUser.Email}
+					>
+						<Mail class="mr-1.5 h-3.5 w-3.5" />
+						Reset Link
+					</Button>
+					{#if !selectedUser.IsActive}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class="h-9 text-xs text-success"
+							onclick={() => approveUser()}
+						>
+							{$t('users.form.buttons.approve')}
+						</Button>
+					{/if}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="h-9 text-xs text-danger hover:bg-danger/10"
+						onclick={() => deleteUser()}
+					>
+						{$t('users.form.buttons.delete')}
+					</Button>
+				</div>
+
+				<div class="flex items-center gap-2">
+					<Button type="button" variant="ghost" onclick={() => (editDrawerOpen = false)}>
+						Cancel
+					</Button>
+					<Button
+						type="submit"
+						form="user-profile-edit-form"
+						class="btn-soothe h-10 px-5 text-sm font-semibold"
+						disabled={savingUser}
+					>
+						{#if savingUser}
+							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+						{/if}
+						{$t('users.form.buttons.save')}
+					</Button>
+				</div>
+			</div>
+		{:else}
+			<div class="flex justify-end">
+				<Button type="button" variant="secondary" onclick={() => (editDrawerOpen = false)}>
+					Close
+				</Button>
+			</div>
+		{/if}
+	{/snippet}
+</FormDrawer>
 
 <ConfirmDialog
 	bind:open={deleteDialogOpen}

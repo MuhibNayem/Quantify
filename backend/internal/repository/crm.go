@@ -1,7 +1,10 @@
 package repository
 
 import (
+	"strings"
+
 	"inventory/backend/internal/domain"
+	"inventory/backend/internal/pii"
 
 	"gorm.io/gorm"
 )
@@ -71,7 +74,17 @@ func (r *crmRepository) GetUserByUsername(username string) (*domain.User, error)
 
 func (r *crmRepository) GetUserByEmail(email string) (*domain.User, error) {
 	var user domain.User
-	if err := r.customerQuery().Where("users.email = ?", email).First(&user).Error; err != nil {
+	query := r.customerQuery()
+	if pii.Enabled() {
+		encrypted, err := pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(email)))
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("users.email = ?", encrypted)
+	} else {
+		query = query.Where("users.email = ?", email)
+	}
+	if err := query.First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -87,7 +100,17 @@ func (r *crmRepository) GetUserByID(userID uint) (*domain.User, error) {
 
 func (r *crmRepository) GetUserByPhone(phone string) (*domain.User, error) {
 	var user domain.User
-	if err := r.customerQuery().Where("users.phone_number = ?", phone).First(&user).Error; err != nil {
+	query := r.customerQuery()
+	if pii.Enabled() {
+		encrypted, err := pii.EncryptDeterministic(strings.TrimSpace(phone))
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("users.phone_number = ?", encrypted)
+	} else {
+		query = query.Where("users.phone_number = ?", phone)
+	}
+	if err := query.First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -116,7 +139,19 @@ func (r *crmRepository) ListCustomers(page, limit int, search string) ([]domain.
 
 	if search != "" {
 		pattern := "%" + search + "%"
-		query = query.Where("username ILIKE ? OR email ILIKE ? OR phone_number ILIKE ? OR first_name ILIKE ? OR last_name ILIKE ?", pattern, pattern, pattern, pattern, pattern)
+		if pii.Enabled() {
+			emailIndex, err := pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(search)))
+			if err != nil {
+				return nil, 0, err
+			}
+			phoneIndex, err := pii.EncryptDeterministic(strings.TrimSpace(search))
+			if err != nil {
+				return nil, 0, err
+			}
+			query = query.Where("(users.username ILIKE ? OR users.email = ? OR users.phone_number = ?)", pattern, emailIndex, phoneIndex)
+		} else {
+			query = query.Where("username ILIKE ? OR email ILIKE ? OR phone_number ILIKE ? OR first_name ILIKE ? OR last_name ILIKE ?", pattern, pattern, pattern, pattern, pattern)
+		}
 	}
 
 	if err := query.Count(&total).Error; err != nil {

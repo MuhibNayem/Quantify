@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
 	import { fade } from 'svelte/transition';
+	import { Button } from '$lib/components/ui/button';
 	import { cn } from '$lib/utils';
+	import type { Component } from 'svelte';
 
-	type Tab = {
+	interface Tab {
 		value: string;
 		label: string;
-	};
+		icon?: Component<any>;
+	}
 
 	let {
 		tabs,
@@ -22,12 +24,12 @@
 <div
 	role="tablist"
 	class={cn(
-		'flex w-fit flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-muted/60 p-1 shadow-xs',
+		'glass-pill inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl p-1 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
 		className
 	)}
 >
-	{#each tabs as tab}
-		<div class="relative flex items-center">
+	{#each tabs as tab (tab.value)}
+		<div class="relative flex shrink-0 items-center">
 			<Button
 				size="sm"
 				variant="ghost"
@@ -35,28 +37,25 @@
 				aria-selected={value === tab.value}
 				onclick={() => (value = tab.value)}
 				class={cn(
-					'relative isolate h-9 rounded-md border border-transparent px-4 py-2 text-sm font-medium transition-colors duration-200',
-					value === tab.value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+					'relative isolate h-8.5 shrink-0 rounded-lg border border-transparent px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-200 sm:text-sm',
+					value === tab.value
+						? 'text-foreground'
+						: 'text-muted-foreground hover:text-foreground'
 				)}
 			>
 				{#if value === tab.value}
 					<div
-						class="segmented-pill absolute inset-0 -z-10 rounded-md"
-						in:fade={{ duration: 200 }}
-						out:fade={{ duration: 200 }}
+						class="segmented-pill absolute inset-0 -z-10 rounded-lg border border-primary/15 shadow-xs"
+						in:fade={{ duration: 180 }}
+						out:fade={{ duration: 140 }}
 					></div>
 				{/if}
-				<span class="relative z-10">{tab.label}</span>
+				{#if tab.icon}
+					{@const Icon = tab.icon}
+					<Icon size={15} class={cn('mr-1.5 shrink-0', value === tab.value && 'text-primary')} />
+				{/if}
+				<span>{tab.label}</span>
 			</Button>
 		</div>
 	{/each}
 </div>
-
-<style>
-	/* Selected segment: opaque porcelain key sitting on the muted track. */
-	.segmented-pill {
-		background: hsl(var(--card));
-		border: 1px solid hsl(var(--border) / 0.9);
-		box-shadow: var(--surface-inset), var(--shadow-xs);
-	}
-</style>

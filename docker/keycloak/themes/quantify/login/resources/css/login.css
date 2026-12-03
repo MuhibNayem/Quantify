@@ -1,0 +1,164 @@
+/* Quantify identity theme — porcelain surface, system blue, SF-first type.
+   Extends the stock Keycloak theme; only materials and type are overridden. */
+
+:root {
+	--q-bg: #f7f9fc;
+	--q-bg-2: #eef4ff;
+	--q-card: #ffffff;
+	--q-fg: #1b2433;
+	--q-muted: #5f6b7a;
+	--q-primary: #2f6ae0;
+	--q-primary-2: #4a86f7;
+	--q-border: #dbe2ea;
+	--q-danger: #c0392b;
+	--q-radius: 16px;
+	--q-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 18px 44px -18px rgb(15 23 42 / 0.18);
+}
+
+body {
+	background:
+		radial-gradient(900px 520px at 8% -10%, rgb(224 235 255 / 0.85), transparent 62%),
+		radial-gradient(760px 520px at 100% 0%, rgb(226 247 241 / 0.7), transparent 60%),
+		var(--q-bg);
+	color: var(--q-fg);
+	font-family:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'IBM Plex Sans', ui-sans-serif, system-ui,
+		sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+#kc-header,
+#kc-header-wrapper {
+	color: var(--q-fg);
+	font-family:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'IBM Plex Sans', sans-serif;
+	letter-spacing: -0.02em;
+}
+
+#kc-header-wrapper {
+	font-weight: 600;
+	font-size: 1.5rem;
+}
+
+.card-pf,
+.pf-v5-c-login__main,
+.login-pf-page .card-pf {
+	background: var(--q-card);
+	border: 1px solid var(--q-border);
+	border-radius: var(--q-radius);
+	box-shadow: var(--q-shadow);
+}
+
+#kc-page-title,
+.pf-v5-c-title,
+h1#kc-page-title {
+	color: var(--q-fg);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+a,
+.pf-v5-c-button.pf-m-link {
+	color: var(--q-primary);
+}
+
+a:hover,
+.pf-v5-c-button.pf-m-link:hover {
+	color: #1f55bd;
+}
+
+.pf-v5-c-button.pf-m-primary,
+.btn-primary,
+input[type='submit'] {
+	background: linear-gradient(180deg, var(--q-primary-2), var(--q-primary));
+	border: 1px solid rgb(47 106 224 / 0.55);
+	border-radius: 10px;
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.28),
+		0 8px 18px -10px rgb(47 106 224 / 0.65);
+	color: #fff;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.pf-v5-c-button.pf-m-primary:hover,
+.btn-primary:hover,
+input[type='submit']:hover {
+	filter: brightness(1.04);
+}
+
+.pf-v5-c-form-control,
+input[type='text'],
+input[type='password'],
+input[type='email'],
+select {
+	background: #fff;
+	border: 1px solid #d7dfe8;
+	border-radius: 10px;
+	box-shadow: 0 1px 1px rgb(15 23 42 / 0.03);
+	color: var(--q-fg);
+}
+
+.pf-v5-c-form-control:focus-within,
+input:focus,
+select:focus {
+	border-color: var(--q-primary);
+	box-shadow: 0 0 0 4px rgb(47 106 224 / 0.14);
+	outline: none;
+}
+
+.pf-v5-c-alert.pf-m-danger,
+.alert-error,
+#input-error,
+.pf-c-form__helper-text.pf-m-error {
+	border-radius: 10px;
+}
+
+#kc-info-wrapper,
+.pf-v5-c-login__main-footer-band,
+.login-pf-page .login-pf-signup {
+	background: transparent;
+	color: var(--q-muted);
+}
+
+#kc-registration,
+#kc-registration-container {
+	border-top: 1px solid var(--q-border);
+	color: var(--q-muted);
+}
+
+.pf-v5-c-login__container,
+.login-pf-page {
+	max-width: 30rem;
+	margin-inline: auto;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--q-bg: #0b1220;
+		--q-card: #111827;
+		--q-fg: #e5edf7;
+		--q-muted: #9aa7b8;
+		--q-border: #263244;
+		--q-primary: #6f9cff;
+		--q-primary-2: #8db2ff;
+		--q-shadow: 0 28px 72px -20px rgb(0 0 0 / 0.7);
+	}
+
+	body {
+		background:
+			radial-gradient(900px 520px at 8% -10%, rgb(30 58 138 / 0.4), transparent 62%),
+			radial-gradient(760px 520px at 100% 0%, rgb(20 83 71 / 0.28), transparent 60%),
+			var(--q-bg);
+	}
+
+	.pf-v5-c-form-control,
+	input[type='text'],
+	input[type='password'],
+	input[type='email'],
+	select {
+		background: #0f172a;
+		border-color: #334155;
+		color: var(--q-fg);
+	}
+}

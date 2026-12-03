@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"inventory/backend/internal/auth"
 	"inventory/backend/internal/config"
+	appErrors "inventory/backend/internal/errors"
 	"inventory/backend/internal/repository"
 	"net/http"
 	"strings"
@@ -67,12 +68,9 @@ func parseAuthMessage(data []byte) (string, error) {
 
 // ServeWs handles websocket requests from the peer.
 //
-// Authentication is performed via a first-message exchange, NOT via the
-// `?token=` query parameter. The legacy `?token=` query parameter is ignored
-// entirely: if present, it is logged as a deprecation warning and discarded.
-// Clients must send `{"type":"auth","token":"<JWT>"}` as the first WebSocket
-// message after the upgrade. If no valid auth message arrives within
-// authMessageTimeout, the connection is closed.
+// Authentication is performed from the opaque session cookie on the upgrade.
+// The legacy `?token=` query parameter and first-message token are ignored;
+// clients send `{"type":"auth"}` within authMessageTimeout.
 func ServeWs(hub *ws.Hub, c *gin.Context, notificationRepo repository.NotificationRepository, roleRepo repository.RoleRepository, cfg *config.Config) {
 	// The `?token=` query parameter is deprecated and is no longer accepted as
 	// an authentication mechanism. Logged here so operators can spot any
@@ -82,16 +80,18 @@ func ServeWs(hub *ws.Hub, c *gin.Context, notificationRepo repository.Notificati
 		logrus.Warn("WebSocket connection supplied a deprecated ?token query parameter; ignoring it. The client must send first-message auth within 5s.")
 	}
 
-	// Prefer the httpOnly access cookie: browsers send it on the WS handshake,
-	// so the SPA never has to handle a JWT. API clients can still authenticate
-	// with a first-message token.
-	var claims *auth.Claims
-	if cookieToken := auth.AccessTokenFromRequest(c); cookieToken != "" {
-		if validated, err := auth.ValidateJWT(cookieToken); err == nil && validated.ID != "" {
-			if stored, err := repository.GetCache("access_token:" + validated.ID); err == nil && stored != "" {
-				claims = validated
-			}
+	// The opaque session cookie is sent on the WS handshake; no token enters
+	// browser JavaScript.
+	var session *auth.OpaqueSession
+	if sessionID := auth.OpaqueSessionIDFromRequest(c); sessionID != "" {
+		if resolved, err := auth.GetOpaqueSession(sessionID, cfg.SessionKey()); err == nil {
+			session = resolved
 		}
+	}
+	if session == nil {
+		c.Error(appErrors.NewAppError("Authentication required", http.StatusUnauthorized, nil))
+		c.Abort()
+		return
 	}
 
 	requestUpgrader := upgrader
@@ -118,38 +118,17 @@ func ServeWs(hub *ws.Hub, c *gin.Context, notificationRepo repository.Notificati
 		return
 	}
 
-	msgToken, err := parseAuthMessage(msg)
-	if err != nil {
+	if _, err := parseAuthMessage(msg); err != nil {
 		logrus.Errorf("WebSocket first-message auth rejected: %v", err)
 		conn.Close()
 		return
 	}
 
-	if claims == nil {
-		if msgToken == "" {
-			logrus.Errorf("WebSocket auth failed: no session cookie and no token supplied")
-			conn.Close()
-			return
-		}
-		validated, err := auth.ValidateJWT(msgToken)
-		if err != nil || validated.ID == "" {
-			logrus.Errorf("Failed to validate WebSocket auth token: %v", err)
-			conn.Close()
-			return
-		}
-		stored, err := repository.GetCache("access_token:" + validated.ID)
-		if err != nil || stored == "" {
-			logrus.Errorf("WebSocket auth token is not an active session")
-			conn.Close()
-			return
-		}
-		claims = validated
-	}
-
-	// Fetch permissions for the role
-	role, err := roleRepo.GetRoleByName(claims.Role)
+	roleName := session.Role
+	userID := session.UserID
+	role, err := roleRepo.GetRoleByName(roleName)
 	if err != nil {
-		logrus.Errorf("Failed to fetch role permissions for user %d (role %s): %v", claims.UserID, claims.Role, err)
+		logrus.Errorf("Failed to fetch role permissions for user %d (role %s): %v", userID, roleName, err)
 		conn.Close()
 		return
 	}
@@ -171,7 +150,7 @@ func ServeWs(hub *ws.Hub, c *gin.Context, notificationRepo repository.Notificati
 		Hub:         hub,
 		Conn:        conn,
 		Send:        make(chan []byte, 256),
-		UserID:      claims.UserID,
+		UserID:      userID,
 		Permissions: permissions,
 	}
 	client.Hub.Register <- client

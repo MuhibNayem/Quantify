@@ -11,6 +11,8 @@ import (
 
 	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
+	"inventory/backend/internal/services"
+	"inventory/backend/internal/units"
 )
 
 // CashDrawerHandler manages cashier shifts: opening float, cash sales,
@@ -49,7 +51,13 @@ func currentUserID(c *gin.Context) (uint, bool) {
 }
 
 func recalcSystemCash(s *domain.CashDrawerSession) {
-	s.SystemCash = s.StartingCash + s.TotalSales - s.TotalRefunds - s.TotalDrops
+	sys := units.RoundMoney(
+		units.Dec(s.StartingCash).
+			Add(units.Dec(s.TotalSales)).
+			Sub(units.Dec(s.TotalRefunds)).
+			Sub(units.Dec(s.TotalDrops)),
+	)
+	s.SystemCash = sys.InexactFloat64()
 }
 
 // Open starts a shift. A cashier can only have one open drawer at a time.
@@ -88,12 +96,13 @@ func (h *CashDrawerHandler) Open(c *gin.Context) {
 			req.LocationID = location.ID
 		}
 
+		startingDec := units.RoundMoney(units.Dec(req.StartingCash))
 		session = domain.CashDrawerSession{
 			UserID:       userID,
 			LocationID:   req.LocationID,
 			StartTime:    time.Now(),
-			StartingCash: req.StartingCash,
-			SystemCash:   req.StartingCash,
+			StartingCash: startingDec.InexactFloat64(),
+			SystemCash:   startingDec.InexactFloat64(),
 			Status:       "OPEN",
 			Notes:        req.Notes,
 		}
@@ -154,9 +163,10 @@ func (h *CashDrawerHandler) Drop(c *gin.Context) {
 			return fmt.Errorf("no open cash drawer")
 		}
 
+		dropDec := units.RoundMoney(units.Dec(req.Amount))
 		drop := domain.CashDrop{
 			SessionID: session.ID,
-			Amount:    req.Amount,
+			Amount:    dropDec.InexactFloat64(),
 			Reason:    req.Reason,
 			DroppedBy: userID,
 			DroppedAt: time.Now(),
@@ -165,7 +175,17 @@ func (h *CashDrawerHandler) Drop(c *gin.Context) {
 			return err
 		}
 
-		session.TotalDrops += req.Amount
+		ledger := services.NewLedgerService(h.DB)
+		if entry, err := ledger.PostCashDrop(tx, &drop, userID); err != nil {
+			return fmt.Errorf("failed to post cash drop to ledger: %w", err)
+		} else if entry != nil {
+			drop.JournalEntryID = &entry.ID
+			if err := tx.Model(&drop).Update("journal_entry_id", entry.ID).Error; err != nil {
+				return err
+			}
+		}
+
+		session.TotalDrops = units.RoundMoney(units.Dec(session.TotalDrops).Add(dropDec)).InexactFloat64()
 		recalcSystemCash(&session)
 		return tx.Save(&session).Error
 	})
@@ -201,9 +221,11 @@ func (h *CashDrawerHandler) Close(c *gin.Context) {
 
 		recalcSystemCash(&session)
 		now := time.Now()
+		endingDec := units.RoundMoney(units.Dec(req.EndingCash))
+		varianceDec := units.RoundMoney(endingDec.Sub(units.Dec(session.SystemCash)))
 		session.EndTime = &now
-		session.EndingCash = req.EndingCash
-		session.Variance = req.EndingCash - session.SystemCash
+		session.EndingCash = endingDec.InexactFloat64()
+		session.Variance = varianceDec.InexactFloat64()
 		session.Status = "CLOSED"
 		if req.Notes != "" {
 			if session.Notes != "" {
@@ -211,7 +233,23 @@ func (h *CashDrawerHandler) Close(c *gin.Context) {
 			}
 			session.Notes += req.Notes
 		}
-		return tx.Save(&session).Error
+		if err := tx.Save(&session).Error; err != nil {
+			return err
+		}
+		if !varianceDec.IsZero() && tx.Migrator().HasTable(&domain.Account{}) {
+			ledger := services.NewLedgerService(h.DB)
+			entry, err := ledger.PostCashDrawerVariance(tx, &session, varianceDec, userID)
+			if err != nil {
+				return fmt.Errorf("failed to post cash drawer variance: %w", err)
+			}
+			if entry != nil {
+				session.CloseJournalEntryID = &entry.ID
+				if err := tx.Model(&session).Update("close_journal_entry_id", entry.ID).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))

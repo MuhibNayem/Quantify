@@ -76,11 +76,17 @@ func GetClient() redis.UniversalClient {
 
 // SetCache sets a key-value pair in Redis with an expiration.
 func SetCache(key string, value interface{}, expiration time.Duration) error {
+	if RedisClient == nil || RedisClient.UniversalClient == nil {
+		return nil
+	}
 	return RedisClient.UniversalClient.Set(ctx, key, value, expiration).Err()
 }
 
 // GetCache gets a value from Redis.
 func GetCache(key string) (string, error) {
+	if RedisClient == nil || RedisClient.UniversalClient == nil {
+		return "", nil
+	}
 	val, err := RedisClient.UniversalClient.Get(ctx, key).Result()
 	if err == redis.Nil {
 		return "", nil // Key does not exist
@@ -93,11 +99,17 @@ func GetCache(key string) (string, error) {
 
 // DeleteCache deletes a key from Redis.
 func DeleteCache(key string) error {
+	if RedisClient == nil || RedisClient.UniversalClient == nil {
+		return nil
+	}
 	return RedisClient.UniversalClient.Del(ctx, key).Err()
 }
 
 // DeleteCachePattern deletes all keys matching a pattern from Redis.
 func DeleteCachePattern(pattern string) error {
+	if RedisClient == nil || RedisClient.UniversalClient == nil {
+		return nil
+	}
 	logrus.Infof("Attempting to delete keys matching pattern: %s", pattern)
 	iter := RedisClient.UniversalClient.Scan(ctx, 0, pattern, 1000).Iterator()
 	deletedCount := 0

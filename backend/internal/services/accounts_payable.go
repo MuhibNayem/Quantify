@@ -37,8 +37,14 @@ type SupplierPaymentAllocationInput struct {
 	Amount            float64
 }
 
+type apAllocationPlan struct {
+	apID   uint
+	amount decimal.Decimal
+}
+
 // RecordPayment records a payment to a supplier, applies it to outstanding AP,
-// and posts the balanced journal entry (DR Accounts Payable, CR Cash).
+// and posts the balanced journal entry (DR Accounts Payable for the allocated
+// portion, DR Vendor Prepayments for any overpayment, CR Cash).
 func (s *AccountsPayableService) RecordPayment(req RecordSupplierPaymentRequest, paidBy uint) (*domain.SupplierPayment, error) {
 	amount := decimal.NewFromFloat(req.Amount).Round(4)
 	if !amount.IsPositive() {
@@ -59,31 +65,39 @@ func (s *AccountsPayableService) RecordPayment(req RecordSupplierPaymentRequest,
 			return err
 		}
 
+		allocs, err := s.buildAllocations(tx, req, amount)
+		if err != nil {
+			return err
+		}
+
+		allocated := decimal.Zero
+		remaining := amount
+		for _, alloc := range allocs {
+			if !remaining.IsPositive() {
+				break
+			}
+			apply := alloc.amount
+			if apply.GreaterThan(remaining) {
+				apply = remaining
+			}
+			if !apply.IsPositive() {
+				continue
+			}
+			if err := s.applyToAP(tx, payment.ID, req.SupplierID, alloc.apID, apply); err != nil {
+				return err
+			}
+			allocated = allocated.Add(apply)
+			remaining = remaining.Sub(apply)
+		}
+
+		payment.UnappliedAmount = amount.Sub(allocated).Round(4)
+
 		entry, err := s.Ledger.PostSupplierPayment(tx, payment)
 		if err != nil {
 			return fmt.Errorf("failed to post supplier payment to ledger: %w", err)
 		}
 		payment.JournalEntryID = entry.ID
 
-		allocs, err := s.buildAllocations(tx, req, amount)
-		if err != nil {
-			return err
-		}
-
-		remaining := amount
-		for _, alloc := range allocs {
-			if remaining.IsZero() {
-				break
-			}
-			apply := decimal.NewFromFloat(alloc.Amount).Round(4)
-			if apply.GreaterThan(remaining) {
-				apply = remaining
-			}
-			if err := s.applyToAP(tx, payment.ID, alloc.AccountsPayableID, apply); err != nil {
-				return err
-			}
-			remaining = remaining.Sub(apply)
-		}
 		return tx.Save(payment).Error
 	})
 	if err != nil {
@@ -92,43 +106,62 @@ func (s *AccountsPayableService) RecordPayment(req RecordSupplierPaymentRequest,
 	return payment, nil
 }
 
-func (s *AccountsPayableService) buildAllocations(tx *gorm.DB, req RecordSupplierPaymentRequest, amount decimal.Decimal) ([]SupplierPaymentAllocationInput, error) {
+func (s *AccountsPayableService) buildAllocations(tx *gorm.DB, req RecordSupplierPaymentRequest, amount decimal.Decimal) ([]apAllocationPlan, error) {
 	if len(req.Allocations) > 0 {
-		return req.Allocations, nil
+		plan := make([]apAllocationPlan, 0, len(req.Allocations))
+		sum := decimal.Zero
+		for _, a := range req.Allocations {
+			decAmt := decimal.NewFromFloat(a.Amount).Round(4)
+			if !decAmt.IsPositive() {
+				return nil, fmt.Errorf("allocation amount must be positive")
+			}
+			sum = sum.Add(decAmt)
+			plan = append(plan, apAllocationPlan{apID: a.AccountsPayableID, amount: decAmt})
+		}
+		if sum.GreaterThan(amount) {
+			return nil, fmt.Errorf("explicit allocations %s exceed payment amount %s", sum, amount)
+		}
+		return plan, nil
 	}
 	var aps []domain.AccountsPayable
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("supplier_id = ? AND status != ?", req.SupplierID, "PAID").
-		Order("created_at ASC").Find(&aps).Error; err != nil {
+		Order("created_at ASC, id ASC").Find(&aps).Error; err != nil {
 		return nil, err
 	}
-	var plan []SupplierPaymentAllocationInput
+	var plan []apAllocationPlan
 	remaining := amount
 	for _, ap := range aps {
-		if remaining.IsZero() {
+		if !remaining.IsPositive() {
 			break
 		}
 		outstanding := ap.Outstanding()
+		if !outstanding.IsPositive() {
+			continue
+		}
 		apply := outstanding
 		if apply.GreaterThan(remaining) {
 			apply = remaining
 		}
-		plan = append(plan, SupplierPaymentAllocationInput{AccountsPayableID: ap.ID, Amount: apply.InexactFloat64()})
+		plan = append(plan, apAllocationPlan{apID: ap.ID, amount: apply})
 		remaining = remaining.Sub(apply)
 	}
 	return plan, nil
 }
 
-func (s *AccountsPayableService) applyToAP(tx *gorm.DB, paymentID uint, apID uint, amount decimal.Decimal) error {
+func (s *AccountsPayableService) applyToAP(tx *gorm.DB, paymentID uint, supplierID uint, apID uint, amount decimal.Decimal) error {
 	var ap domain.AccountsPayable
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&ap, apID).Error; err != nil {
 		return fmt.Errorf("accounts payable %d not found: %w", apID, err)
 	}
+	if ap.SupplierID != supplierID {
+		return fmt.Errorf("accounts payable %d does not belong to supplier %d", apID, supplierID)
+	}
 	if amount.GreaterThan(ap.Outstanding()) {
 		return fmt.Errorf("allocation %s exceeds outstanding %s on AP %d", amount, ap.Outstanding(), apID)
 	}
-	ap.PaidAmount = ap.PaidAmount.Add(amount)
-	if ap.PaidAmount.GreaterThanOrEqual(ap.Amount) {
+	ap.PaidAmount = ap.PaidAmount.Add(amount).Round(4)
+	if !ap.Outstanding().IsPositive() {
 		ap.Status = "PAID"
 	} else {
 		ap.Status = "PARTIAL"
@@ -209,6 +242,18 @@ func (s *AccountsPayableService) ListOutstanding(supplierID *uint) ([]domain.Acc
 		q = q.Where("supplier_id = ?", *supplierID)
 	}
 	var aps []domain.AccountsPayable
-	err := q.Order("created_at ASC").Find(&aps).Error
+	err := q.Order("created_at ASC").Limit(500).Find(&aps).Error
+	return aps, err
+}
+
+// ListAll returns all AP entries including paid supplier bills
+// (optionally filtered by supplier), newest first.
+func (s *AccountsPayableService) ListAll(supplierID *uint) ([]domain.AccountsPayable, error) {
+	q := s.DB.Preload("Supplier").Preload("PurchaseOrder")
+	if supplierID != nil {
+		q = q.Where("supplier_id = ?", *supplierID)
+	}
+	var aps []domain.AccountsPayable
+	err := q.Order("created_at DESC").Limit(500).Find(&aps).Error
 	return aps, err
 }

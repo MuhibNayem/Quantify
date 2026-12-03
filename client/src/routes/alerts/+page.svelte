@@ -2,8 +2,9 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { alertsApi } from '$lib/api/resources';
+	import { rolesApi } from '$lib/api/roles';
 	import { optimistic } from '$lib/optimistic';
-	import type { Alert } from '$lib/types';
+	import type { Alert, Role } from '$lib/types';
 	import { t } from '$lib/i18n';
 	import DetailsModal from '$lib/components/DetailsModal.svelte';
 	import type { DetailBuilderContext, DetailSection } from '$lib/components/DetailsModal.svelte';
@@ -37,9 +38,10 @@
 	let loading = $state(false);
 
 	let roleSubscriptions = $state<any[]>([]);
+	let availableRoles = $state<Role[]>([]);
 	let roleSubsLoading = $state(false);
 	let addSubOpen = $state(false);
-	let newSub = $state({ alertType: 'LOW_STOCK', roleName: '' });
+	let newSub = $state({ alertType: 'LOW_STOCK', role: '' });
 	let creatingSub = $state(false);
 
 	const ALERT_TYPES = ['LOW_STOCK', 'OUT_OF_STOCK', 'OVERSTOCK', 'EXPIRY_ALERT'];
@@ -235,6 +237,10 @@
 		loadAlerts();
 		if (auth.hasPermission('alerts.manage')) {
 			loadRoleSubscriptions();
+			rolesApi
+				.list()
+				.then((r) => (availableRoles = Array.isArray(r) ? r : []))
+				.catch(() => {});
 		}
 
 		const hero = document.querySelector('.parallax-hero') as HTMLElement | null;
@@ -260,16 +266,19 @@
 	};
 
 	const createRoleSubscription = async () => {
-		if (!newSub.roleName) {
+		if (!newSub.role) {
 			toast.warning('Role name is required');
 			return;
 		}
 		creatingSub = true;
 		try {
-			await alertsApi.createRoleSubscription(newSub);
+			await alertsApi.createRoleSubscription({
+				alertType: newSub.alertType,
+				role: newSub.role
+			});
 			toast.success('Role subscription created');
 			addSubOpen = false;
-			newSub = { alertType: 'LOW_STOCK', roleName: '' };
+			newSub = { alertType: 'LOW_STOCK', role: '' };
 			await loadRoleSubscriptions();
 		} catch (e: any) {
 			toast.error('Failed to create subscription', {
@@ -306,6 +315,9 @@
 			<h1 class="page-title mt-1">{$t('alerts.title')}</h1>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
+			<Button variant="outline" href="/notifications">
+				Notification Center
+			</Button>
 			<Button variant="outline" onclick={loadAlerts}>
 				{$t('alerts.refresh')}
 			</Button>
@@ -601,7 +613,9 @@
 											</span>
 										</td>
 										<td class="font-medium text-foreground">
-											{sub.RoleName || sub.roleName || sub.Role?.Name || '—'}
+											{typeof sub.Role === 'string'
+												? sub.Role
+												: sub.RoleName || sub.roleName || sub.Role?.Name || '—'}
 										</td>
 										<td class="text-right">
 											<Button
@@ -645,12 +659,21 @@
 			</div>
 			<div class="space-y-2">
 				<label class="text-sm font-medium text-foreground" for="sub-role-name">Role Name</label>
-				<Input
-					id="sub-role-name"
-					bind:value={newSub.roleName}
-					placeholder="e.g. Admin, Manager, Staff"
-					class={inputClass}
-				/>
+				{#if availableRoles.length > 0}
+					<select id="sub-role-name" bind:value={newSub.role} class="glass-input h-11 w-full px-3 text-sm">
+						<option value="">Select role...</option>
+						{#each availableRoles as roleItem (roleItem.ID)}
+							<option value={roleItem.Name}>{roleItem.Name}</option>
+						{/each}
+					</select>
+				{:else}
+					<Input
+						id="sub-role-name"
+						bind:value={newSub.role}
+						placeholder="e.g. Admin, Manager, Staff"
+						class={inputClass}
+					/>
+				{/if}
 			</div>
 		</div>
 		<Dialog.Footer>

@@ -9,6 +9,7 @@
 		subtotal: number;
 		manualDiscount: number;
 		tax: number;
+		loyaltyDiscount: number;
 		total: number;
 		taxRate: number;
 		cartLength: number;
@@ -24,6 +25,7 @@
 		subtotal,
 		manualDiscount,
 		tax,
+		loyaltyDiscount,
 		total,
 		taxRate,
 		cartLength,
@@ -58,9 +60,23 @@
 			</div>
 		{/if}
 		<div class="flex justify-between text-xs text-muted-foreground">
-			<span>{$t('pos.summary.tax', { rate: Number((taxRate * 100).toFixed(2)) })}</span>
+			<span>
+				{#if taxRate > 0}
+					{$t('pos.summary.tax', { rate: Number((taxRate * 100).toFixed(2)) })}
+				{:else if tax > 0 && subtotal > 0}
+					{$t('pos.summary.tax', { rate: Number(((tax / Math.max(1, subtotal - manualDiscount)) * 100).toFixed(2)) })}
+				{:else}
+					{$t('pos.summary.tax', { rate: 0 })}
+				{/if}
+			</span>
 			<span class="num-mono">{formatCurrency(tax)}</span>
 		</div>
+		{#if loyaltyDiscount > 0}
+			<div class="flex justify-between text-xs text-success">
+				<span>{$t('pos.summary.loyalty_discount')}</span>
+				<span class="num-mono">− {formatCurrency(loyaltyDiscount)}</span>
+			</div>
+		{/if}
 		<div class="flex items-center justify-between border-t border-border/80 pt-3">
 			<span class="text-sm font-medium text-foreground">{$t('pos.summary.total')}</span>
 			<span class="kpi-num text-2xl text-foreground">

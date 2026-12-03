@@ -2,9 +2,28 @@ package services
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/repository"
 )
+
+var roleNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+
+// ValidateRoleName keeps local names compatible with Keycloak realm-role
+// names and reserves the permission.* namespace for sync-managed roles.
+func ValidateRoleName(name string) error {
+	name = strings.TrimSpace(name)
+	if !roleNamePattern.MatchString(name) {
+		return errors.New("role name must start with a letter and contain only letters, digits, '.', '_' or '-' (max 64 characters)")
+	}
+	if strings.HasPrefix(strings.ToLower(name), PermissionRolePrefix) {
+		return fmt.Errorf("role name prefix %q is reserved for permissions", PermissionRolePrefix)
+	}
+	return nil
+}
 
 type RoleService interface {
 	ListRoles() ([]domain.Role, error)
@@ -33,6 +52,10 @@ func (s *roleService) GetRoleByID(id uint) (*domain.Role, error) {
 }
 
 func (s *roleService) CreateRole(name, description string) (*domain.Role, error) {
+	name = strings.TrimSpace(name)
+	if err := ValidateRoleName(name); err != nil {
+		return nil, err
+	}
 	// Check for existing
 	existing, _ := s.repo.GetRoleByName(name)
 	if existing != nil && existing.ID != 0 {
@@ -41,7 +64,7 @@ func (s *roleService) CreateRole(name, description string) (*domain.Role, error)
 
 	role := &domain.Role{
 		Name:        name,
-		Description: description,
+		Description: strings.TrimSpace(description),
 		IsSystem:    false,
 	}
 
@@ -52,6 +75,10 @@ func (s *roleService) CreateRole(name, description string) (*domain.Role, error)
 }
 
 func (s *roleService) UpdateRole(id uint, name, description string) (*domain.Role, error) {
+	name = strings.TrimSpace(name)
+	if err := ValidateRoleName(name); err != nil {
+		return nil, err
+	}
 	role, err := s.repo.GetRoleByID(id)
 	if err != nil {
 		return nil, err
@@ -61,7 +88,7 @@ func (s *roleService) UpdateRole(id uint, name, description string) (*domain.Rol
 	}
 
 	role.Name = name
-	role.Description = description
+	role.Description = strings.TrimSpace(description)
 
 	if err := s.repo.UpdateRole(role); err != nil {
 		return nil, err

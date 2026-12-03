@@ -1,55 +1,58 @@
+import asyncio
 import os
+import time
+from typing import Optional, Dict, Any
+
 from dotenv import load_dotenv
 
 load_dotenv()
 
 import httpx
-from typing import Optional, Dict, Any
+
 
 class BackendClient:
     def __init__(self, base_url: Optional[str] = None):
         self.base_url = base_url or os.getenv("BACKEND_URL", "http://localhost:8080")
-        self.username = os.getenv("AI_USER_USERNAME", "ai-agent")
-        self.email = os.getenv("AI_USER_EMAIL", "ai-agent@quantify.com")
-        # AI_AGENT_PASSWORD is the canonical name (also read by the backend
-        # seeder). AI_USER_PASSWORD is accepted for older deployments.
-        self.password = os.getenv("AI_AGENT_PASSWORD") or os.getenv("AI_USER_PASSWORD")
-        if not self.password:
-            raise RuntimeError(
-                "AI_AGENT_PASSWORD env var must be set and must match the value the "
-                "backend used to seed the ai-agent user."
-            )
-        self.token = None
-        self.csrf_token = None
+        self.keycloak_url = os.getenv("KEYCLOAK_URL", "http://keycloak:8080").rstrip("/")
+        self.realm = os.getenv("KEYCLOAK_REALM", "quantify")
+        self.client_id = os.getenv("AI_CLIENT_ID", "quantify-ai-service")
+        self.client_secret = os.getenv("AI_CLIENT_SECRET")
+        if not self.client_secret:
+            raise RuntimeError("AI_CLIENT_SECRET must be set for client-credentials authentication")
+        self.token: Optional[str] = None
+        self.token_expires_at = 0.0
         self.client = httpx.AsyncClient(timeout=30.0)
+        self._auth_lock = asyncio.Lock()
 
-    async def _login(self):
-        """Authenticate and retrieve a new token."""
-        url = f"{self.base_url}/api/v1/users/login"
-        try:
-            response = await self.client.post(url, json={"username": self.username, "password": self.password})
-            response.raise_for_status()
-            data = response.json()
-            self.token = data.get("accessToken")
-            self.csrf_token = data.get("csrfToken")
-            print(f"AI Agent authenticated as {self.email}")
-        except Exception as e:
-            print(f"Failed to authenticate AI Agent: {e}")
-            # Fallback to manual token if login fails (e.g. dev mode)
-            self.token = os.getenv("BACKEND_API_TOKEN")
-            self.csrf_token = None
+    async def _fetch_token(self):
+        url = f"{self.keycloak_url}/realms/{self.realm}/protocol/openid-connect/token"
+        response = await self.client.post(
+            url,
+            data={
+                "grant_type": "client_credentials",
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        self.token = data["access_token"]
+        expires_in = int(data.get("expires_in", 60))
+        self.token_expires_at = time.monotonic() + max(expires_in - 30, 1)
 
     def _get_headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        if self.csrf_token:
-            headers["X-CSRF-Token"] = self.csrf_token
         return headers
 
     async def ensure_auth(self):
-        if not self.token:
-            await self._login()
+        if self.token and time.monotonic() < self.token_expires_at:
+            return
+        async with self._auth_lock:
+            if self.token and time.monotonic() < self.token_expires_at:
+                return
+            await self._fetch_token()
 
     async def get_inventory_status(self, product_id: Optional[int] = None) -> Dict[str, Any]:
         """Fetch inventory status for a product or all products."""
@@ -169,9 +172,8 @@ class BackendClient:
         return response.json()
 
     async def get_system_settings(self) -> Dict[str, str]:
-        """Fetch public system settings."""
-        # This endpoint is public, so auth might not be strictly required,
-        # but using _get_headers() won't hurt.
+        """Fetch system settings."""
+        await self.ensure_auth()
         url = f"{self.base_url}/api/v1/settings/configurations"
         try:
             response = await self.client.get(url, headers=self._get_headers())

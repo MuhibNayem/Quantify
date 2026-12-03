@@ -76,7 +76,6 @@ func (s *SearchService) Search(query string) ([]repository.SearchResult, error) 
 		var userList []domain.User
 		if err := s.db.Where(userIDs).Find(&userList).Error; err == nil {
 			for _, u := range userList {
-				u.Password = "" // Never return password
 				users[u.ID] = u
 			}
 		}

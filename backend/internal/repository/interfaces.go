@@ -15,9 +15,17 @@ type UserRepository interface {
 	ListUsers(page, limit int, status, search string) ([]domain.User, int64, error)
 	GetUserByID(id string) (*domain.User, error)
 	GetUserByUsername(username string) (*domain.User, error)
+	GetUserByEmail(email string) (*domain.User, error)
+	GetUserByKeycloakSub(sub string) (*domain.User, error)
 	CountUsers() (int64, error)
 	GetRoleByName(name string) (*domain.Role, error)
 	GetRoleByID(id uint) (*domain.Role, error)
+}
+
+type UserMFARepository interface {
+	GetByUserID(userID uint) (*domain.UserMFA, error)
+	Save(mfa *domain.UserMFA) error
+	DeleteByUserID(userID uint) error
 }
 
 // ProductRepository defines methods for interacting with products.

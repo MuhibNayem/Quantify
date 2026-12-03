@@ -50,6 +50,20 @@ func (c *ReportingConsumer) processReportingDelivery(d amqp091.Delivery) {
 		return
 	}
 
+	defer func() {
+		if r := recover(); r != nil {
+			logrus.Errorf("Panic recovering reporting delivery for job %d: %v", job.ID, r)
+			job.Status = "FAILED"
+			job.LastError = "internal panic while generating report"
+			if c.JobRepo != nil && job.ID != 0 {
+				if err := c.JobRepo.UpdateJob(&job); err != nil {
+					logrus.Errorf("Failed to update job status after panic for job %d: %v", job.ID, err)
+				}
+			}
+			d.Nack(false, false)
+		}
+	}()
+
 	logrus.Infof("Handling reporting delivery for job %d: %s", job.ID, job.Type)
 
 	if err := c.ReportingService.GenerateReport(&job); err != nil {

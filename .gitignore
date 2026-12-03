@@ -55,3 +55,8 @@ override.tf.json
 terraform.rc
 terraform.tfvars
 backend.hcl
+
+# Rendered media and test run artifacts
+videos/
+test-results/
+playwright-report/
