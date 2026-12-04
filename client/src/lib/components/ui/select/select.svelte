@@ -16,6 +16,7 @@
 		disabled = false,
 		style = '',
 		class: className = '',
+		menuMinWidth = 160,
 		onchange
 	}: {
 		value?: string | number;
@@ -25,6 +26,7 @@
 		disabled?: boolean;
 		style?: string;
 		class?: string;
+		menuMinWidth?: number;
 		onchange?: (value: string) => void;
 	} = $props();
 
@@ -73,7 +75,7 @@
 		const availHeight = openAbove ? spaceAbove - gap : spaceBelow - gap;
 		const maxHeight = Math.max(120, Math.min(280, availHeight));
 
-		const minWidth = Math.max(rect.width, 160);
+		const minWidth = Math.max(rect.width, menuMinWidth);
 		const maxAllowedWidth = vw - margin * 2;
 		const clampedLeft = Math.max(
 			margin,
@@ -194,13 +196,13 @@
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
 		class={cn(
-			'glass-input flex h-10 w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-sm whitespace-nowrap transition-all',
+			'glass-input flex h-10 w-full min-w-0 items-center justify-between gap-2 px-3 text-left text-sm leading-none whitespace-nowrap transition-all',
 			isOpen && 'border-primary ring-3 ring-ring/15',
 			disabled && 'cursor-not-allowed opacity-50',
 			style
 		)}
 	>
-		<span class={cn('min-w-0 flex-1 truncate', hasSelection ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+		<span class={cn('min-w-0 flex-1 truncate leading-tight', hasSelection ? 'font-medium text-foreground' : 'text-muted-foreground')}>
 			{selectedLabel}
 		</span>
 		<ChevronDown

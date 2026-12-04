@@ -1,0 +1,205 @@
+/* Shared styles for DateInput and DateRangeInput (portalled popovers need global CSS). */
+.di-wrap {
+	position: relative;
+	display: flex;
+	min-width: 0;
+}
+.di-wrap .di-trigger {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0 2rem 0 0.75rem;
+	border-radius: var(--radius-md);
+	background: hsl(var(--card));
+	color: hsl(var(--foreground));
+	box-shadow: inset 0 0 0 1px hsl(var(--input));
+	font-variant-numeric: tabular-nums;
+	transition: box-shadow 150ms ease-out;
+}
+.di-wrap .di-trigger:hover:not(:disabled) {
+	box-shadow: inset 0 0 0 1px hsl(var(--ring) / 0.6);
+}
+.di-wrap .di-trigger[data-state='open'],
+.di-wrap .di-trigger:focus-visible {
+	outline: none;
+	box-shadow: inset 0 0 0 1px hsl(var(--ring)), 0 0 0 3px hsl(var(--ring) / 0.15);
+}
+.di-wrap .di-trigger:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.di-wrap .di-empty {
+	color: hsl(var(--muted-foreground));
+}
+.di-wrap .di-icon {
+	color: hsl(var(--primary));
+}
+.di-hint {
+	flex: none;
+	font-size: 0.6875rem;
+	color: hsl(var(--muted-foreground));
+}
+.di-clear {
+	position: absolute;
+	top: 50%;
+	right: 0.375rem;
+	display: grid;
+	place-items: center;
+	width: 1.5rem;
+	height: 1.5rem;
+	border-radius: 999px;
+	color: hsl(var(--muted-foreground));
+	transform: translateY(-50%);
+}
+.di-clear:hover {
+	background: hsl(var(--muted));
+	color: hsl(var(--foreground));
+}
+
+.di-pop {
+	width: auto;
+	padding: 0.75rem;
+	border-radius: var(--radius-lg);
+	background: hsl(var(--popover));
+	color: hsl(var(--popover-foreground));
+	box-shadow: var(--shadow-lg), 0 0 0 1px hsl(var(--border));
+}
+.di-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+.di-nav {
+	display: grid;
+	place-items: center;
+	width: 2rem;
+	height: 2rem;
+	border-radius: var(--radius-sm);
+	color: hsl(var(--muted-foreground));
+}
+.di-nav:hover {
+	background: hsl(var(--muted));
+	color: hsl(var(--foreground));
+}
+.di-select {
+	height: 2rem;
+	padding: 0 0.375rem;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: hsl(var(--foreground));
+	cursor: pointer;
+}
+.di-select:hover {
+	background: hsl(var(--muted));
+}
+.di-grid {
+	border-collapse: collapse;
+	user-select: none;
+}
+.di-row {
+	display: flex;
+	gap: 0.125rem;
+}
+.di-wd {
+	width: 2.25rem;
+	padding-bottom: 0.25rem;
+	font-size: 0.6875rem;
+	font-weight: 500;
+	color: hsl(var(--muted-foreground));
+	text-align: center;
+}
+.di-cell {
+	padding: 1px 0;
+}
+.di-day {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	height: 2.25rem;
+	border-radius: var(--radius-sm);
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--foreground));
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+.di-day:hover {
+	background: hsl(var(--primary) / 0.08);
+}
+.di-day[data-today]::after {
+	content: '';
+	position: absolute;
+	bottom: 0.3rem;
+	width: 0.25rem;
+	height: 0.25rem;
+	border-radius: 999px;
+	background: hsl(var(--primary));
+}
+.di-day[data-outside-month] {
+	color: hsl(var(--muted-foreground) / 0.45);
+}
+.di-day[data-selected],
+.di-day[data-selection-start],
+.di-day[data-selection-end] {
+	background: hsl(var(--primary));
+	color: hsl(var(--primary-foreground));
+	font-weight: 600;
+}
+.di-day[data-selected]::after {
+	background: hsl(var(--primary-foreground));
+}
+.di-day[data-highlighted] {
+	background: hsl(var(--primary) / 0.12);
+	color: hsl(var(--foreground));
+	font-weight: 500;
+}
+.di-day[data-disabled],
+.di-day[data-unavailable] {
+	color: hsl(var(--muted-foreground) / 0.4);
+	pointer-events: none;
+}
+.di-day:focus-visible {
+	outline: 2px solid hsl(var(--ring));
+	outline-offset: 1px;
+}
+.di-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-top: 0.625rem;
+	padding-top: 0.625rem;
+	border-top: 1px solid hsl(var(--border) / 0.7);
+}
+.di-chip {
+	height: 1.75rem;
+	padding: 0 0.625rem;
+	border-radius: 999px;
+	font-size: 0.75rem;
+	font-weight: 500;
+	color: hsl(var(--primary));
+	background: hsl(var(--primary) / 0.08);
+}
+.di-chip:hover {
+	background: hsl(var(--primary) / 0.16);
+}
+.di-chip-muted {
+	color: hsl(var(--muted-foreground));
+	background: transparent;
+}
+.di-chip-muted:hover {
+	background: hsl(var(--muted));
+}
+@media (prefers-reduced-motion: reduce) {
+	.di-wrap .di-trigger,
+	.di-day {
+		transition: none;
+	}
+}

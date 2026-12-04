@@ -2,6 +2,7 @@ import api, { API_BASE_URL } from '$lib/api';
 import { getCached, setCache, invalidateCache } from '$lib/cache';
 import type {
 	Alert,
+	ProductAlertRule,
 	Batch,
 	BulkImportJob,
 	Category,
@@ -71,11 +72,22 @@ export const dashboardApi = {
 };
 
 export const productsApi = {
-	list: async (page: number = 1, limit: number = 100, search?: string) =>
-		cachedGet<PaginatedProducts>(
-			`products:list:${page}:${limit}:${search ?? ''}`,
-			`/products?page=${page}&limit=${limit}${search ? `&search=${search}` : ''}`
-		),
+	list: async (
+		page: number = 1,
+		limit: number = 100,
+		search?: string,
+		extraParams?: Record<string, string | number | undefined>
+	) => {
+		const params: Record<string, string | number> = { page, limit };
+		if (search) params.search = search;
+		if (extraParams) {
+			for (const [k, v] of Object.entries(extraParams)) {
+				if (v !== undefined && String(v).trim() !== '') params[k] = v;
+			}
+		}
+		const cacheKey = `products:list:${JSON.stringify(params)}`;
+		return cachedGet<PaginatedProducts>(cacheKey, '/products', { params });
+	},
 	get: async (id: number) => cachedGet<Product>(`products:get:${id}`, `/products/${id}`),
 	getBySku: async (sku: string) =>
 		cachedGet<Product>(`products:sku:${sku}`, `/products/sku/${encodeURIComponent(sku)}`),
@@ -140,7 +152,15 @@ export const promotionsApi = {
 	},
 	delete: async (id: number) => {
 		await api.delete(`/promotions/${id}`);
-	}
+	},
+	listArchived: async () => {
+		const response = await api.get<{ promotions: Promotion[] }>('/promotions', {
+			params: { archived: true }
+		});
+		return response.data.promotions;
+	},
+	archive: async (id: number) => (await api.post<Promotion>(`/promotions/${id}/archive`)).data,
+	restore: async (id: number) => (await api.post<Promotion>(`/promotions/${id}/restore`)).data
 };
 
 export const categoriesApi = {
@@ -251,8 +271,94 @@ export const barcodeApi = {
 };
 
 export const inventoryApi = {
-	transfer: async (payload: Record<string, unknown>) =>
-		(await api.post('/inventory/transfers', payload)).data
+	transfer: async (payload: Record<string, unknown>) => {
+		const data = (await api.post('/inventory/transfers', payload)).data;
+		invalidateCache('products:');
+		invalidateCache('dashboard:');
+		return data;
+	},
+	batches: async (params?: {
+		locationId?: number;
+		productId?: number;
+		expiry?: string;
+		search?: string;
+		batchNumber?: string;
+		product?: string;
+		location?: string;
+		sortBy?: string;
+		sortDir?: string;
+		includeEmpty?: boolean;
+		page?: number;
+		limit?: number;
+	}) =>
+		(
+			await api.get<{
+				batches: {
+					ID: number;
+					ProductID: number;
+					ProductName: string;
+					ProductSKU: string;
+					BaseUnitSymbol: string;
+					LocationID: number;
+					LocationName: string;
+					BatchNumber: string;
+					Quantity: number;
+					UnitCost: number;
+					Value: number;
+					ExpiryDate?: string | null;
+					CreatedAt: string;
+				}[];
+				summary: {
+					activeBatches: number;
+					totalUnits: number;
+					totalValue: number;
+					expiredCount: number;
+					expiringSoonCount: number;
+				};
+				total?: number;
+				page?: number;
+				limit?: number;
+			}>('/inventory/batches', { params })
+		).data,
+	movements: async (params?: {
+		locationId?: number;
+		productId?: number;
+		type?: string;
+		reasonCode?: string;
+		search?: string;
+		product?: string;
+		location?: string;
+		sortBy?: string;
+		sortDir?: string;
+		page?: number;
+		limit?: number;
+	}) =>
+		(
+			await api.get<{
+				movements: {
+					ID: number;
+					ProductID: number;
+					ProductName: string;
+					ProductSKU: string;
+					BaseUnitSymbol: string;
+					LocationID: number;
+					LocationName: string;
+					Type: string;
+					Quantity: number;
+					UnitCost: number;
+					ReasonCode: string;
+					Notes: string;
+					AdjustedBy: number;
+					AdjustedByName: string;
+					AdjustedAt: string;
+					PreviousQuantity: number;
+					NewQuantity: number;
+				}[];
+				total: number;
+				page?: number;
+				limit?: number;
+			}>('/inventory/movements', { params })
+		).data
 };
 
 export const replenishmentApi = {
@@ -361,6 +467,12 @@ export const alertsApi = {
 	resolve: async (id: number) => (await api.patch(`/alerts/${id}/resolve`)).data,
 	updateProductSettings: async (productId: number, payload: Record<string, unknown>) =>
 		(await api.put(`/alerts/products/${productId}/settings`, payload)).data,
+	listRules: async () =>
+		(await api.get<{ rules: ProductAlertRule[] }>('/alerts/rules')).data.rules ?? [],
+	getProductSettings: async (productId: number) =>
+		(await api.get<ProductAlertRule>(`/alerts/products/${productId}/settings`)).data,
+	deleteProductSettings: async (productId: number) =>
+		(await api.delete(`/alerts/products/${productId}/settings`)).data,
 	updateUserNotifications: async (userId: number, payload: Record<string, unknown>) =>
 		(await api.put(`/alerts/users/${userId}/notification-settings`, payload)).data,
 	triggerCheck: async () => (await api.post('/alerts/check')).data,
@@ -531,9 +643,14 @@ export const auditApi = {
 	list: (params?: {
 		action?: string;
 		entity?: string;
+		entityId?: string;
+		q?: string;
+		user?: string;
 		userId?: number;
 		start?: string;
 		end?: string;
+		sortBy?: string;
+		sortDir?: string;
 		page?: number;
 		limit?: number;
 	}) => api.get<PaginatedResponse<AuditLog>>('/audit-logs', { params }).then((r) => r.data)

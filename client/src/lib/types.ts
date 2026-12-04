@@ -40,6 +40,7 @@ export interface Promotion {
 	EndDate: string;
 	IsActive: boolean;
 	Priority: number;
+	ArchivedAt?: string | null;
 	ProductID?: number;
 	CategoryID?: number;
 	SubCategoryID?: number;
@@ -104,9 +105,22 @@ export interface PaginatedProducts {
 
 export interface Batch extends BaseEntity {
 	ProductID: number;
+	LocationID?: number;
 	BatchNumber: string;
 	Quantity: number;
+	UnitCost?: number;
 	ExpiryDate?: string | null;
+}
+
+/** Per-product alert thresholds. 0 means that check is off. */
+export interface ProductAlertRule {
+	ID?: number;
+	ProductID: number;
+	Product?: Product;
+	LowStockLevel: number;
+	OverStockLevel: number;
+	ExpiryAlertDays: number;
+	UpdatedAt?: string;
 }
 
 export interface Alert extends BaseEntity {
@@ -134,9 +148,11 @@ export interface ReorderSuggestion extends BaseEntity {
 }
 
 export interface PurchaseOrder extends BaseEntity {
+	PONumber?: string;
 	SupplierID: number;
 	Supplier?: Supplier;
 	Status: string;
+	TotalAmount?: number;
 	OrderDate: string;
 	ExpectedDeliveryDate?: string | null;
 	ActualDeliveryDate?: string | null;

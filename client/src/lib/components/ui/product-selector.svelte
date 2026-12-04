@@ -87,11 +87,11 @@
 	<PopoverTrigger>
 		{#snippet child({ props })}
 			<Button
+				{...props}
 				variant="outline"
 				role="combobox"
 				aria-expanded={open}
-				class={cn('h-12 w-full justify-between rounded-md', className)}
-				{...props}
+				class={cn('h-12 w-full justify-between rounded-md', className, props.class as string)}
 			>
 				{#if selectedProduct}
 					<span class="truncate">{selectedProduct.Name}</span>
