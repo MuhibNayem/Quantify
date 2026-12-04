@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -329,6 +331,115 @@ func (s *vendorReturnService) GetPurchaseReturn(ctx context.Context, id uint) (*
 		return nil, appErrors.NewAppError(fmt.Sprintf("Vendor return %d not found", id), http.StatusNotFound, err)
 	}
 	return &ret, nil
+}
+
+// PurchaseReturnFilter constrains server-side paginated/filtered/sorted vendor return queries.
+type PurchaseReturnFilter struct {
+	Page         int
+	Limit        int
+	Search       string
+	ReturnNumber string
+	Supplier     string
+	Status       string
+	Total        string
+	SortBy       string
+	SortDir      string
+}
+
+// QueryPurchaseReturns returns a filtered, sorted, paginated slice of vendor returns plus total count.
+func (s *vendorReturnService) QueryPurchaseReturns(filter PurchaseReturnFilter) ([]domain.PurchaseReturn, int64, error) {
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 || limit > 200 {
+		limit = 20
+	}
+
+	q := s.db.Model(&domain.PurchaseReturn{})
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		conds := []string{
+			"LOWER(purchase_returns.status) LIKE ?",
+			"LOWER(COALESCE(purchase_returns.reason, '')) LIKE ?",
+			"EXISTS (SELECT 1 FROM suppliers sup WHERE sup.id = purchase_returns.supplier_id AND LOWER(sup.name) LIKE ?)",
+		}
+		args := []interface{}{like, like, like}
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(search), "RET-"), "PR-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			conds = append(conds, "purchase_returns.id = ?")
+			args = append(args, idNum)
+		}
+		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
+	}
+	if retNum := strings.TrimSpace(filter.ReturnNumber); retNum != "" {
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(retNum), "RET-"), "PR-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			q = q.Where("purchase_returns.id = ?", idNum)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+	if sup := strings.TrimSpace(filter.Supplier); sup != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM suppliers s2 WHERE s2.id = purchase_returns.supplier_id AND LOWER(s2.name) LIKE ?)", "%"+strings.ToLower(sup)+"%")
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		q = q.Where("UPPER(purchase_returns.status) = ?", strings.ToUpper(status))
+	}
+	if totalStr := strings.TrimSpace(filter.Total); totalStr != "" {
+		op := "="
+		numStr := totalStr
+		switch {
+		case strings.HasPrefix(totalStr, ">="):
+			op, numStr = ">=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, "<="):
+			op, numStr = "<=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, ">"):
+			op, numStr = ">", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "<"):
+			op, numStr = "<", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "="):
+			op, numStr = "=", strings.TrimSpace(totalStr[1:])
+		}
+		if v, err := strconv.ParseFloat(numStr, 64); err == nil {
+			q = q.Where("purchase_returns.refund_amount "+op+" ?", v)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to count vendor returns", http.StatusInternalServerError, err)
+	}
+
+	orderCol := "purchase_returns.created_at"
+	switch strings.ToLower(strings.TrimSpace(filter.SortBy)) {
+	case "returnnumber", "return_number", "id":
+		orderCol = "purchase_returns.id"
+	case "status":
+		orderCol = "purchase_returns.status"
+	case "total", "totalamount", "total_amount", "refundamount", "refund_amount":
+		orderCol = "purchase_returns.refund_amount"
+	case "returndate", "return_date", "returnedat", "returned_at", "date":
+		orderCol = "purchase_returns.returned_at"
+	}
+	orderDir := "DESC"
+	if strings.EqualFold(filter.SortDir, "asc") || strings.EqualFold(filter.SortDir, "ascending") {
+		orderDir = "ASC"
+	}
+
+	var returns []domain.PurchaseReturn
+	if err := q.Preload("Supplier").
+		Preload("PurchaseReturnItems.Product").
+		Order(orderCol + " " + orderDir).
+		Limit(limit).
+		Offset((page - 1) * limit).
+		Find(&returns).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to fetch vendor returns", http.StatusInternalServerError, err)
+	}
+	return returns, total, nil
 }
 
 func (s *vendorReturnService) ListPurchaseReturns() ([]domain.PurchaseReturn, error) {

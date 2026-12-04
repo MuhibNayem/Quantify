@@ -577,8 +577,13 @@ func (h *ReportHandler) GetVoidDiscountAuditReport(c *gin.Context) {
 // @Router       /audit-logs [get]
 func (h *ReportHandler) ListAuditLogs(c *gin.Context) {
 	filter := repository.AuditLogFilter{
-		Action: c.Query("action"),
-		Entity: c.Query("entity"),
+		Action:    c.Query("action"),
+		Entity:    c.Query("entity"),
+		EntityID:  c.Query("entityId"),
+		Search:    c.Query("q"),
+		UserQuery: c.Query("user"),
+		SortBy:    c.Query("sortBy"),
+		SortDir:   c.Query("sortDir"),
 	}
 
 	if v := c.Query("userId"); v != "" {

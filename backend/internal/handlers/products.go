@@ -180,26 +180,52 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 	offset := (page - 1) * limit
 
 	// Search
-	if search := c.Query("search"); search != "" {
-		db = db.Where("name ILIKE ? OR sku ILIKE ? OR barcode_upc ILIKE ?", "%"+search+"%", "%"+search+"%", "%"+search+"%")
+	if search := strings.TrimSpace(c.Query("search")); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		db = db.Where("LOWER(name) LIKE ? OR LOWER(sku) LIKE ? OR LOWER(barcode_upc) LIKE ?", like, like, like)
 	}
 
-	// Filters
+	// Column & faceted filters (server-side)
+	if sku := strings.TrimSpace(c.Query("sku")); sku != "" {
+		db = applyTextLikeFilter(db, "sku", sku)
+	}
+	if name := strings.TrimSpace(c.Query("name")); name != "" {
+		db = applyTextLikeFilter(db, "name", name)
+	}
+	if sellingPrice := strings.TrimSpace(c.Query("sellingPrice")); sellingPrice != "" {
+		db = applyNumericFilter(db, "selling_price", sellingPrice)
+	}
+	if purchasePrice := strings.TrimSpace(c.Query("purchasePrice")); purchasePrice != "" {
+		db = applyNumericFilter(db, "purchase_price", purchasePrice)
+	}
 	if categoryID := c.Query("category"); categoryID != "" {
 		db = db.Where("category_id = ?", categoryID)
 	}
 	if supplierID := c.Query("supplier"); supplierID != "" {
 		db = db.Where("supplier_id = ?", supplierID)
 	}
-	if status := c.Query("status"); status != "" {
-		db = db.Where("status = ?", status)
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		db = db.Where("LOWER(status) = ?", strings.ToLower(status))
 	}
 	if locationID := c.Query("location"); locationID != "" {
 		db = db.Where("location_id = ?", locationID)
 	}
 
-	cacheKey := fmt.Sprintf("products:page:%d:limit:%d:search:%s:category:%s:supplier:%s:status:%s:location:%s",
-		page, limit, c.Query("search"), c.Query("category"), c.Query("supplier"), c.Query("status"), c.Query("location"))
+	orderClause := parseGridSort(c, map[string]string{
+		"sku":           "sku",
+		"name":          "name",
+		"sellingprice":  "selling_price",
+		"selling_price": "selling_price",
+		"purchaseprice": "purchase_price",
+		"purchase_price": "purchase_price",
+		"status":        "status",
+		"createdat":     "created_at",
+		"created_at":    "created_at",
+	}, "id DESC")
+
+	cacheKey := fmt.Sprintf("products:page:%d:limit:%d:search:%s:sku:%s:name:%s:sp:%s:pp:%s:category:%s:supplier:%s:status:%s:location:%s:order:%s",
+		page, limit, c.Query("search"), c.Query("sku"), c.Query("name"), c.Query("sellingPrice"), c.Query("purchasePrice"),
+		c.Query("category"), c.Query("supplier"), c.Query("status"), c.Query("location"), orderClause)
 
 	// Try to get from cache first
 	if cachedProducts, err := repository.GetCache(cacheKey); err == nil && cachedProducts != "" {
@@ -218,7 +244,7 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 		return
 	}
 
-	if err := db.Limit(limit).Offset(offset).Find(&products).Error; err != nil {
+	if err := db.Order(orderClause).Limit(limit).Offset(offset).Find(&products).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch products", http.StatusInternalServerError, err))
 		return
 	}

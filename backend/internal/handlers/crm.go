@@ -38,12 +38,100 @@ func NewCRMHandler(crmService services.CRMService, db *gorm.DB) *CRMHandler {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /crm/customers [get]
 func (h *CRMHandler) ListCustomers(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	if limit > 200 {
-		limit = 200
+	page, limit, offset := parseGridPageLimit(c, 50, 200)
+	search := strings.TrimSpace(c.Query("q"))
+	nameFilter := strings.TrimSpace(c.Query("name"))
+	emailFilter := strings.TrimSpace(c.Query("email"))
+	phoneFilter := strings.TrimSpace(c.Query("phone"))
+	tierFilter := strings.TrimSpace(c.Query("tier"))
+	sortBy := strings.TrimSpace(c.Query("sortBy"))
+
+	if h.db != nil && (nameFilter != "" || emailFilter != "" || phoneFilter != "" || tierFilter != "" || sortBy != "") {
+		q := h.db.WithContext(c.Request.Context()).Model(&domain.User{}).
+			Joins("JOIN roles ON roles.id = users.role_id").
+			Joins("LEFT JOIN loyalty_accounts la ON la.user_id = users.id AND la.deleted_at IS NULL").
+			Where("roles.name = ?", "Customer")
+		if search != "" {
+			like := "%" + strings.ToLower(search) + "%"
+			q = q.Where("(LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ? OR LOWER(users.username) LIKE ? OR LOWER(users.email) LIKE ? OR LOWER(users.phone_number) LIKE ?)", like, like, like, like, like)
+		}
+		if nameFilter != "" {
+			like := "%" + strings.ToLower(nameFilter) + "%"
+			q = q.Where("(LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ? OR LOWER(users.username) LIKE ?)", like, like, like)
+		}
+		if tierFilter != "" {
+			q = q.Where("UPPER(COALESCE(la.tier, 'Bronze')) = ?", strings.ToUpper(tierFilter))
+		}
+
+		orderClause := parseGridSort(c, map[string]string{
+			"name":       "users.first_name",
+			"email":      "users.email",
+			"phone":      "users.phone_number",
+			"tier":       "COALESCE(la.tier, 'Bronze')",
+			"points":     "COALESCE(la.points, 0)",
+			"createdat":  "users.created_at",
+			"created_at": "users.created_at",
+		}, "users.created_at DESC") + ", users.id DESC"
+
+		// Email/Phone may be PII-encrypted at rest (decrypted in AfterFind); apply substring filter post-decrypt when requested
+		if emailFilter != "" || phoneFilter != "" {
+			var allUsers []domain.User
+			if err := q.Preload("Role").Preload("LoyaltyAccount").Order(orderClause).Find(&allUsers).Error; err != nil {
+				c.Error(appErrors.NewAppError("Failed to list customers", http.StatusInternalServerError, err))
+				return
+			}
+			eNeedle := strings.ToLower(emailFilter)
+			pNeedle := strings.ToLower(phoneFilter)
+			filtered := make([]domain.User, 0, len(allUsers))
+			for _, u := range allUsers {
+				if eNeedle != "" && !strings.Contains(strings.ToLower(u.Email), eNeedle) {
+					continue
+				}
+				if pNeedle != "" && !strings.Contains(strings.ToLower(u.PhoneNumber), pNeedle) {
+					continue
+				}
+				filtered = append(filtered, u)
+			}
+			total := int64(len(filtered))
+			start := offset
+			if start > len(filtered) {
+				start = len(filtered)
+			}
+			end := start + limit
+			if end > len(filtered) {
+				end = len(filtered)
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"users":        filtered[start:end],
+				"totalItems":   total,
+				"currentPage":  page,
+				"totalPages":   (total + int64(limit) - 1) / int64(limit),
+				"itemsPerPage": limit,
+			})
+			return
+		}
+
+		var total int64
+		if err := q.Count(&total).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to count customers", http.StatusInternalServerError, err))
+			return
+		}
+
+		var users []domain.User
+		if err := q.Preload("Role").Preload("LoyaltyAccount").Order(orderClause).Limit(limit).Offset(offset).Find(&users).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to list customers", http.StatusInternalServerError, err))
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"users":        users,
+			"totalItems":   total,
+			"currentPage":  page,
+			"totalPages":   (total + int64(limit) - 1) / int64(limit),
+			"itemsPerPage": limit,
+		})
+		return
 	}
-	search := c.Query("q")
 
 	users, total, err := h.crmService.ListCustomers(page, limit, search)
 	if err != nil {

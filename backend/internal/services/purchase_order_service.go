@@ -7,6 +7,7 @@ import (
 	appErrors "inventory/backend/internal/errors"
 	"inventory/backend/internal/units"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -621,6 +622,119 @@ func sameUnit(a, b *uint) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
+}
+
+// PurchaseOrderFilter constrains server-side paginated/filtered/sorted PO queries.
+type PurchaseOrderFilter struct {
+	Page     int
+	Limit    int
+	Search   string
+	PONumber string
+	Supplier string
+	Status   string
+	Total    string
+	SortBy   string
+	SortDir  string
+}
+
+// QueryPurchaseOrders returns a filtered, sorted, paginated slice of purchase orders plus total count.
+func (s *purchaseOrderService) QueryPurchaseOrders(filter PurchaseOrderFilter) ([]domain.PurchaseOrder, int64, error) {
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 || limit > 200 {
+		limit = 20
+	}
+
+	totalExpr := "COALESCE((SELECT SUM(poi.unit_price * poi.ordered_quantity) FROM purchase_order_items poi WHERE poi.purchase_order_id = purchase_orders.id AND poi.deleted_at IS NULL), 0)"
+
+	q := s.db.Model(&domain.PurchaseOrder{})
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		conds := []string{
+			"LOWER(purchase_orders.status) LIKE ?",
+			"EXISTS (SELECT 1 FROM suppliers sup WHERE sup.id = purchase_orders.supplier_id AND LOWER(sup.name) LIKE ?)",
+		}
+		args := []interface{}{like, like}
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.ToUpper(search), "PO-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			conds = append(conds, "purchase_orders.id = ?")
+			args = append(args, idNum)
+		}
+		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
+	}
+	if poNum := strings.TrimSpace(filter.PONumber); poNum != "" {
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.ToUpper(poNum), "PO-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			q = q.Where("purchase_orders.id = ?", idNum)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+	if sup := strings.TrimSpace(filter.Supplier); sup != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM suppliers s2 WHERE s2.id = purchase_orders.supplier_id AND LOWER(s2.name) LIKE ?)", "%"+strings.ToLower(sup)+"%")
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		q = q.Where("UPPER(purchase_orders.status) = ?", strings.ToUpper(status))
+	}
+	if totalStr := strings.TrimSpace(filter.Total); totalStr != "" {
+		op := "="
+		numStr := totalStr
+		switch {
+		case strings.HasPrefix(totalStr, ">="):
+			op, numStr = ">=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, "<="):
+			op, numStr = "<=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, ">"):
+			op, numStr = ">", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "<"):
+			op, numStr = "<", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "="):
+			op, numStr = "=", strings.TrimSpace(totalStr[1:])
+		}
+		if v, err := strconv.ParseFloat(numStr, 64); err == nil {
+			q = q.Where(totalExpr+" "+op+" ?", v)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to count purchase orders", http.StatusInternalServerError, err)
+	}
+
+	orderCol := "purchase_orders.created_at"
+	switch strings.ToLower(strings.TrimSpace(filter.SortBy)) {
+	case "ponumber", "po_number", "id":
+		orderCol = "purchase_orders.id"
+	case "status":
+		orderCol = "purchase_orders.status"
+	case "total", "totalamount", "total_amount":
+		orderCol = totalExpr
+	case "orderdate", "order_date", "date":
+		orderCol = "purchase_orders.order_date"
+	case "expecteddeliverydate", "expected_delivery_date":
+		orderCol = "purchase_orders.expected_delivery_date"
+	}
+	orderDir := "DESC"
+	if strings.EqualFold(filter.SortDir, "asc") || strings.EqualFold(filter.SortDir, "ascending") {
+		orderDir = "ASC"
+	}
+
+	var pos []domain.PurchaseOrder
+	if err := q.Preload("Supplier").
+		Preload("PurchaseOrderItems.Product").
+		Preload("PurchaseOrderItems.Unit").
+		Order(orderCol + " " + orderDir + ", purchase_orders.id " + orderDir).
+		Limit(limit).
+		Offset((page - 1) * limit).
+		Find(&pos).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to fetch purchase orders", http.StatusInternalServerError, err)
+	}
+	return pos, total, nil
 }
 
 func (s *purchaseOrderService) ListPurchaseOrders() ([]domain.PurchaseOrder, error) {

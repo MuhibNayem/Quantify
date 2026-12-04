@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -135,24 +136,134 @@ func NewReturnHandler(db *gorm.DB, cfg *config.Config, settings services.Setting
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /returns [get]
 func (h *ReturnHandler) ListReturns(c *gin.Context) {
-	status := c.Query("status")
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
-	if limit < 1 || limit > 200 {
-		limit = 100
-	}
-	var returns []domain.Return
+	page, limit, offset := parseGridPageLimit(c, 50, 200)
+	status := strings.TrimSpace(c.Query("status"))
+	scope := strings.ToLower(strings.TrimSpace(c.Query("scope")))
 
-	query := h.DB.Preload("ReturnItems").Preload("ReturnItems.Product").Order("created_at desc").Limit(limit)
+	base := h.DB.Model(&domain.Return{})
+	if scope == "mine" {
+		if uid, ok := c.Get("user_id"); ok {
+			base = base.Where("returns.user_id = ?", uid)
+		}
+	}
+
 	if status != "" {
-		query = query.Where("status = ?", status)
+		up := strings.ToUpper(status)
+		if up == "APPROVED" {
+			base = base.Where("UPPER(returns.status) IN ?", []string{"APPROVED", "COMPLETED"})
+		} else {
+			base = base.Where("UPPER(returns.status) = ?", up)
+		}
 	}
 
-	if err := query.Find(&returns).Error; err != nil {
+	if qStr := strings.TrimSpace(c.Query("q")); qStr != "" {
+		like := "%" + strings.ToLower(qStr) + "%"
+		conds := []string{
+			"LOWER(COALESCE(returns.reason, '')) LIKE ?",
+			"LOWER(returns.status) LIKE ?",
+			"EXISTS (SELECT 1 FROM orders o WHERE o.id = returns.order_id AND LOWER(o.order_number) LIKE ?)",
+			"EXISTS (SELECT 1 FROM users u WHERE u.id = returns.user_id AND (LOWER(u.username) LIKE ? OR LOWER(u.first_name) LIKE ? OR LOWER(u.last_name) LIKE ?))",
+			"EXISTS (SELECT 1 FROM orders o JOIN users cu ON cu.id = o.customer_id WHERE o.id = returns.order_id AND (LOWER(cu.first_name) LIKE ? OR LOWER(cu.last_name) LIKE ? OR LOWER(cu.email) LIKE ? OR LOWER(cu.username) LIKE ?))",
+			"EXISTS (SELECT 1 FROM return_items ri LEFT JOIN products p ON p.id = ri.product_id WHERE ri.return_id = returns.id AND (LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(p.sku, '')) LIKE ? OR LOWER(COALESCE(ri.reason, '')) LIKE ?))",
+		}
+		args := []interface{}{like, like, like, like, like, like, like, like, like, like, like, like, like}
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.ToUpper(qStr), "RET-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			conds = append(conds, "returns.id = ?")
+			args = append(args, idNum)
+		}
+		base = base.Where("("+strings.Join(conds, " OR ")+")", args...)
+	}
+
+	if retNum := strings.TrimSpace(c.Query("returnNumber")); retNum != "" {
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.ToUpper(retNum), "RET-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			base = base.Where("returns.id = ?", idNum)
+		} else {
+			base = base.Where("1 = 0")
+		}
+	}
+	if orderNum := strings.TrimSpace(c.Query("orderNumber")); orderNum != "" {
+		like := "%" + strings.ToLower(orderNum) + "%"
+		base = base.Where("EXISTS (SELECT 1 FROM orders o WHERE o.id = returns.order_id AND LOWER(o.order_number) LIKE ?)", like)
+	}
+	if customer := strings.TrimSpace(c.Query("customer")); customer != "" {
+		like := "%" + strings.ToLower(customer) + "%"
+		if strings.Contains("walk-in customer", strings.ToLower(customer)) {
+			base = base.Where("EXISTS (SELECT 1 FROM orders o LEFT JOIN users cu ON cu.id = o.customer_id WHERE o.id = returns.order_id AND (o.customer_id IS NULL OR LOWER(cu.first_name) LIKE ? OR LOWER(cu.last_name) LIKE ? OR LOWER(cu.email) LIKE ?))", like, like, like)
+		} else {
+			base = base.Where("EXISTS (SELECT 1 FROM orders o JOIN users cu ON cu.id = o.customer_id WHERE o.id = returns.order_id AND (LOWER(cu.first_name) LIKE ? OR LOWER(cu.last_name) LIKE ? OR LOWER(cu.email) LIKE ? OR LOWER(cu.username) LIKE ?))", like, like, like, like)
+		}
+	}
+	if loggedBy := strings.TrimSpace(c.Query("loggedBy")); loggedBy != "" {
+		like := "%" + strings.ToLower(loggedBy) + "%"
+		base = base.Where("EXISTS (SELECT 1 FROM users u WHERE u.id = returns.user_id AND (LOWER(u.username) LIKE ? OR LOWER(u.first_name) LIKE ? OR LOWER(u.last_name) LIKE ?))", like, like, like)
+	}
+	if itemsQ := strings.TrimSpace(c.Query("items")); itemsQ != "" {
+		like := "%" + strings.ToLower(itemsQ) + "%"
+		base = base.Where("(LOWER(returns.reason) LIKE ? OR EXISTS (SELECT 1 FROM return_items ri JOIN products p ON p.id = ri.product_id WHERE ri.return_id = returns.id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ? OR LOWER(ri.reason) LIKE ?)))", like, like, like, like)
+	}
+	if refundFilter := strings.TrimSpace(c.Query("refund")); refundFilter != "" {
+		base = applyNumericFilter(base, "returns.refund_amount", refundFilter)
+	}
+
+	var total int64
+	if err := base.Count(&total).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to count returns", http.StatusInternalServerError, err))
+		return
+	}
+
+	var summary struct {
+		Total         int64   `json:"total"`
+		Pending       int64   `json:"pending"`
+		Approved      int64   `json:"approved"`
+		Rejected      int64   `json:"rejected"`
+		RefundedTotal float64 `json:"refundedTotal"`
+	}
+	_ = h.DB.Model(&domain.Return{}).
+		Select(`COUNT(*) AS total,
+			SUM(CASE WHEN UPPER(status) = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+			SUM(CASE WHEN UPPER(status) IN ('APPROVED', 'COMPLETED') THEN 1 ELSE 0 END) AS approved,
+			SUM(CASE WHEN UPPER(status) = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
+			COALESCE(SUM(CASE WHEN UPPER(status) IN ('APPROVED', 'COMPLETED') THEN refund_amount ELSE 0 END), 0) AS refunded_total`).
+		Scan(&summary).Error
+
+	orderClause := parseGridSort(c, map[string]string{
+		"returnnumber": "returns.id",
+		"id":           "returns.id",
+		"customer":     "COALESCE((SELECT LOWER(TRIM(COALESCE(cu.first_name, '') || ' ' || COALESCE(cu.last_name, ''))) FROM orders o LEFT JOIN users cu ON cu.id = o.customer_id WHERE o.id = returns.order_id), 'walk-in customer')",
+		"loggedby":     "COALESCE((SELECT LOWER(u.username) FROM users u WHERE u.id = returns.user_id), '')",
+		"order":        "COALESCE((SELECT LOWER(o.order_number) FROM orders o WHERE o.id = returns.order_id), '')",
+		"items":        "COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.return_id = returns.id), 0)",
+		"refund":       "returns.refund_amount",
+		"refundamount": "returns.refund_amount",
+		"status":       "returns.status",
+		"date":         "returns.created_at",
+		"createdat":    "returns.created_at",
+	}, "returns.created_at DESC") + ", returns.id DESC"
+
+	var returns []domain.Return
+	if err := base.
+		Preload("ReturnItems").
+		Preload("ReturnItems.Product").
+		Preload("Order").
+		Preload("Order.Customer").
+		Preload("User").
+		Order(orderClause).
+		Limit(limit).
+		Offset(offset).
+		Find(&returns).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch returns", http.StatusInternalServerError, err))
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"returns": returns})
+	c.JSON(http.StatusOK, gin.H{
+		"returns": returns,
+		"total":   total,
+		"page":    page,
+		"limit":   limit,
+		"summary": summary,
+	})
 }
 
 // GetReturn godoc
@@ -171,7 +282,13 @@ func (h *ReturnHandler) GetReturn(c *gin.Context) {
 	id := c.Param("id")
 	var returnRecord domain.Return
 
-	if err := h.DB.Preload("ReturnItems.Product").Preload("Order").Preload("User").First(&returnRecord, id).Error; err != nil {
+	if err := h.DB.
+		Preload("ReturnItems.Product").
+		Preload("ReturnItems.OrderItem").
+		Preload("Order").
+		Preload("Order.Customer").
+		Preload("User").
+		First(&returnRecord, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Return request not found", http.StatusNotFound, err))
 		} else {

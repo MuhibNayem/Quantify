@@ -466,28 +466,107 @@ type ProductSummary struct {
 }
 
 func (h *SalesHandler) ListAllOrders(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	if page < 1 {
-		page = 1
+	page, limit, offset := parseGridPageLimit(c, 50, 200)
+
+	base := h.DB.Model(&domain.Order{})
+	hasUsers := h.DB.Migrator().HasTable(&domain.User{})
+	hasItems := h.DB.Migrator().HasTable(&domain.OrderItem{})
+	hasProducts := h.DB.Migrator().HasTable(&domain.Product{})
+
+	// Global search across order number, payment method, status, customer, and line item products
+	if qStr := strings.TrimSpace(c.Query("q")); qStr != "" {
+		like := "%" + strings.ToLower(qStr) + "%"
+		conds := []string{
+			"LOWER(orders.order_number) LIKE ?",
+			"LOWER(orders.payment_method) LIKE ?",
+			"LOWER(orders.status) LIKE ?",
+		}
+		args := []interface{}{like, like, like}
+		if hasUsers {
+			conds = append(conds, "EXISTS (SELECT 1 FROM users u WHERE u.id = orders.customer_id AND (LOWER(u.first_name) LIKE ? OR LOWER(u.last_name) LIKE ? OR LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?))")
+			args = append(args, like, like, like, like)
+		}
+		if hasItems && hasProducts {
+			conds = append(conds, "EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = orders.id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?))")
+			args = append(args, like, like)
+		}
+		base = base.Where("("+strings.Join(conds, " OR ")+")", args...)
 	}
-	if limit < 1 || limit > 200 {
-		limit = 50
+
+	if orderNum := strings.TrimSpace(c.Query("orderNumber")); orderNum != "" {
+		base = applyTextLikeFilter(base, "orders.order_number", orderNum)
 	}
-	offset := (page - 1) * limit
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		base = base.Where("UPPER(orders.status) = ?", strings.ToUpper(status))
+	}
+	if payment := strings.TrimSpace(c.Query("paymentMethod")); payment != "" {
+		base = base.Where("UPPER(orders.payment_method) = ?", strings.ToUpper(payment))
+	}
+	if customer := strings.TrimSpace(c.Query("customer")); customer != "" && hasUsers {
+		like := "%" + strings.ToLower(customer) + "%"
+		if strings.Contains("walk-in customer", strings.ToLower(customer)) {
+			base = base.Where("(orders.customer_id IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = orders.customer_id AND (LOWER(u.first_name) LIKE ? OR LOWER(u.last_name) LIKE ? OR LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?)))", like, like, like, like)
+		} else {
+			base = base.Where("EXISTS (SELECT 1 FROM users u WHERE u.id = orders.customer_id AND (LOWER(u.first_name) LIKE ? OR LOWER(u.last_name) LIKE ? OR LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?))", like, like, like, like)
+		}
+	}
+	if itemQ := strings.TrimSpace(c.Query("items")); itemQ != "" && hasItems && hasProducts {
+		like := "%" + strings.ToLower(itemQ) + "%"
+		base = base.Where("EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = orders.id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?))", like, like)
+	}
+	if totalFilter := strings.TrimSpace(c.Query("total")); totalFilter != "" {
+		base = applyNumericFilter(base, "orders.total_amount", totalFilter)
+	}
+	if dateFilter := strings.TrimSpace(c.Query("date")); dateFilter != "" {
+		base = applyDatePrefixFilter(base, "orders.order_date", dateFilter)
+	}
 
 	var total int64
-	if err := h.DB.Model(&domain.Order{}).Count(&total).Error; err != nil {
+	if err := base.Count(&total).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to count orders", http.StatusInternalServerError, err))
 		return
 	}
 
+	// Global summary across all orders (so KPI strip reflects full dataset, not just 1 page)
+	var summary struct {
+		Total      int64   `json:"total"`
+		Completed  int64   `json:"completed"`
+		Pending    int64   `json:"pending"`
+		GrossSales float64 `json:"grossSales"`
+	}
+	_ = h.DB.Model(&domain.Order{}).
+		Select(`COUNT(*) AS total,
+			SUM(CASE WHEN UPPER(status) = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
+			SUM(CASE WHEN UPPER(status) = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+			COALESCE(SUM(CASE WHEN UPPER(status) <> 'CANCELLED' THEN total_amount ELSE 0 END), 0) AS gross_sales`).
+		Scan(&summary).Error
+
+	sortWhitelist := map[string]string{
+		"ordernumber":   "orders.order_number",
+		"order_number":  "orders.order_number",
+		"payment":       "orders.payment_method",
+		"paymentmethod": "orders.payment_method",
+		"total":         "orders.total_amount",
+		"totalamount":   "orders.total_amount",
+		"status":        "orders.status",
+		"date":          "orders.order_date",
+		"orderdate":     "orders.order_date",
+		"createdat":     "orders.created_at",
+	}
+	if hasUsers {
+		sortWhitelist["customer"] = "COALESCE((SELECT LOWER(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, ''))) FROM users u WHERE u.id = orders.customer_id), 'walk-in customer')"
+	}
+	if hasItems {
+		sortWhitelist["items"] = "COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = orders.id AND oi.deleted_at IS NULL), 0)"
+	}
+	orderClause := parseGridSort(c, sortWhitelist, "orders.created_at DESC") + ", orders.id DESC"
+
 	orders := make([]domain.Order, 0)
-	q := h.DB
-	if h.DB.Migrator().HasTable(&domain.OrderItem{}) {
+	q := base
+	if hasItems {
 		q = q.Preload("OrderItems.Product").Preload("OrderItems.Unit")
 	}
-	if h.DB.Migrator().HasTable(&domain.User{}) {
+	if hasUsers {
 		q = q.Preload("User").Preload("Customer")
 	}
 	if h.DB.Migrator().HasTable(&domain.Return{}) {
@@ -496,7 +575,7 @@ func (h *SalesHandler) ListAllOrders(c *gin.Context) {
 	if h.DB.Migrator().HasTable(&domain.OrderPayment{}) {
 		q = q.Preload("Payments")
 	}
-	if err := q.Order("created_at DESC").Limit(limit).Offset(offset).Find(&orders).Error; err != nil {
+	if err := q.Order(orderClause).Limit(limit).Offset(offset).Find(&orders).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch all orders", http.StatusInternalServerError, err))
 		return
 	}
@@ -519,10 +598,11 @@ func (h *SalesHandler) ListAllOrders(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"data":  orders,
-		"total": total,
-		"page":  page,
-		"limit": limit,
+		"data":    orders,
+		"total":   total,
+		"page":    page,
+		"limit":   limit,
+		"summary": summary,
 	})
 }
 

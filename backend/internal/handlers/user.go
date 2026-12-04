@@ -65,13 +65,95 @@ func (h *UserHandler) secureCookies() bool {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /users [get]
 func (h *UserHandler) ListUsers(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	if limit > 200 {
-		limit = 200 // Cap at 200 to prevent abuse
+	page, limit, offset := parseGridPageLimit(c, 50, 200)
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	search := strings.TrimSpace(c.Query("q"))
+	usernameFilter := strings.TrimSpace(c.Query("username"))
+	emailFilter := strings.TrimSpace(c.Query("email"))
+	roleFilter := strings.TrimSpace(c.Query("role"))
+	sortBy := strings.TrimSpace(c.Query("sortBy"))
+
+	if h.db != nil && (usernameFilter != "" || emailFilter != "" || roleFilter != "" || sortBy != "") {
+		q := h.db.WithContext(c.Request.Context()).Model(&domain.User{})
+		if status == "approved" {
+			q = q.Where("users.is_active = ?", true)
+		} else if status == "pending" {
+			q = q.Where("users.is_active = ?", false)
+		}
+		if search != "" {
+			like := "%" + strings.ToLower(search) + "%"
+			q = q.Where("(LOWER(users.username) LIKE ? OR LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ? OR LOWER(users.email) LIKE ?)", like, like, like, like)
+		}
+		if usernameFilter != "" {
+			like := "%" + strings.ToLower(usernameFilter) + "%"
+			q = q.Where("(LOWER(users.username) LIKE ? OR LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ?)", like, like, like)
+		}
+		if roleFilter != "" {
+			q = q.Where("EXISTS (SELECT 1 FROM roles r WHERE r.id = users.role_id AND LOWER(r.name) = ?)", strings.ToLower(roleFilter))
+		}
+
+		orderClause := parseGridSort(c, map[string]string{
+			"username":   "users.username",
+			"email":      "users.email",
+			"status":     "users.is_active",
+			"createdat":  "users.created_at",
+			"created_at": "users.created_at",
+		}, "users.created_at DESC") + ", users.id DESC"
+
+		// Email may be PII-encrypted at rest (decrypted in GORM AfterFind); filter in memory after decrypt when emailFilter is active
+		if emailFilter != "" {
+			var allUsers []domain.User
+			if err := q.Preload("Role").Order(orderClause).Find(&allUsers).Error; err != nil {
+				c.Error(appErrors.NewAppError("Failed to list users", http.StatusInternalServerError, err))
+				return
+			}
+			needle := strings.ToLower(emailFilter)
+			filtered := make([]domain.User, 0, len(allUsers))
+			for _, u := range allUsers {
+				if strings.Contains(strings.ToLower(u.Email), needle) {
+					filtered = append(filtered, u)
+				}
+			}
+			total := int64(len(filtered))
+			start := offset
+			if start > len(filtered) {
+				start = len(filtered)
+			}
+			end := start + limit
+			if end > len(filtered) {
+				end = len(filtered)
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"users":        filtered[start:end],
+				"totalItems":   total,
+				"currentPage":  page,
+				"totalPages":   (total + int64(limit) - 1) / int64(limit),
+				"itemsPerPage": limit,
+			})
+			return
+		}
+
+		var total int64
+		if err := q.Count(&total).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to count users", http.StatusInternalServerError, err))
+			return
+		}
+
+		var users []domain.User
+		if err := q.Preload("Role").Order(orderClause).Limit(limit).Offset(offset).Find(&users).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to list users", http.StatusInternalServerError, err))
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"users":        users,
+			"totalItems":   total,
+			"currentPage":  page,
+			"totalPages":   (total + int64(limit) - 1) / int64(limit),
+			"itemsPerPage": limit,
+		})
+		return
 	}
-	status := strings.ToLower(c.Query("status"))
-	search := c.Query("q")
 
 	users, total, err := h.userRepo.ListUsers(page, limit, status, search)
 	if err != nil {

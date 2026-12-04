@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -12,32 +14,56 @@ import (
 
 // AuditLogFilter holds optional filters and pagination for listing audit logs.
 type AuditLogFilter struct {
-	Action string
-	Entity string
-	UserID uint
-	Start  time.Time
-	End    time.Time
-	Page   int
-	Limit  int
+	Action    string
+	Entity    string
+	EntityID  string
+	Search    string
+	UserQuery string
+	UserID    uint
+	Start     time.Time
+	End       time.Time
+	SortBy    string
+	SortDir   string
+	Page      int
+	Limit     int
 }
 
-// ListAuditLogs returns paginated, filtered audit logs (newest first).
+// ListAuditLogs returns paginated, filtered audit logs (newest first by default).
 func ListAuditLogs(ctx context.Context, db *gorm.DB, params AuditLogFilter) ([]domain.AuditLog, int64, error) {
 	q := db.WithContext(ctx).Model(&domain.AuditLog{}).Preload("User")
 	if params.Action != "" {
-		q = q.Where("action = ?", params.Action)
+		q = q.Where("LOWER(audit_logs.action) LIKE ?", "%"+strings.ToLower(strings.TrimSpace(params.Action))+"%")
 	}
 	if params.Entity != "" {
-		q = q.Where("entity = ?", params.Entity)
+		q = q.Where("LOWER(audit_logs.entity) LIKE ?", "%"+strings.ToLower(strings.TrimSpace(params.Entity))+"%")
+	}
+	if params.EntityID != "" {
+		q = q.Where("LOWER(audit_logs.entity_id) LIKE ?", "%"+strings.ToLower(strings.TrimSpace(params.EntityID))+"%")
+	}
+	if params.UserQuery != "" {
+		uq := strings.TrimSpace(params.UserQuery)
+		like := "%" + strings.ToLower(uq) + "%"
+		if uid, err := strconv.ParseUint(uq, 10, 64); err == nil && uid > 0 {
+			q = q.Where("(audit_logs.user_id = ? OR EXISTS (SELECT 1 FROM users u WHERE u.id = audit_logs.user_id AND (LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?)))", uid, like, like)
+		} else {
+			q = q.Where("EXISTS (SELECT 1 FROM users u WHERE u.id = audit_logs.user_id AND (LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?))", like, like)
+		}
+	}
+	if params.Search != "" {
+		like := "%" + strings.ToLower(strings.TrimSpace(params.Search)) + "%"
+		q = q.Where(
+			"(LOWER(audit_logs.action) LIKE ? OR LOWER(audit_logs.entity) LIKE ? OR LOWER(audit_logs.entity_id) LIKE ? OR LOWER(COALESCE(audit_logs.ip_address, '')) LIKE ? OR EXISTS (SELECT 1 FROM users u WHERE u.id = audit_logs.user_id AND (LOWER(u.username) LIKE ? OR LOWER(u.email) LIKE ?)))",
+			like, like, like, like, like, like,
+		)
 	}
 	if params.UserID != 0 {
-		q = q.Where("user_id = ?", params.UserID)
+		q = q.Where("audit_logs.user_id = ?", params.UserID)
 	}
 	if !params.Start.IsZero() {
-		q = q.Where("timestamp >= ?", params.Start)
+		q = q.Where("audit_logs.timestamp >= ?", params.Start)
 	}
 	if !params.End.IsZero() {
-		q = q.Where("timestamp <= ?", params.End)
+		q = q.Where("audit_logs.timestamp <= ?", params.End)
 	}
 
 	var total int64
@@ -52,8 +78,26 @@ func ListAuditLogs(ctx context.Context, db *gorm.DB, params AuditLogFilter) ([]d
 		params.Limit = 50
 	}
 
+	orderCol := "audit_logs.timestamp"
+	switch strings.ToLower(strings.TrimSpace(params.SortBy)) {
+	case "action":
+		orderCol = "audit_logs.action"
+	case "entity":
+		orderCol = "audit_logs.entity"
+	case "entityid", "entity_id":
+		orderCol = "audit_logs.entity_id"
+	case "userid", "user_id":
+		orderCol = "audit_logs.user_id"
+	case "timestamp", "time", "date":
+		orderCol = "audit_logs.timestamp"
+	}
+	orderDir := "DESC"
+	if strings.EqualFold(params.SortDir, "asc") || strings.EqualFold(params.SortDir, "ascending") {
+		orderDir = "ASC"
+	}
+
 	var logs []domain.AuditLog
-	err := q.Order("timestamp DESC").
+	err := q.Order(orderCol + " " + orderDir).
 		Offset((params.Page - 1) * params.Limit).
 		Limit(params.Limit).
 		Find(&logs).Error
