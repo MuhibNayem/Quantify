@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -179,8 +180,72 @@ func TestAITestProviderReportsRejectedKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"message":"Incorrect API key"}}`))
 	}))
 	defer srv.Close()
-	res := svc.TestProvider(context.Background(), AIProviderConfig{Kind: "openai", BaseURL: srv.URL, Model: "x"}, "bad")
+	res := svc.TestProvider(context.Background(), AIProviderConfig{Kind: "custom", BaseURL: srv.URL, Model: "x"}, "bad")
 	assert.False(t, res.OK)
 	assert.Contains(t, res.Error, "API key was rejected")
 	assert.Contains(t, res.Error, "Incorrect API key")
+}
+
+func TestAIProbeBlocksDangerousDestinations(t *testing.T) {
+	svc, _ := newAITestService(t)
+	// A cloud preset may not be pointed at a private / loopback address.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ready"}}]}`))
+	}))
+	defer srv.Close()
+	res := svc.TestProvider(context.Background(), AIProviderConfig{Kind: "openai", BaseURL: srv.URL, Model: "m"}, "k")
+	assert.False(t, res.OK)
+	assert.Contains(t, res.Error, "public internet address")
+
+	// Link-local / cloud metadata is blocked for every provider kind.
+	assert.ErrorIs(t, checkProbeIP(net.ParseIP("169.254.169.254"), true), errBlockedDestination)
+	assert.ErrorIs(t, checkProbeIP(net.ParseIP("fd00:ec2::254"), true), errBlockedDestination)
+	assert.ErrorIs(t, checkProbeIP(net.ParseIP("127.0.0.1"), false), errBlockedDestination)
+	assert.NoError(t, checkProbeIP(net.ParseIP("192.168.1.20"), true), "LAN model servers are fine for local/custom")
+	assert.NoError(t, checkProbeIP(net.ParseIP("8.8.8.8"), false))
+}
+
+func TestStoredKeyIsNeverSentToAnotherHost(t *testing.T) {
+	svc, _ := newAITestService(t)
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ready"}}]}`))
+	}))
+	defer srv.Close()
+	_, err := svc.Save(AIConfigUpdate{
+		AIConfig: AIConfig{Enabled: true, Primary: "custom", Providers: []AIProviderConfig{{Kind: "custom", BaseURL: srv.URL + "/v1", Model: "m"}}},
+		APIKeys:  map[string]string{"custom": "stored-secret-key"},
+	}, 1)
+	require.NoError(t, err)
+
+	// Same endpoint: the stored key is used.
+	svc.TestProvider(context.Background(), AIProviderConfig{Kind: "custom", BaseURL: srv.URL + "/v1/", Model: "m"}, "")
+	// Different endpoint (attacker-controlled): no key is sent.
+	svc.TestProvider(context.Background(), AIProviderConfig{Kind: "custom", BaseURL: srv.URL + "/other", Model: "m"}, "")
+	require.Len(t, gotAuth, 2)
+	assert.Equal(t, "Bearer stored-secret-key", gotAuth[0])
+	assert.Equal(t, "", gotAuth[1])
+}
+
+func TestAIProbeDoesNotFollowRedirectsOrEchoBodies(t *testing.T) {
+	svc, _ := newAITestService(t)
+	hit := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirect.Close()
+	res := svc.TestProvider(context.Background(), AIProviderConfig{Kind: "custom", BaseURL: redirect.URL, Model: "m"}, "k")
+	assert.False(t, res.OK)
+	assert.False(t, hit, "redirects are not followed")
+
+	secretPage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("internal admin page: db_password=hunter2"))
+	}))
+	defer secretPage.Close()
+	res = svc.TestProvider(context.Background(), AIProviderConfig{Kind: "custom", BaseURL: secretPage.URL, Model: "m"}, "k")
+	assert.NotContains(t, res.Error, "hunter2", "raw upstream bodies are not echoed")
 }

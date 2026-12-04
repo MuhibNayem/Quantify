@@ -298,10 +298,15 @@
 	let modelsNote = $state('');
 	const draftPreset = $derived(presetOf(draft.kind));
 	const draftExisting = $derived(providerOf(draft.kind));
+	// A saved key is only ever used with the endpoint it was saved for, so
+	// changing the endpoint needs the key entered again.
+	const sameEndpoint = $derived(
+		!!draftExisting && draftExisting.baseUrl.trim().replace(/\/+$/, '').toLowerCase() === draft.baseUrl.trim().replace(/\/+$/, '').toLowerCase()
+	);
 	const draftKeyMissing = $derived(
 		!!draftPreset?.needsKey &&
 			!draftKey.trim() &&
-			(!draftExisting?.hasKey || draftRemoveKey) &&
+			(!draftExisting?.hasKey || draftRemoveKey || !sameEndpoint) &&
 			!live?.environmentKeys?.includes(draft.kind)
 	);
 
@@ -806,7 +811,7 @@
 						{:else if envKeyOnly}
 							<span class="text-muted-foreground">This provider uses the server's key. Save, then use “Run live check”.</span>
 						{:else if draftKeyMissing}
-							<span class="text-muted-foreground">Add an API key to test.</span>
+							<span class="text-muted-foreground">{draftExisting?.hasKey && !sameEndpoint ? 'The endpoint changed: enter the API key again to test it.' : 'Add an API key to test.'}</span>
 						{:else}
 							<span class="text-muted-foreground">Check the settings before saving.</span>
 						{/if}

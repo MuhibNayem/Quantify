@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"inventory/backend/internal/pii"
@@ -142,11 +144,19 @@ func aiValidationError(format string, args ...any) error {
 
 type AIConfigService struct {
 	settings SettingsService
-	client   *http.Client
+	// Outbound probes: cloud presets may only reach public addresses; local
+	// and custom endpoints may reach private networks. Neither follows
+	// redirects or reaches link-local / cloud-metadata addresses.
+	cloudClient *http.Client
+	localClient *http.Client
 }
 
 func NewAIConfigService(settings SettingsService) *AIConfigService {
-	return &AIConfigService{settings: settings, client: &http.Client{Timeout: 60 * time.Second}}
+	return &AIConfigService{
+		settings:    settings,
+		cloudClient: guardedClient(false, 60*time.Second),
+		localClient: guardedClient(true, 60*time.Second),
+	}
 }
 
 func defaultAIConfig() AIConfig {
@@ -358,7 +368,7 @@ func (s *AIConfigService) TestProvider(ctx context.Context, p AIProviderConfig, 
 		return res
 	}
 	if strings.TrimSpace(apiKey) == "" {
-		apiKey, _ = s.secret(p.Kind)
+		apiKey = s.storedKeyFor(p)
 	}
 	body, _ := json.Marshal(map[string]any{
 		"model":      p.Model,
@@ -377,7 +387,7 @@ func (s *AIConfigService) TestProvider(ctx context.Context, p AIProviderConfig, 
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(p.Kind).Do(req)
 	res.LatencyMs = time.Since(start).Milliseconds()
 	if err != nil {
 		res.Error = friendlyNetError(err)
@@ -418,7 +428,7 @@ func (s *AIConfigService) ListModels(ctx context.Context, p AIProviderConfig, ap
 		return nil, aiValidationError("%v", err)
 	}
 	if strings.TrimSpace(apiKey) == "" {
-		apiKey, _ = s.secret(p.Kind)
+		apiKey = s.storedKeyFor(p)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURL(p.BaseURL, "models"), nil)
 	if err != nil {
@@ -427,7 +437,7 @@ func (s *AIConfigService) ListModels(ctx context.Context, p AIProviderConfig, ap
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(p.Kind).Do(req)
 	if err != nil {
 		return nil, errors.New(friendlyNetError(err))
 	}
@@ -461,6 +471,11 @@ func joinURL(base, path string) string {
 func friendlyNetError(err error) string {
 	msg := err.Error()
 	switch {
+	case errors.Is(err, errBlockedDestination) || strings.Contains(msg, errBlockedDestination.Error()):
+		if strings.Contains(msg, "public address") {
+			return "Cloud providers must use a public internet address."
+		}
+		return "This address is not allowed for AI providers."
 	case strings.Contains(msg, "connection refused"):
 		return "Connection refused. Is the server running at this address?"
 	case strings.Contains(msg, "no such host"):
@@ -468,7 +483,7 @@ func friendlyNetError(err error) string {
 	case strings.Contains(msg, "deadline exceeded"), strings.Contains(msg, "Timeout"):
 		return "The provider did not respond in time."
 	}
-	return msg
+	return "Could not reach the provider. Check the address."
 }
 
 func providerError(status int, body []byte) string {
@@ -486,11 +501,11 @@ func providerError(status int, body []byte) string {
 			}
 		}
 	}
-	if detail == "" {
-		detail = strings.TrimSpace(string(body))
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
+	// Only a provider's structured error message is shown; raw response
+	// bodies are never echoed (the probe must not become a way to read
+	// arbitrary internal pages).
+	if len(detail) > 300 {
+		detail = detail[:300]
 	}
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -501,4 +516,91 @@ func providerError(status int, body []byte) string {
 		return "Rate limited or out of credit (429). " + detail
 	}
 	return fmt.Sprintf("Provider error %d. %s", status, detail)
+}
+
+// storedKeyFor returns the saved key for a provider only when the probe
+// targets the endpoint that key was saved for. Testing a different URL needs
+// the key typed in, so a stored (write-only) key can never be sent to an
+// arbitrary host.
+func (s *AIConfigService) storedKeyFor(p AIProviderConfig) string {
+	cfg, err := s.Get()
+	if err != nil {
+		return ""
+	}
+	target := normalizeBaseURL(p.BaseURL)
+	for _, saved := range cfg.Providers {
+		if saved.Kind == p.Kind && normalizeBaseURL(saved.BaseURL) == target {
+			key, _ := s.secret(p.Kind)
+			return key
+		}
+	}
+	return ""
+}
+
+func normalizeBaseURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/")
+}
+
+func (s *AIConfigService) clientFor(kind string) *http.Client {
+	if preset, ok := aiPreset(kind); ok && preset.Category == "cloud" {
+		return s.cloudClient
+	}
+	return s.localClient
+}
+
+// guardedClient checks every address actually dialled (after DNS
+// resolution, so rebinding can't bypass it) and never follows redirects.
+func guardedClient(allowPrivate bool, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			ip := net.ParseIP(host)
+			if ip == nil {
+				return fmt.Errorf("blocked address %q", host)
+			}
+			return checkProbeIP(ip, allowPrivate)
+		},
+	}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       60 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+var errBlockedDestination = errors.New("this address is not allowed for AI providers")
+
+func checkProbeIP(ip net.IP, allowPrivate bool) error {
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+	switch {
+	case ip.IsUnspecified(), ip.IsMulticast(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast():
+		// Includes 169.254.169.254 (cloud metadata) and fe80::/10.
+		return errBlockedDestination
+	case ip.Equal(net.ParseIP("fd00:ec2::254")):
+		return errBlockedDestination
+	}
+	if !allowPrivate && (ip.IsLoopback() || ip.IsPrivate()) {
+		return fmt.Errorf("%w: cloud providers must use a public address", errBlockedDestination)
+	}
+	return nil
 }
