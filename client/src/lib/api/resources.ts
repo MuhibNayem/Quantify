@@ -1,3 +1,4 @@
+import { parseScan } from '$lib/scanner/codes';
 import api, { API_BASE_URL } from '$lib/api';
 import { getCached, setCache, invalidateCache } from '$lib/cache';
 import type {
@@ -288,7 +289,8 @@ export const barcodeApi = {
 	resolve: async (barcode: string) =>
 		(
 			await api.get<{ product: Product; unit: ProductUnit | null }>('/barcode/resolve', {
-				params: { barcode }
+				// Normalise scanner output (AIM prefixes, GS1 links, non-ASCII digits…).
+				params: { barcode: parseScan(barcode).code }
 			})
 		).data,
 	/** Label generation is keyed by SKU, never by database ID. */

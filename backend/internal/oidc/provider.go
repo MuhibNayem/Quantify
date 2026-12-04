@@ -64,7 +64,7 @@ func (p *Provider) load(ctx context.Context) (*coreoidc.Provider, *coreoidc.IDTo
 	if p.loadErr != nil && time.Now().Before(p.retryAt) {
 		return nil, nil, p.loadErr
 	}
-	provider, err := coreoidc.NewProvider(ctx, p.cfg.IssuerURL)
+	provider, err := discoverProvider(ctx, p.cfg.IssuerURL)
 	if err != nil {
 		p.loadErr = err
 		p.retryAt = time.Now().Add(30 * time.Second)

@@ -142,14 +142,14 @@ func (c *AlertConsumer) processAlertDelivery(d amqp091.Delivery) {
 
 	// 3. Send notifications to the targeted users
 	for _, user := range users {
+		// Email is opt-in per user; the in-app notification below is always
+		// sent to subscribed users who haven't muted this alert type (muting is
+		// applied in loadSubscribedUsers). Previously a missing settings row
+		// skipped the in-app notification too, so most users never saw alerts.
 		var settings domain.UserNotificationSettings
-		if err := c.DB.Where("user_id = ?", user.ID).First(&settings).Error; err != nil {
-			// If settings don't exist, we can't send notifications, so we skip.
-			continue
-		}
+		hasSettings := c.DB.Where("user_id = ?", user.ID).Limit(1).Find(&settings).RowsAffected > 0
 
-		// Send email if enabled
-		if settings.EmailNotificationsEnabled && settings.EmailAddress != "" {
+		if hasSettings && settings.EmailNotificationsEnabled && settings.EmailAddress != "" {
 			subject := "Inventory Alert: " + payload.Type
 			body := payload.Message
 			if err := notifications.SendEmail(c.Cfg, settings.EmailAddress, subject, body); err != nil {

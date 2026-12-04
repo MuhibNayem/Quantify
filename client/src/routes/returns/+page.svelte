@@ -326,6 +326,16 @@
 		}
 	});
 
+	// Deep link `/returns?return=<id>` from notifications: open that return.
+	let handledReturnParam = 0;
+	$effect(() => {
+		const id = Number($page.url.searchParams.get('return'));
+		if (id > 0 && id !== handledReturnParam) {
+			handledReturnParam = id;
+			void openDetails({ ID: id } as CustomerReturnRow);
+		}
+	});
+
 	const summary = $derived(serverSummary);
 
 	onMount(() => {

@@ -1,106 +1,119 @@
-import pandas as pd
-from sklearn.linear_model import LinearRegression
-import numpy as np
-from typing import List, Dict, Any
+"""Statistical demand baseline for the forecaster.
+
+Retail sales per product are sparse: most days sell nothing. Fitting a line
+through only the days that had sales (the previous approach) produced steep
+fake trends and often forecast zero for products that sell every week.
+
+This baseline instead:
+  * counts every day of the look-back window, including days with no sales;
+  * blends the long-run daily rate with the recent (last 14 days) rate, so a
+    product that has started selling is not drowned out by older quiet weeks;
+  * measures trend by comparing the two halves of the window;
+  * reports a confidence based on how much history there is.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+RECENT_DAYS = 14
+
+
+def _parse_day(value: Any) -> Optional[date]:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and len(value) >= 10:
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
 
 class ForecastEngine:
-    def __init__(self):
-        pass
+    def predict(
+        self,
+        sales_data: List[Dict[str, Any]],
+        days_to_forecast: int = 30,
+        window_days: int = 90,
+        today: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """Forecast total units for the next `days_to_forecast` days.
 
-    def predict(self, sales_data: List[Dict[str, Any]], days_to_forecast: int = 30) -> Dict[str, Any]:
-        """
-        Generates a statistical forecast using Linear Regression.
-        
-        Args:
-            sales_data: List of dicts with 'date' (YYYY-MM-DD) and 'quantity'.
-            days_to_forecast: Number of days to predict.
-            
-        Returns:
-            Dict containing:
-            - trend: 'up', 'down', or 'stable'
-            - predicted_total: Total predicted quantity for the period.
-            - daily_average: Average daily sales.
-            - confidence_interval: Simple variance-based confidence.
-            - forecast_points: List of predicted values.
+        `sales_data` items look like {"date"|"Date": "YYYY-MM-DD…", "quantity"|"TotalSales": n}.
         """
         if not sales_data:
-            return {
-                "error": "No historical data provided"
-            }
+            return {"error": "No historical data provided"}
 
-        # Normalize keys to handle backend response format
-        normalized_data = []
+        per_day: Dict[date, float] = {}
         for item in sales_data:
-            # Handle potential case differences from backend (e.g., 'Date' vs 'date', 'TotalSales' vs 'quantity')
-            new_item = {}
-            if 'Date' in item:
-                new_item['date'] = item['Date']
-            elif 'date' in item:
-                new_item['date'] = item['date']
-            
-            if 'TotalSales' in item:
-                new_item['quantity'] = item['TotalSales']
-            elif 'quantity' in item:
-                new_item['quantity'] = item['quantity']
-                
-            if 'date' in new_item and 'quantity' in new_item:
-                normalized_data.append(new_item)
+            d = _parse_day(item.get("date", item.get("Date")))
+            q = item.get("quantity", item.get("TotalSales"))
+            if d is None or q is None:
+                continue
+            try:
+                per_day[d] = per_day.get(d, 0.0) + max(0.0, float(q))
+            except (TypeError, ValueError):
+                continue
+        if not per_day:
+            return {"error": "No valid sales data found (check keys)"}
 
-        if not normalized_data:
-             return {
-                "error": "No valid sales data found (check keys)"
-            }
+        today = today or date.today()
+        window_days = max(7, int(window_days))
+        start = today - timedelta(days=window_days - 1)
+        # Only count days the product could have sold: from its first sale.
+        first_sale = min(per_day)
+        start = max(start, first_sale)
+        if start > today:
+            start = today
+        span = (today - start).days + 1
+        series = [per_day.get(start + timedelta(days=i), 0.0) for i in range(span)]
 
-        df = pd.DataFrame(normalized_data)
-        df['date'] = pd.to_datetime(df['date'])
-        df = df.sort_values('date')
-        
-        # Fill missing dates with 0 sales
-        if df.empty:
-             return {"error": "DataFrame empty after processing"}
-             
-        idx = pd.date_range(df['date'].min(), df['date'].max())
-        df = df.set_index('date').reindex(idx, fill_value=0).reset_index()
-        df.rename(columns={'index': 'date'}, inplace=True)
-        
-        # Prepare data for regression
-        df['day_ordinal'] = df['date'].map(pd.Timestamp.toordinal)
-        
-        X = df[['day_ordinal']]
-        y = df['quantity']
-        
-        model = LinearRegression()
-        model.fit(X, y)
-        
-        # Predict future
-        last_date = df['date'].max()
-        future_dates = [last_date + pd.Timedelta(days=x) for x in range(1, days_to_forecast + 1)]
-        future_ordinals = [[d.toordinal()] for d in future_dates]
-        
-        # Create DataFrame for prediction to match training feature names
-        future_X = pd.DataFrame(future_ordinals, columns=['day_ordinal'])
-        
-        predictions = model.predict(future_X)
-        predictions = np.maximum(predictions, 0) # No negative sales
-        
-        predicted_total = int(np.sum(predictions))
-        daily_average = float(np.mean(y))
-        
-        # Determine trend
-        slope = model.coef_[0]
-        if slope > 0.1:
-            trend = "increasing"
-        elif slope < -0.1:
-            trend = "decreasing"
-        else:
-            trend = "stable"
-            
+        total = sum(series)
+        long_rate = total / span
+        recent = series[-RECENT_DAYS:]
+        recent_rate = sum(recent) / len(recent)
+        # Recent demand matters more, but not entirely: one busy day should not
+        # triple the forecast.
+        blended = 0.6 * recent_rate + 0.4 * long_rate if span > RECENT_DAYS else long_rate
+
+        half = span // 2
+        trend = "stable"
+        if half >= 7:
+            first, second = sum(series[:half]) / half, sum(series[-half:]) / half
+            if first == 0 and second > 0:
+                trend = "increasing"
+            elif first > 0:
+                change = (second - first) / first
+                trend = "increasing" if change > 0.2 else "decreasing" if change < -0.2 else "stable"
+
+        sale_days = sum(1 for v in series if v > 0)
+        # Confidence grows with history length and with how regularly it sells.
+        coverage = min(1.0, span / 60)
+        regularity = min(1.0, sale_days / max(1.0, span / 7))  # ~1 sale-day a week = 1.0
+        confidence = round(max(0.15, min(0.9, 0.25 + 0.4 * coverage + 0.25 * regularity)), 2)
+
+        predicted_total = int(round(blended * days_to_forecast))
+        daily = [
+            {"date": (today + timedelta(days=i + 1)).isoformat(), "quantity": round(blended, 2)}
+            for i in range(days_to_forecast)
+        ]
         return {
             "statistical_forecast": {
+                "method": "Blended daily rate (90-day history, recent 14 days weighted 60%)",
                 "trend": trend,
-                "slope": float(slope),
-                "predicted_total_next_30_days": predicted_total,
-                "historical_daily_average": daily_average,
-                "method": "Linear Regression (scikit-learn)"
-            }
+                "forecast_days": days_to_forecast,
+                "predicted_total_for_period": predicted_total,
+                "historical_daily_average": round(long_rate, 3),
+                "recent_daily_average": round(recent_rate, 3),
+                "forecast_daily_rate": round(blended, 3),
+                "history_days": span,
+                "days_with_sales": sale_days,
+                "units_in_history": total,
+                "confidence": confidence,
+            },
+            "daily_forecast": daily,
         }

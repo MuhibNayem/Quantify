@@ -22,8 +22,9 @@ services:
       - ./ai-service:/app
     environment:
       - PYTHONDONTWRITEBYTECODE=1
+    # Local debugging only. Still protected by AI_SERVICE_SHARED_KEY.
     ports:
-      - "8001:8000"
+      - "${AI_SERVICE_PORT:-8001}:8000"
       - "5678:5678"
 
   keycloak:

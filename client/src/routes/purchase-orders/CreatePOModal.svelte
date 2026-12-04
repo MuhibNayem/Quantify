@@ -20,10 +20,13 @@
 
 	let {
 		open = $bindable(false),
-		oncreated
+		oncreated,
+		prefill = null
 	}: {
 		open: boolean;
 		oncreated: (po: PurchaseOrder) => void | Promise<void>;
+		/** Start the order for one product, e.g. from a low-stock alert. */
+		prefill?: { productId: number; qty?: number; supplierId?: number } | null;
 	} = $props();
 
 	let suppliers = $state<Supplier[]>([]);
@@ -57,6 +60,21 @@
 		supplierId = suppliers[0] ? String(suppliers[0].ID) : '';
 		orderDate = todayDateInput();
 		expectedDeliveryDate = '';
+		const pre = prefill ? products.find((p) => p.ID === prefill.productId) : undefined;
+		if (pre) {
+			const sup = prefill?.supplierId ?? pre.SupplierID;
+			if (sup && suppliers.some((s) => s.ID === sup)) supplierId = String(sup);
+			items = [
+				{
+					productId: String(pre.ID),
+					orderedQuantity: Math.max(1, Math.ceil(prefill?.qty ?? 1)),
+					unitPrice: pre.PurchasePrice ?? 0,
+					unitId: ''
+				}
+			];
+			void ensureUnitsForProduct(pre.ID);
+			return;
+		}
 		const defaultProduct = products[0];
 		items = [
 			{
@@ -69,9 +87,20 @@
 		if (defaultProduct) void ensureUnitsForProduct(defaultProduct.ID);
 	}
 
+	async function ensurePrefillProduct() {
+		if (!prefill || products.some((p) => p.ID === prefill.productId)) return;
+		try {
+			const p = await productsApi.get(prefill.productId);
+			if (p?.ID) products = [p, ...products];
+		} catch {
+			/* product not readable: fall back to the normal empty form */
+		}
+	}
+
 	async function loadCatalogRefs() {
 		if (suppliers.length > 0 && products.length > 0) {
-			if (!orderDate) resetForm();
+			await ensurePrefillProduct();
+			if (!orderDate || prefill) resetForm();
 			return;
 		}
 		loadingCatalog = true;
@@ -82,6 +111,7 @@
 			]);
 			suppliers = Array.isArray(supRes) ? supRes : [];
 			products = Array.isArray(prodRes?.products) ? prodRes.products : [];
+			await ensurePrefillProduct();
 			resetForm();
 		} finally {
 			loadingCatalog = false;

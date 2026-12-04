@@ -83,6 +83,10 @@ type Container struct {
 	Report                *handlers.ReportHandler
 	Notification          *handlers.NotificationHandler
 	SettingsHandler       *handlers.SettingsHandler
+	AIConfigHandler       *handlers.AIConfigHandler
+	CatalogLookup         *handlers.CatalogLookupHandler
+	PeriodicReports       *handlers.PeriodicReportHandler
+	PeriodicReportSvc     *services.PeriodicReportService
 	PaymentHandler        *handlers.PaymentHandler
 	TimeTrackingHandler   *handlers.TimeTrackingHandler
 	BarcodeHandler        *handlers.BarcodeHandler

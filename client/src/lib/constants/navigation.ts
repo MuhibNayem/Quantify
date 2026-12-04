@@ -38,7 +38,14 @@ import {
 	Wallet,
 	CalendarRange,
 	Settings2,
-	Megaphone
+	Megaphone,
+	Building2,
+	Store,
+	FileText,
+	BrainCircuit,
+	KeyRound,
+	PackageSearch,
+	CalendarClock
 } from 'lucide-svelte';
 
 export type NavSubItem = {
@@ -363,18 +370,54 @@ export const navSections: NavSection[] = [
 				icon: BarChart3,
 				children: [
 					{
-						label: 'Intelligence',
-						description: 'Forecasts & sales trends',
+						label: 'Overview',
+						description: 'Sales, profit & what needs attention',
+						href: '/reports?view=overview',
+						icon: LayoutDashboard,
+						permission: 'reports.view',
+						defaultForPath: true
+					},
+					{
+						label: 'Sales',
+						description: 'Busy hours, staff, categories, customers',
+						href: '/reports?view=sales',
+						icon: BarChart3,
+						permission: 'reports.view'
+					},
+					{
+						label: 'Inventory',
+						description: 'Stock value, age, slow movers, losses',
+						href: '/reports?view=inventory',
+						icon: Boxes,
+						permission: 'reports.view'
+					},
+					{
+						label: 'Finance',
+						description: 'Margins, tax, cash drawers, till audit',
+						href: '/reports?view=financial',
+						icon: Landmark,
+						permission: 'reports.view'
+					},
+					{
+						label: 'Product performance',
+						description: 'Sales by batch, buy vs sell price',
+						href: '/reports?view=products',
+						icon: PackageSearch,
+						permission: 'reports.view'
+					},
+					{
+						label: 'Scheduled reports',
+						description: 'Daily / weekly / monthly reports',
+						href: '/reports?view=periodic',
+						icon: CalendarClock,
+						permission: 'reports.view'
+					},
+					{
+						label: 'AI Forecasts',
+						description: 'Demand forecasts, churn & reorders',
 						href: '/intelligence',
 						icon: ActivitySquare,
 						permission: 'reports.sales'
-					},
-					{
-						label: 'Reports',
-						description: 'Advanced analytics & exports',
-						href: '/reports',
-						icon: BarChart3,
-						permission: 'reports.view'
 					}
 				]
 			}
@@ -454,7 +497,66 @@ export const navSections: NavSection[] = [
 				description: 'Configuration & RBAC',
 				href: '/settings',
 				icon: Settings,
-				permission: 'settings.view'
+				permission: 'settings.view',
+				children: [
+					{
+						label: 'Business Profile',
+						description: 'Name, currency, timezone & language',
+						href: '/settings?view=general',
+						icon: Building2,
+						permission: 'settings.view',
+						defaultForPath: true
+					},
+					{
+						label: 'Sales & POS',
+						description: 'Tax, bargaining & discount guardrails',
+						href: '/settings?view=sales',
+						icon: Store,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Loyalty Rules',
+						description: 'Points earning, redemption & tiers',
+						href: '/settings?view=loyalty',
+						icon: Crown,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Policies',
+						description: 'Returns, privacy & terms',
+						href: '/settings?view=policies',
+						icon: FileText,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Scheduled reports',
+						description: 'Sales & purchase reports by day, week or month',
+						href: '/settings?view=reports',
+						icon: CalendarClock,
+						permission: 'settings.view'
+					},
+					{
+						label: 'AI & Automation',
+						description: 'Providers, on-device AI & features',
+						href: '/settings?view=ai',
+						icon: BrainCircuit,
+						permission: 'settings.view'
+					},
+					{
+						label: 'My Notifications',
+						description: 'Alerts you receive & broadcasts',
+						href: '/settings?view=notifications',
+						icon: Bell,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Security & Access',
+						description: 'Two-step verification & roles',
+						href: '/settings?view=security',
+						icon: KeyRound,
+						permission: 'roles.view'
+					}
+				]
 			}
 		]
 	}

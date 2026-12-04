@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"inventory/backend/internal/domain"
@@ -34,6 +35,10 @@ func (s *settingsService) GetAllSettings() (map[string][]domain.SystemSetting, e
 	// Group settings
 	grouped := make(map[string][]domain.SystemSetting)
 	for _, setting := range settings {
+		// AI settings have their own endpoint; secrets must never be listed.
+		if setting.Key == AIConfigKey || strings.HasPrefix(setting.Key, AISecretKeyPrefix) {
+			continue
+		}
 		grouped[setting.Group] = append(grouped[setting.Group], setting)
 	}
 	return grouped, nil

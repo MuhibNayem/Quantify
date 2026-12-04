@@ -369,6 +369,7 @@ func (c *BulkConsumer) emitJobUpdate(job *domain.Job) {
 			Type:        "BULK_JOB_STATUS",
 			Title:       fmt.Sprintf("Bulk Job %s", job.Status),
 			Message:     fmt.Sprintf("Job #%d (%s) is now %s.", job.ID, job.Type, job.Status),
+			Payload:     fmt.Sprintf(`{"route":"/bulk?job=%d","entity":"job","id":%d}`, job.ID, job.ID),
 			TriggeredAt: time.Now(),
 		}
 		c.NotificationRepo.CreateNotification(&userNotif)
@@ -380,6 +381,7 @@ func (c *BulkConsumer) emitJobUpdate(job *domain.Job) {
 			Type:        "BULK_JOB_STATUS",
 			Title:       fmt.Sprintf("System Bulk Job %s", job.Status),
 			Message:     fmt.Sprintf("System Job #%d (%s) is now %s.", job.ID, job.Type, job.Status),
+			Payload:     fmt.Sprintf(`{"route":"/bulk?job=%d","entity":"job","id":%d}`, job.ID, job.ID),
 			TriggeredAt: time.Now(),
 		}
 		c.NotificationRepo.CreateNotificationsForPermission("bulk.import", adminNotif)

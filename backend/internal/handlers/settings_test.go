@@ -117,3 +117,26 @@ func TestPutSetting_RejectsInvalidEarningRate(t *testing.T) {
 }
 
 var _ services.SettingsService = (*stubSettingsService)(nil)
+
+func TestPutSetting_AcceptsKeysUsedBySettingsScreen(t *testing.T) {
+	h := &SettingsHandler{service: newStubSettingsService()}
+	for _, body := range []string{
+		`{"key":"loyalty_points_earning_rate","value":"1"}`,
+		`{"key":"loyalty_points_redemption_rate","value":"0.01"}`,
+		`{"key":"loyalty_tier_gold","value":"2500"}`,
+		`{"key":"privacy_policy","value":"We respect privacy."}`,
+		`{"key":"terms_of_service","value":"Terms."}`,
+		`{"key":"ai_wake_up_time","value":"07:30"}`,
+	} {
+		w := putSettingJSON(t, h, body)
+		assert.Equal(t, 200, w.Code, body)
+	}
+}
+
+func TestPutSetting_RejectsBadWakeUpTime(t *testing.T) {
+	h := &SettingsHandler{service: newStubSettingsService()}
+	for _, v := range []string{"7am", "25:00", "7:5"} {
+		w := putSettingJSON(t, h, `{"key":"ai_wake_up_time","value":"`+v+`"}`)
+		assert.Equal(t, 400, w.Code, v)
+	}
+}

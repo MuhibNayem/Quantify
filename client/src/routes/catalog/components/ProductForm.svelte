@@ -4,7 +4,11 @@
 	import { superForm } from 'sveltekit-superforms';
 	import { zod4 } from 'sveltekit-superforms/adapters';
 	import { productSchema } from '$lib/schemas/product';
-	import { financeApi, productsApi, subCategoriesApi, unitsApi } from '$lib/api/resources';
+	import { barcodeApi, financeApi, productsApi, subCategoriesApi, unitsApi } from '$lib/api/resources';
+	import { generateInStoreEan13, parseScan, type ParsedCode } from '$lib/scanner/codes';
+	import { scanFeedback, scanInput } from '$lib/scanner/wedge';
+	import CameraScanner from '$lib/components/ui/camera-scanner.svelte';
+	import { categoryMappingsApi, lookupBarcode, type GlobalProduct, type LocalCategoryMatch } from '$lib/catalog/lookup';
 	import type {
 		Category,
 		Location,
@@ -26,7 +30,7 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { Select } from '$lib/components/ui/select';
 	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
-	import { Loader2, Package, Plus, Sparkles, Trash2 } from 'lucide-svelte';
+	import { Loader2, Package, Plus, Sparkles, Trash2, ScanBarcode, CircleCheck, CircleAlert, Globe, FolderPlus, ExternalLink } from 'lucide-svelte';
 
 	type Props = {
 		open?: boolean;
@@ -38,6 +42,10 @@
 		onsaved: () => void;
 		oncancel?: () => void;
 		onNavigate?: (tab: CatalogTab) => void;
+		/** Prefill the barcode when creating from a scan. */
+		initialBarcode?: string;
+		/** Reload the category list after a category is created here. */
+		onrefreshcategories?: () => Promise<void>;
 	};
 
 	type ProductWithUnits = Product & {
@@ -54,8 +62,177 @@
 		products = [],
 		onsaved,
 		oncancel,
-		onNavigate
+		onNavigate,
+		initialBarcode = '',
+		onrefreshcategories
 	}: Props = $props();
+
+	// ----- global product lookup (unknown barcodes) -----
+	let globalInfo = $state<GlobalProduct | null>(null);
+	let localMatch = $state<LocalCategoryMatch | null>(null);
+	let lookingUp = $state(false);
+	let lookupNote = $state('');
+	let filledFields = $state<string[]>([]);
+	let rememberMapping = $state(true);
+	let creatingCategory = $state(false);
+	let lookupSeq = 0;
+	let lastLookedUp = '';
+
+	function resetLookup() {
+		globalInfo = null;
+		localMatch = null;
+		lookupNote = '';
+		filledFields = [];
+		lastLookedUp = '';
+	}
+
+	async function runLookup(code: string) {
+		if (editing || !/^\d{8,14}$/.test(code) || code === lastLookedUp) return;
+		lastLookedUp = code;
+		const seq = ++lookupSeq;
+		lookingUp = true;
+		lookupNote = '';
+		try {
+			const res = await lookupBarcode(code);
+			if (seq !== lookupSeq) return;
+			if (res.disabled) {
+				lookupNote = 'Online product lookup is turned off in Settings.';
+				return;
+			}
+			if (!res.product?.found) {
+				globalInfo = null;
+				lookupNote = 'Not found in global product databases. Enter the details below.';
+				return;
+			}
+			globalInfo = res.product;
+			localMatch = res.local;
+			await applyGlobal(res.product, res.local);
+		} catch {
+			if (seq === lookupSeq) lookupNote = 'Product lookup is unavailable right now.';
+		} finally {
+			if (seq === lookupSeq) lookingUp = false;
+		}
+	}
+
+	/** Fill only fields the user hasn't typed into. */
+	async function applyGlobal(g: GlobalProduct, local: LocalCategoryMatch) {
+		const filled: string[] = [];
+		if (!$form.name.trim() && g.name) { $form.name = g.name; filled.push('name'); }
+		if (!($form.brand ?? '').trim() && g.brand) { $form.brand = g.brand; filled.push('brand'); }
+		if (!$form.sku.trim() && g.suggestedSku) { $form.sku = g.suggestedSku; filled.push('SKU'); }
+		if (!($form.description ?? '').trim()) {
+			const desc = [g.description, g.size ? `Pack size: ${g.size}` : ''].filter(Boolean).join('. ');
+			if (desc) { $form.description = desc; filled.push('description'); }
+		}
+		if (!($form.imageUrls ?? '').trim() && g.imageUrl) { $form.imageUrls = g.imageUrl; filled.push('image'); }
+		if (!$form.categoryId && local.categoryId) {
+			$form.categoryId = String(local.categoryId);
+			await loadSubCategories(local.categoryId);
+			if (local.subCategoryId) $form.subCategoryId = String(local.subCategoryId);
+			filled.push(local.subCategoryId ? 'category & sub-category' : 'category');
+		}
+		filledFields = filled;
+	}
+
+	/** Create (or reuse) the category / sub-category the global data suggests, and remember it. */
+	async function createFromGlobal() {
+		if (!localMatch?.mappingId) return;
+		creatingCategory = true;
+		try {
+			const body = localMatch.categoryId
+				? { categoryId: localMatch.categoryId, subCategoryName: localMatch.createSubCategoryName }
+				: { categoryName: localMatch.createCategoryName, subCategoryName: localMatch.createSubCategoryName };
+			const saved = await categoryMappingsApi.save(localMatch.mappingId, body);
+			await onrefreshcategories?.();
+			if (saved.CategoryID) {
+				$form.categoryId = String(saved.CategoryID);
+				await loadSubCategories(saved.CategoryID);
+				$form.subCategoryId = saved.SubCategoryID ? String(saved.SubCategoryID) : '';
+			}
+			localMatch = {
+				...localMatch,
+				source: 'mapping',
+				categoryId: saved.CategoryID ?? undefined,
+				categoryName: saved.Category?.Name,
+				subCategoryId: saved.SubCategoryID ?? undefined,
+				subCategoryName: saved.SubCategory?.Name,
+				createCategoryName: undefined,
+				createSubCategoryName: undefined
+			};
+			toast.success('Category set up', { description: 'Future scans in this category will fill it in automatically.' });
+		} catch (e) {
+			toast.error('Could not create the category', { description: apiErrorMessage(e, 'Try again or pick one manually') });
+		} finally {
+			creatingCategory = false;
+		}
+	}
+
+	/** After saving, remember the chosen category for this global category. */
+	async function rememberChoice() {
+		if (!rememberMapping || !localMatch?.mappingId || !$form.categoryId) return;
+		const cat = Number($form.categoryId);
+		const sub = $form.subCategoryId ? Number($form.subCategoryId) : null;
+		if (localMatch.source === 'mapping' && localMatch.categoryId === cat && (localMatch.subCategoryId ?? null) === sub) return;
+		try {
+			await categoryMappingsApi.save(localMatch.mappingId, { categoryId: cat, subCategoryId: sub });
+		} catch {
+			/* best effort: the product itself is saved */
+		}
+	}
+
+	// ----- barcode scanning & checks -----
+	let cameraOpen = $state(false);
+	let barcodeInfo = $state<ParsedCode | null>(null);
+	let barcodeOwner = $state<{ id: number; name: string; viaUnit: boolean } | null>(null);
+	let checkingBarcode = $state(false);
+	let barcodeSeq = 0;
+	let barcodeTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function applyScannedBarcode(raw: string) {
+		const parsed = parseScan(raw);
+		$form.barCodeUPC = parsed.code;
+		scanFeedback(parsed.checksumOk !== false);
+		void checkBarcode(parsed.code);
+		// Move on to the next field, like a till.
+		setTimeout(() => document.getElementById('prod-name')?.focus(), 0);
+	}
+
+	async function checkBarcode(code: string) {
+		const seq = ++barcodeSeq;
+		const clean = code.trim();
+		barcodeInfo = clean ? parseScan(clean) : null;
+		barcodeOwner = null;
+		if (!clean) return;
+		checkingBarcode = true;
+		try {
+			const res = await barcodeApi.resolve(clean);
+			if (seq !== barcodeSeq) return;
+			if (res?.product && res.product.ID !== editing?.ID) {
+				barcodeOwner = { id: res.product.ID, name: res.product.Name, viaUnit: !!res.unit };
+			}
+		} catch {
+			/* 404 = free to use */
+		} finally {
+			if (seq === barcodeSeq) checkingBarcode = false;
+		}
+		if (seq === barcodeSeq && !barcodeOwner && barcodeInfo?.checksumOk !== false) void runLookup(barcodeInfo?.code ?? clean);
+	}
+
+	function onBarcodeInput() {
+		if (barcodeTimer) clearTimeout(barcodeTimer);
+		const value = $form.barCodeUPC;
+		barcodeTimer = setTimeout(() => void checkBarcode(value), 400);
+	}
+
+	// Scanners finish with Enter; scanInput turns that into a scan (instead of
+	// submitting the half-filled form) and repairs codes typed through non-US
+	// keyboard layouts.
+	let barcodeEl = $state<HTMLInputElement | null>(null);
+	$effect(() => {
+		if (!barcodeEl) return;
+		const action = scanInput(barcodeEl, (code) => applyScannedBarcode(code));
+		return () => action.destroy();
+	});
 
 	let subCategories = $state<SubCategory[]>([]);
 	let subCategoryReqSeq = 0;
@@ -213,9 +390,10 @@
 		}
 	};
 
+	// In-store EAN-13 (2xx prefix, valid check digit) for items without a maker barcode.
 	const generateBarcode = () => {
-		const stamp = Date.now().toString().slice(-10);
-		$form.barCodeUPC = `890${stamp}`;
+		$form.barCodeUPC = generateInStoreEan13();
+		void checkBarcode($form.barCodeUPC);
 	};
 
 	const createCustomUnit = async () => {
@@ -377,7 +555,9 @@
 			purchasePrice: undefined as number | undefined,
 			sellingPrice: undefined as number | undefined,
 			status: 'Active',
-			barCodeUPC: ''
+			barCodeUPC: '',
+			brand: '',
+			imageUrls: ''
 		},
 		{
 			validators: zod4(productSchema),
@@ -385,15 +565,13 @@
 				cancel();
 				const data = $form;
 
-				const duplicate = products.find(
-					(p) =>
-						p.BarcodeUPC?.toLowerCase() === data.barCodeUPC.trim().toLowerCase() &&
-						p.ID !== editing?.ID
-				);
-				if (duplicate) {
-					toast.error('Duplicate Barcode/UPC Detected', {
-						description: `The BarcodeUPC "${data.barCodeUPC}" is already used by product "${duplicate.Name}".`
+				// Check the whole catalog (and selling-unit barcodes), not just the loaded page.
+				await checkBarcode(data.barCodeUPC);
+				if (barcodeOwner) {
+					toast.error('This barcode is already in use', {
+						description: `"${data.barCodeUPC}" belongs to ${barcodeOwner.name}${barcodeOwner.viaUnit ? ' (as a selling-unit barcode)' : ''}.`
 					});
+					document.getElementById('prod-barcode')?.focus();
 					return;
 				}
 
@@ -413,6 +591,8 @@
 					sellingPrice: data.sellingPrice || undefined,
 					status: data.status,
 					BarcodeUPC: data.barCodeUPC.trim(),
+					brand: (data.brand ?? '').trim(),
+					imageUrls: (data.imageUrls ?? '').trim(),
 					baseUnitId: baseUnitId ? Number(baseUnitId) : editing ? 0 : undefined,
 					allowFractional,
 					taxClassId: taxClassId ? Number(taxClassId) : editing ? 0 : undefined
@@ -426,6 +606,8 @@
 						await productsApi.create(payload);
 					}
 					toast.success($t('catalog.toasts.product_saved'));
+					if (!editing) await rememberChoice();
+					resetLookup();
 					reset();
 					subCategories = [];
 					open = false;
@@ -502,6 +684,11 @@
 				$form.sellingPrice = current.SellingPrice;
 				$form.status = current.Status ?? 'Active';
 				$form.barCodeUPC = current.BarcodeUPC ?? '';
+				$form.brand = current.Brand ?? '';
+				$form.imageUrls = current.ImageURLs ?? '';
+				resetLookup();
+				barcodeInfo = current.BarcodeUPC ? parseScan(current.BarcodeUPC) : null;
+				barcodeOwner = null;
 				baseUnitId = withUnits.BaseUnitID ? String(withUnits.BaseUnitID) : '';
 				allowFractional = Boolean(withUnits.AllowFractional);
 				taxClassId = current.TaxClassID ? String(current.TaxClassID) : '';
@@ -516,6 +703,15 @@
 				reset();
 				subCategories = [];
 				productUnits = [];
+				resetLookup();
+				if (initialBarcode) {
+					$form.barCodeUPC = parseScan(initialBarcode).code;
+					void checkBarcode($form.barCodeUPC);
+					setTimeout(() => document.getElementById('prod-name')?.focus(), 150);
+				} else {
+					barcodeInfo = null;
+					barcodeOwner = null;
+				}
 				allowFractional = false;
 				taxClassId = '';
 				const fallback =
@@ -577,22 +773,55 @@
 								autocapitalize="none"
 								spellcheck="false"
 								class="{inputClass} num-mono flex-1"
-								placeholder="8901234567890"
-								aria-invalid={$errors.barCodeUPC ? 'true' : undefined}
+								placeholder="Scan or type the barcode"
+								aria-invalid={$errors.barCodeUPC || barcodeOwner ? 'true' : undefined}
+								aria-describedby="prod-barcode-status"
 								bind:value={$form.barCodeUPC}
+								bind:ref={barcodeEl}
+								oninput={onBarcodeInput}
 							/>
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
 								class="h-10 shrink-0 gap-1 px-2.5 text-xs"
-								onclick={generateBarcode}
-								title="Generate unique EAN-style barcode"
+								onclick={() => (cameraOpen = true)}
+								title="Scan with the camera"
+								aria-label="Scan barcode with camera"
 							>
-								<Sparkles class="h-3.5 w-3.5 text-primary" />
-								Gen
+								<ScanBarcode class="h-4 w-4 text-primary" />
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								class="h-10 shrink-0 gap-1 px-2.5 text-xs"
+								onclick={generateBarcode}
+								title="Generate an in-store barcode (for items without a maker barcode)"
+								aria-label="Generate an in-store barcode"
+							>
+								<Sparkles class="h-4 w-4 text-primary" />
 							</Button>
 						</div>
+						<p id="prod-barcode-status" class="mt-1 min-h-4 text-xs" aria-live="polite">
+							{#if checkingBarcode}
+								<span class="text-muted-foreground">Checking…</span>
+							{:else if barcodeOwner}
+								<span class="inline-flex items-center gap-1 font-medium text-danger">
+									<CircleAlert class="h-3.5 w-3.5" /> Already used by {barcodeOwner.name}{barcodeOwner.viaUnit ? ' (selling unit)' : ''}
+								</span>
+							{:else if barcodeInfo?.checksumOk === false}
+								<span class="inline-flex items-center gap-1 text-warning">
+									<CircleAlert class="h-3.5 w-3.5" /> {barcodeInfo.symbology} check digit doesn't match. Re-scan or check the number.
+								</span>
+							{:else if barcodeInfo}
+								<span class="inline-flex items-center gap-1 text-success">
+									<CircleCheck class="h-3.5 w-3.5" /> {barcodeInfo.symbology}{barcodeInfo.checksumOk ? ' · valid' : ''}{barcodeInfo.issuer ? ` · ${barcodeInfo.issuer}` : ''} · not used by any other product
+								</span>
+							{:else}
+								<span class="text-muted-foreground">Scan with a handheld scanner, use the camera, or generate one.</span>
+							{/if}
+						</p>
 						{#if $errors.barCodeUPC}
 							<p class="mt-1 text-xs font-medium text-danger" role="alert">
 								{$errors.barCodeUPC}
@@ -600,6 +829,66 @@
 						{/if}
 					</div>
 				</div>
+
+				{#if lookingUp}
+					<div class="gl-panel gl-loading" aria-live="polite">
+						<Loader2 class="h-4 w-4 animate-spin text-primary" />
+						<span class="text-sm">Looking this barcode up in global product databases…</span>
+					</div>
+				{:else if globalInfo}
+					<div class="gl-panel" aria-live="polite">
+						{#if globalInfo.imageUrl}
+							<img src={globalInfo.imageUrl} alt="" class="gl-img" referrerpolicy="no-referrer" />
+						{:else}
+							<span class="gl-img grid place-items-center"><Globe class="h-5 w-5 text-primary" /></span>
+						{/if}
+						<div class="min-w-0 flex-1 space-y-1.5">
+							<p class="text-sm">
+								<span class="font-semibold">Found: {globalInfo.name}</span>
+								{#if globalInfo.brand}<span class="text-muted-foreground"> · {globalInfo.brand}</span>{/if}
+								{#if globalInfo.size}<span class="text-muted-foreground"> · {globalInfo.size}</span>{/if}
+							</p>
+							{#if filledFields.length}
+								<p class="text-xs text-success">Filled in {filledFields.join(', ')}. Review before saving.</p>
+							{/if}
+							{#if globalInfo.globalCategory}
+								<div class="gl-cat">
+									<span class="text-xs text-muted-foreground">Global category</span>
+									<span class="text-xs font-medium">{globalInfo.globalCategory}{#if globalInfo.globalSubCategory} › {globalInfo.globalSubCategory}{/if}</span>
+									{#if localMatch?.source === 'mapping'}
+										<span class="gl-tag gl-tag-ok">→ {localMatch.categoryName}{#if localMatch.subCategoryName} › {localMatch.subCategoryName}{/if} · saved mapping</span>
+									{:else if localMatch?.categoryId && !localMatch.createSubCategoryName}
+										<span class="gl-tag">→ {localMatch.categoryName}{#if localMatch.subCategoryName} › {localMatch.subCategoryName}{/if}</span>
+									{/if}
+								</div>
+								{#if localMatch && localMatch.source !== 'mapping' && (localMatch.createCategoryName || localMatch.createSubCategoryName)}
+									<button type="button" class="gl-create" onclick={createFromGlobal} disabled={creatingCategory}>
+										{#if creatingCategory}<Loader2 class="h-3.5 w-3.5 animate-spin" />{:else}<FolderPlus class="h-3.5 w-3.5" />{/if}
+										{#if localMatch.categoryId}
+											Create sub-category “{localMatch.createSubCategoryName}” in {localMatch.categoryName}
+										{:else}
+											Create “{localMatch.createCategoryName}{localMatch.createSubCategoryName ? ` › ${localMatch.createSubCategoryName}` : ''}”
+										{/if}
+									</button>
+								{/if}
+								{#if localMatch?.mappingId && localMatch.source !== 'mapping'}
+									<label class="flex items-center gap-2 text-xs text-muted-foreground">
+										<input type="checkbox" bind:checked={rememberMapping} class="rounded border-border" />
+										Remember my category choice for future scans in “{globalInfo.globalSubCategory || globalInfo.globalCategory}”
+									</label>
+								{/if}
+							{/if}
+							<p class="flex flex-wrap gap-x-2 text-[0.6875rem] text-muted-foreground">
+								Source:
+								{#each globalInfo.sources as src (src.name)}
+									<a href={src.url} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 hover:text-primary">{src.name}<ExternalLink class="h-2.5 w-2.5" /></a>
+								{/each}
+							</p>
+						</div>
+					</div>
+				{:else if lookupNote}
+					<p class="gl-note">{lookupNote}</p>
+				{/if}
 
 				<div>
 					<label for="prod-name" class="field-label">
@@ -616,6 +905,19 @@
 					/>
 					{#if $errors.name}
 						<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.name}</p>
+					{/if}
+				</div>
+
+				<div class="flex items-end gap-3">
+					<div class="min-w-0 flex-1">
+						<label for="prod-brand" class="field-label">Brand</label>
+						<Input id="prod-brand" name="brand" class={inputClass} placeholder="e.g. Vaseline" bind:value={$form.brand} />
+					</div>
+					{#if $form.imageUrls}
+						<div class="flex shrink-0 items-center gap-2">
+							<img src={$form.imageUrls} alt="Product" class="h-10 w-10 rounded-md border border-border object-contain bg-white" referrerpolicy="no-referrer" />
+							<button type="button" class="text-xs text-muted-foreground hover:text-danger" onclick={() => ($form.imageUrls = '')}>Remove image</button>
+						</div>
 					{/if}
 				</div>
 
@@ -638,7 +940,7 @@
 
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<div>
-						<label class="field-label">Category</label>
+						<label class="field-label">Category <span class="text-danger" aria-hidden="true">*</span></label>
 						<Select
 							bind:value={$form.categoryId}
 							options={categoryOptions}
@@ -649,6 +951,9 @@
 								loadSubCategories(Number(val));
 							}}
 						/>
+						{#if $errors.categoryId}
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.categoryId}</p>
+						{/if}
 					</div>
 
 					<div>
@@ -676,23 +981,29 @@
 					</div>
 
 					<div>
-						<label class="field-label">Supplier</label>
+						<label class="field-label">Supplier <span class="text-danger" aria-hidden="true">*</span></label>
 						<Select
 							bind:value={$form.supplierId}
 							options={supplierOptions}
 							placeholder={$t('catalog.products.form.select_supplier')}
 							style="h-10"
 						/>
+						{#if $errors.supplierId}
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.supplierId}</p>
+						{/if}
 					</div>
 
 					<div>
-						<label class="field-label">Default Location</label>
+						<label class="field-label">Default Location <span class="text-danger" aria-hidden="true">*</span></label>
 						<Select
 							bind:value={$form.locationId}
 							options={locationOptions}
 							placeholder={$t('catalog.products.form.default_location')}
 							style="h-10"
 						/>
+						{#if $errors.locationId}
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.locationId}</p>
+						{/if}
 					</div>
 				</div>
 
@@ -1184,3 +1495,73 @@
 		</div>
 	{/snippet}
 </FormDrawer>
+
+<CameraScanner
+	bind:open={cameraOpen}
+	title="Scan product barcode"
+	onscan={(code) => applyScannedBarcode(code)}
+/>
+
+<style>
+	.gl-panel {
+		display: flex;
+		gap: 0.875rem;
+		padding: 0.875rem 1rem;
+		border-radius: var(--radius-lg);
+		background: hsl(var(--primary) / 0.05);
+		box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.2);
+	}
+	.gl-loading {
+		align-items: center;
+		gap: 0.625rem;
+	}
+	.gl-img {
+		width: 3.5rem;
+		height: 3.5rem;
+		flex: none;
+		border-radius: var(--radius-md);
+		object-fit: contain;
+		background: white;
+		box-shadow: inset 0 0 0 1px hsl(var(--border));
+	}
+	.gl-cat {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.375rem 0.625rem;
+	}
+	.gl-tag {
+		padding: 0.0625rem 0.5rem;
+		border-radius: 999px;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.1);
+	}
+	.gl-tag-ok {
+		color: hsl(var(--success));
+		background: hsl(var(--success) / 0.12);
+	}
+	.gl-create {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		height: 1.875rem;
+		padding: 0 0.75rem;
+		border-radius: var(--radius-md);
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: hsl(var(--primary-foreground));
+		background: hsl(var(--primary));
+	}
+	.gl-create:disabled {
+		opacity: 0.6;
+	}
+	.gl-note {
+		padding: 0.5rem 0.75rem;
+		border-radius: var(--radius-md);
+		font-size: 0.75rem;
+		color: hsl(var(--muted-foreground));
+		background: hsl(var(--muted) / 0.5);
+	}
+</style>

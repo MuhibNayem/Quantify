@@ -29,7 +29,7 @@ import type {
 import { formatCurrency, formatDateTime, formatPercent } from '$lib/utils';
 import { t } from '$lib/i18n';
 
-export type CatalogTab = 'products' | 'categories' | 'sub-categories' | 'suppliers' | 'locations';
+export type CatalogTab = 'products' | 'categories' | 'sub-categories' | 'suppliers' | 'locations' | 'mappings';
 
 type StockSnapshot = Awaited<ReturnType<typeof productsApi.stock>>;
 

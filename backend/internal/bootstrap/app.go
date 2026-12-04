@@ -233,6 +233,10 @@ func NewApp(cfg *config.Config) *App {
 	c.SearchHandler = handlers.NewSearchHandler(c.SearchSvc)
 	c.DashboardHandler = handlers.NewDashboardHandler(c.Dashboard)
 	c.SettingsHandler = handlers.NewSettingsHandler(c.SettingsSvc)
+	c.CatalogLookup = handlers.NewCatalogLookupHandler(c.DB, services.NewProductLookup(), c.SettingsSvc)
+	c.PeriodicReportSvc = services.NewPeriodicReportService(c.DB, c.SettingsSvc, c.Notifications, cfg)
+	c.PeriodicReports = handlers.NewPeriodicReportHandler(c.DB, c.PeriodicReportSvc)
+	c.AIConfigHandler = handlers.NewAIConfigHandler(services.NewAIConfigService(c.SettingsSvc), cfg.AIServiceURL, cfg.AIServiceKey)
 	c.RoleHandler = handlers.NewRoleHandler(c.Role).WithRoleSync(c.RoleSync)
 	c.Return = handlers.NewReturnHandler(c.DB, cfg, c.SettingsSvc, c.Hub, c.Notifications, c.Reporting)
 	c.Promotion = handlers.NewPromotionHandler(c.DB)
@@ -256,6 +260,11 @@ func NewApp(cfg *config.Config) *App {
 		handlers.CheckAndTriggerAlerts()
 	})
 
+	// Scheduled sales & purchase reports: checks every 10 minutes whether the
+	// configured daily / weekly / monthly report is due.
+	scheduler.AddFunc("@every 10m", func() {
+		c.PeriodicReportSvc.RunIfDue()
+	})
 	scheduler.AddFunc("@daily", func() {
 		logrus.Info("Running daily sales summary generation...")
 		reportingService.GenerateDailySalesSummary()

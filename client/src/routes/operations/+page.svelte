@@ -764,6 +764,8 @@
 		<BatchExplorer
 			{locations}
 			{initialExpiry}
+			focusProductId={Number($page.url.searchParams.get('productId')) || 0}
+			focusBatchId={Number($page.url.searchParams.get('batchId')) || 0}
 			{canWriteProducts}
 			{canWriteInventory}
 			onNavigate={(task, params) => navigateTask(task, params)}

@@ -151,7 +151,7 @@ func (s *SalesService) allocateStock(
 	customerID *uint,
 	userID uint,
 ) (decimal.Decimal, decimal.Decimal, error) {
-	avail, cost, _, err := s.allocateStockWithPolicy(tx, product, batches, locationID, quantity, customerID, userID, false, "", "")
+	avail, cost, _, err := s.allocateStockWithPolicy(tx, product, batches, locationID, quantity, customerID, userID, false, "", "", nil)
 	return avail, cost, err
 }
 
@@ -173,6 +173,8 @@ func (s *SalesService) allocateStockWithPolicy(
 	allowOfflineOversell bool,
 	offlineTerminalID string,
 	offlineOrderRef string,
+	// taken, when non-nil, receives one record per batch drawn from.
+	taken *[]domain.OrderItemBatch,
 ) (decimal.Decimal, decimal.Decimal, decimal.Decimal, error) {
 	availableStock := decimal.Zero
 	for _, b := range batches {
@@ -210,7 +212,18 @@ func (s *SalesService) allocateStockWithPolicy(
 		if consumed.GreaterThan(qtyToReduce) {
 			consumed = qtyToReduce
 		}
-		cost = cost.Add(ConsumeBatchCost(batch, batchQty, consumed, fallbackCost))
+		batchCost := ConsumeBatchCost(batch, batchQty, consumed, fallbackCost)
+		cost = cost.Add(batchCost)
+		if taken != nil && consumed.IsPositive() {
+			*taken = append(*taken, domain.OrderItemBatch{
+				ProductID:   product.ID,
+				BatchID:     batch.ID,
+				BatchNumber: batch.BatchNumber,
+				Quantity:    consumed.InexactFloat64(),
+				UnitCost:    units.RoundPrice(batchCost.Div(consumed)).InexactFloat64(),
+				ExpiryDate:  batch.ExpiryDate,
+			})
+		}
 
 		if batchQty.GreaterThanOrEqual(qtyToReduce) {
 			batch.Quantity = units.SubQtyDec(batchQty, qtyToReduce).InexactFloat64()

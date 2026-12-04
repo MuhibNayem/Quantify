@@ -509,9 +509,10 @@ func (s *SalesService) processItems(
 			batches = allForProd
 		}
 
+		var takenBatches []domain.OrderItemBatch
 		availDec, lineCostDec, shortfallDec, err := s.allocateStockWithPolicy(
 			tx, product, batches, deductionLocationID, baseQtyDec, req.CustomerID, userID,
-			allowOfflineOversell, req.OfflineTerminalID, req.OfflineOrderRef,
+			allowOfflineOversell, req.OfflineTerminalID, req.OfflineOrderRef, &takenBatches,
 		)
 		if err != nil {
 			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
@@ -648,6 +649,7 @@ func (s *SalesService) processItems(
 			OverrideReason:   overrideReason,
 			OverrideBy:       overrideBy,
 			ApprovedBy:       approvedBy,
+			Batches:          takenBatches,
 		})
 	}
 
@@ -1075,6 +1077,9 @@ func (s *SalesService) createOrderAndTransaction(
 	if err := tx.Create(&orderItems).Error; err != nil {
 		return nil, fmt.Errorf("failed to create order items: %w", err)
 	}
+	if err := saveOrderItemBatches(tx, orderItems); err != nil {
+		return nil, err
+	}
 	order.OrderItems = orderItems
 
 	if len(tenders.Legs) > 0 && tx.Migrator().HasTable(&domain.OrderPayment{}) {
@@ -1391,4 +1396,22 @@ func (s *SalesService) emitDiscountAuditIfSignificant(
 		Timestamp: time.Now(),
 	}
 	_ = repository.WriteAudit(tx.Statement.Context, tx, entry)
+}
+
+// saveOrderItemBatches records which batches each sold line came from.
+func saveOrderItemBatches(tx *gorm.DB, items []domain.OrderItem) error {
+	var rows []domain.OrderItemBatch
+	for _, it := range items {
+		for _, b := range it.Batches {
+			b.OrderItemID = it.ID
+			rows = append(rows, b)
+		}
+	}
+	if len(rows) == 0 || !tx.Migrator().HasTable(&domain.OrderItemBatch{}) {
+		return nil
+	}
+	if err := tx.Create(&rows).Error; err != nil {
+		return fmt.Errorf("failed to record sold batches: %w", err)
+	}
+	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -33,10 +34,24 @@ var (
 
 // AlertTriggeredPayload defines the payload for alert triggered events.
 type AlertTriggeredPayload struct {
+	AlertID   uint   `json:"alertId"`
 	ProductID uint   `json:"productId"`
+	SKU       string `json:"sku,omitempty"`
+	BatchID   *uint  `json:"batchId,omitempty"`
 	Type      string `json:"type"`
 	Message   string `json:"message"`
-	Route     string `json:"route"`
+	// Route opens the product with this alert's context and actions.
+	Route string `json:"route"`
+}
+
+// alertRoute is where a notification about an alert should take the user:
+// the product page, which shows the alert and the right next action.
+func alertRoute(alertID uint, productID uint, sku string) string {
+	key := fmt.Sprint(productID)
+	if sku != "" {
+		key = url.PathEscape(sku)
+	}
+	return fmt.Sprintf("/products/%s?alert=%d", key, alertID)
 }
 
 // PutProductAlertSettings godoc
@@ -431,11 +446,16 @@ func triggerAlert(db *gorm.DB, productID uint, alertType, message string, batchI
 		return
 	}
 
+	var sku string
+	db.Model(&domain.Product{}).Where("id = ?", productID).Pluck("sku", &sku)
 	payload := AlertTriggeredPayload{
+		AlertID:   alert.ID,
 		ProductID: productID,
+		SKU:       sku,
+		BatchID:   batchID,
 		Type:      alertType,
 		Message:   message,
-		Route:     fmt.Sprintf("/products/%d", productID),
+		Route:     alertRoute(alert.ID, productID, sku),
 	}
 	if err := message_broker.Publish(context.Background(), message_broker.ExchangeName, message_broker.RoutingAlertTriggered, payload); err != nil {
 		logrus.Errorf("Failed to publish alert triggered event: %v", err)

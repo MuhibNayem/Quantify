@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"gorm.io/gorm"
 	"inventory/backend/internal/domain"
 	"math"
 	"strconv"
@@ -179,7 +180,7 @@ func (r *reportsRepository) GetTaxLiabilityReport(startDate, endDate time.Time) 
 func (r *reportsRepository) GetCashDrawerReconciliationReport(startDate, endDate time.Time) ([]domain.CashDrawerSession, error) {
 	var sessions []domain.CashDrawerSession
 
-	err := r.DB.Preload("User").Preload("Location").
+	err := r.DB.Preload("User", reportUserColumns).Preload("Location").
 		Where("start_time BETWEEN ? AND ?", startDate, endDate).
 		Order("start_time DESC").
 		Find(&sessions).Error
@@ -192,7 +193,7 @@ func (r *reportsRepository) GetVoidDiscountAuditReport(startDate, endDate time.T
 
 	err := r.DB.Where("action IN (?)", []string{"VOID", "DISCOUNT", "MANUAL_DISCOUNT"}).
 		Where("timestamp BETWEEN ? AND ?", startDate, endDate).
-		Preload("User").
+		Preload("User", reportUserColumns).
 		Order("timestamp DESC").
 		Find(&logs).Error
 
@@ -208,4 +209,10 @@ func (r *reportsRepository) GetPOAnalysisReport(startDate, endDate time.Time) ([
 		Find(&pos).Error
 
 	return pos, err
+}
+
+// reportUserColumns limits embedded users in report rows to display fields,
+// so reports don't carry identity-provider IDs, emails or role internals.
+func reportUserColumns(db *gorm.DB) *gorm.DB {
+	return db.Select("id", "username", "first_name", "last_name")
 }

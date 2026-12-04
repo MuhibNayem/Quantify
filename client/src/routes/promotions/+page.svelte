@@ -292,6 +292,21 @@
 		isDialogOpen = true;
 	}
 
+	// Deep link `/promotions?new=1&productId=<id>` (e.g. from an overstock or
+	// expiry alert): open a new campaign already targeting that product.
+	let handledPromoParam = '';
+	$effect(() => {
+		const q = $page.url.searchParams;
+		const pid = q.get('productId') || '';
+		if (q.get('new') === '1' && /^\d+$/.test(pid) && pid !== handledPromoParam) {
+			handledPromoParam = pid;
+			openCreate();
+			$form.targetType = 'PRODUCT';
+			productPick = pid;
+			$form.productId = Number(pid);
+		}
+	});
+
 	function openEdit(p: Promotion) {
 		editingId = p.ID;
 		void loadSubCategories(p.CategoryID ?? null);

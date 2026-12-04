@@ -73,6 +73,9 @@ type OrderItem struct {
 	LineCost     *decimal.Decimal `gorm:"type:numeric(19,4)" json:"LineCost,omitempty"`
 	ReturnedCost decimal.Decimal  `gorm:"type:numeric(19,4);not null;default:0" json:"ReturnedCost"`
 	UnitPrice    float64          `gorm:"not null"`
+	// Batches this line was drawn from. Filled by checkout and saved to
+	// order_item_batches right after the line (not auto-saved by GORM).
+	Batches []OrderItemBatch `gorm:"-" json:"Batches,omitempty"`
 	TotalPrice   float64 `gorm:"not null"`
 	// CatalogUnitPrice is the untiered catalog price at sale time. PriceSource
 	// records which commercial rule produced UnitPrice for audit/replay.

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { codeVariants, parseScan } from '$lib/scanner/codes';
 	import { t } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { browser } from '$app/environment';
@@ -528,11 +529,13 @@
 		}, 120);
 	}
 
-	async function findProductByCode(code: string) {
+	async function findProductByCode(rawCode: string) {
+		const code = parseScan(rawCode).code;
 		const lower = code.toLowerCase();
+		const variants = new Set(codeVariants(code));
 		const exactLocal = products.find(
 			(p) =>
-				(p.BarcodeUPC && p.BarcodeUPC.toLowerCase() === lower) ||
+				(p.BarcodeUPC && variants.has(p.BarcodeUPC.toLowerCase())) ||
 				(p.SKU && p.SKU.toLowerCase() === lower)
 		);
 		if (exactLocal) return { product: exactLocal, unit: null };

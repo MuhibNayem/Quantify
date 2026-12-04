@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { alertActions, alertHref } from '$lib/alerts/links';
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -8,8 +9,6 @@
 	import { optimistic } from '$lib/optimistic';
 	import type { Alert, Product, ProductAlertRule, Role } from '$lib/types';
 	import { auth } from '$lib/stores/auth';
-	import DetailsModal from '$lib/components/DetailsModal.svelte';
-	import type { DetailBuilderContext, DetailSection } from '$lib/components/DetailsModal.svelte';
 	import WorkspaceHeader from '$lib/components/layout/WorkspaceHeader.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
@@ -74,28 +73,28 @@
 			meaning: 'Nothing left to sell. Customers will be turned away.',
 			icon: PackageX,
 			tone: 'danger',
-			action: { label: 'Reorder now', href: () => '/purchase-orders' }
+			action: { label: 'Reorder now', href: (a) => (a ? alertActions(a)[0].href : '/purchase-orders') }
 		},
 		LOW_STOCK: {
 			label: 'Running low',
 			meaning: 'Stock has dropped to the low-stock level you set.',
 			icon: TrendingDown,
 			tone: 'warning',
-			action: { label: 'Reorder', href: () => '/purchase-orders' }
+			action: { label: 'Reorder', href: (a) => (a ? alertActions(a)[0].href : '/purchase-orders') }
 		},
 		EXPIRY_ALERT: {
 			label: 'Expiring soon',
 			meaning: 'A batch expires within your warning window.',
 			icon: CalendarClock,
 			tone: 'warning',
-			action: { label: 'View batches', href: () => '/operations?task=batches' }
+			action: { label: 'Open batch', href: (a) => (a ? alertActions(a)[0].href : '/operations?task=batches') }
 		},
 		OVERSTOCK: {
 			label: 'Too much stock',
 			meaning: 'Stock is above your overstock level, tying up cash on the shelf.',
 			icon: TrendingUp,
 			tone: 'info',
-			action: { label: 'Run a promotion', href: () => '/promotions?view=campaigns' }
+			action: { label: 'Run a promotion', href: (a) => (a ? alertActions(a)[0].href : '/promotions') }
 		}
 	};
 	const infoFor = (type: string) => TYPE_INFO[type as AlertType] ?? TYPE_INFO.LOW_STOCK;
@@ -165,43 +164,6 @@
 		}
 	}
 
-	// Detail modal
-	let detailOpen = $state(false);
-	let detailId = $state<number | null>(null);
-	let detailSubtitle = $state<string | null>(null);
-	const fmtDateTime = (v?: string | null) =>
-		v ? new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
-	const buildAlertSections = ({ data }: DetailBuilderContext): DetailSection[] => {
-		const alert = data as unknown as Alert;
-		const info = infoFor(alert.Type);
-		return [
-			{
-				type: 'summary',
-				cards: [
-					{ title: 'What happened', value: info.label, hint: info.meaning, icon: AlertTriangle, accent: 'amber' },
-					{
-						title: 'Status',
-						value: alert.Status === 'ACTIVE' ? 'Open' : 'Resolved',
-						hint: alert.Status === 'RESOLVED' ? `Resolved ${fmtDateTime(alert.UpdatedAt)}` : 'Needs attention',
-						icon: Activity,
-						accent: alert.Status === 'RESOLVED' ? 'emerald' : 'rose'
-					},
-					{ title: 'Raised', value: fmtDateTime(alert.TriggeredAt), hint: `Alert #${alert.ID}`, icon: CalendarClock, accent: 'slate' }
-				]
-			},
-			{
-				type: 'description',
-				title: 'Details',
-				items: [
-					{ label: 'Product', value: alert.Product?.Name ?? `Product #${alert.ProductID}`, icon: Package },
-					{ label: 'Message', value: alert.Message },
-					{ label: 'Batch', value: alert.Batch?.BatchNumber ?? '—' },
-					{ label: 'Batch quantity', value: alert.Batch ? `${alert.Batch.Quantity}` : '—' },
-					{ label: 'Batch expiry', value: alert.Batch?.ExpiryDate ? fmtDateTime(alert.Batch.ExpiryDate) : '—' }
-				]
-			}
-		];
-	};
 
 	// ── Stock thresholds (rules) ─────────────────────────────────────────
 	let rules = $state<ProductAlertRule[]>([]);
@@ -497,11 +459,7 @@
 			exportFilename="stock-alerts"
 			itemLabel="alerts"
 			onRefresh={loadAlerts}
-			onRowClick={(a) => {
-				detailId = a.ID;
-				detailSubtitle = a.Product?.Name ?? `Alert #${a.ID}`;
-				detailOpen = true;
-			}}
+			onRowClick={(a) => goto(alertHref(a))}
 		>
 			{#snippet toolbarLeft()}
 				<label class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -535,7 +493,9 @@
 						</div>
 					</div>
 				{:else if column.key === 'product'}
-					<span class="font-medium text-foreground">{alert.Product?.Name ?? `Product #${alert.ProductID}`}</span>
+					<a href={alertHref(alert)} class="font-medium text-foreground hover:text-primary hover:underline" onclick={(e) => e.stopPropagation()}>
+						{alert.Product?.Name ?? `Product #${alert.ProductID}`}
+					</a>
 				{:else if column.key === 'when'}
 					<span class="text-sm text-muted-foreground"><TimeAgo date={alert.TriggeredAt} /></span>
 				{:else if column.key === 'status'}
@@ -790,14 +750,6 @@
 	{/if}
 </div>
 
-<DetailsModal
-	bind:open={detailOpen}
-	resourceId={detailId}
-	endpoint="/alerts"
-	title="Alert details"
-	subtitle={detailSubtitle}
-	buildSections={buildAlertSections}
-/>
 
 <style>
 	.type-icon {

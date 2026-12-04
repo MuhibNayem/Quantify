@@ -8,6 +8,7 @@
 	import SubCategoriesTab from './SubCategoriesTab.svelte';
 	import SuppliersTab from './SuppliersTab.svelte';
 	import LocationsTab from './LocationsTab.svelte';
+	import CategoryMappingsTab from './CategoryMappingsTab.svelte';
 	import { getDetailConfig, type CatalogTab, type DetailConfig } from '$lib/catalog/detailSections';
 	import { PlusCircle, RefreshCcw, Zap } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
@@ -15,7 +16,9 @@
 	import { goto } from '$app/navigation';
 	import { t } from '$lib/i18n';
 
-	let activeTab = $state<CatalogTab>('products');
+	const TABS: CatalogTab[] = ['products', 'categories', 'sub-categories', 'suppliers', 'locations', 'mappings'];
+	const initialTab = (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null) as CatalogTab | null;
+	let activeTab = $state<CatalogTab>(initialTab && TABS.includes(initialTab) ? initialTab : 'products');
 	let refreshToken = $state(0);
 
 	function syncCatalog() {
@@ -102,7 +105,8 @@
 			{ value: 'categories', label: $t('catalog.tabs.categories') },
 			{ value: 'sub-categories', label: $t('catalog.tabs.sub_categories') },
 			{ value: 'suppliers', label: $t('catalog.tabs.suppliers') },
-			{ value: 'locations', label: $t('catalog.tabs.locations') }
+			{ value: 'locations', label: $t('catalog.tabs.locations') },
+			...(auth.hasPermission('categories.read') ? [{ value: 'mappings', label: 'Barcode categories' }] : [])
 		]}
 		class={tabsClass}
 	/>
@@ -123,6 +127,8 @@
 				<SuppliersTab {refreshToken} onViewDetails={viewDetails} />
 			{:else if activeTab === 'locations'}
 				<LocationsTab {refreshToken} onViewDetails={viewDetails} />
+			{:else if activeTab === 'mappings'}
+				<CategoryMappingsTab {refreshToken} />
 			{/if}
 		{/key}
 	</section>

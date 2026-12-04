@@ -1,3 +1,4 @@
+import { codeVariants } from '$lib/scanner/codes';
 import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import type { ProductUnit, Promotion, UserSummary } from '$lib/types';
@@ -334,9 +335,11 @@ export async function findCachedProductByCode(
 			req.onsuccess = () => resolve((req.result as CachedPosProduct[]) ?? []);
 			req.onerror = () => resolve([]);
 		});
+		// Match every equivalent form (UPC-A/EAN-13/GTIN-14, UPC-E).
+		const variants = new Set(codeVariants(needle));
 		const direct = products.find(
 			(p) =>
-				(p.BarcodeUPC && p.BarcodeUPC.toLowerCase() === needle) ||
+				(p.BarcodeUPC && variants.has(p.BarcodeUPC.toLowerCase())) ||
 				(p.SKU && p.SKU.toLowerCase() === needle)
 		);
 		if (direct) return { product: direct, unit: null };
@@ -352,7 +355,7 @@ export async function findCachedProductByCode(
 		);
 		for (const row of unitRows) {
 			const matchedUnit = row.units.find(
-				(u) => u.Barcode && u.Barcode.toLowerCase() === needle
+				(u) => u.Barcode && variants.has(u.Barcode.toLowerCase())
 			);
 			if (matchedUnit) {
 				const prod = products.find((p) => p.ID === row.productId);

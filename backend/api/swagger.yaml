@@ -454,6 +454,39 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.CategoryMapping:
+    properties:
+      Category:
+        $ref: '#/definitions/inventory_backend_internal_domain.Category'
+      CategoryID:
+        type: integer
+      ExampleProduct:
+        type: string
+      GlobalCategory:
+        type: string
+      GlobalKey:
+        type: string
+      GlobalPath:
+        type: string
+      GlobalSub:
+        type: string
+      LastSeenAt:
+        type: string
+      SeenCount:
+        type: integer
+      SubCategory:
+        $ref: '#/definitions/inventory_backend_internal_domain.SubCategory'
+      SubCategoryID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.DemandForecast:
     properties:
       confidenceScore:
@@ -602,14 +635,22 @@ definitions:
       ManualDiscountValue:
         description: the entered value (% or amount)
         type: number
+      OfflineOrderRef:
+        type: string
+      OfflineTerminalID:
+        type: string
       Payments:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.OrderPayment'
         type: array
+      ReconciliationNotes:
+        type: string
       Returns:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.Return'
         type: array
+      StockOversold:
+        type: boolean
       createdAt:
         type: string
       customer:
@@ -662,6 +703,13 @@ definitions:
       BaseQuantity:
         description: quantity deducted in base stock units
         type: number
+      Batches:
+        description: |-
+          Batches this line was drawn from. Filled by checkout and saved to
+          order_item_batches right after the line (not auto-saved by GORM).
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.OrderItemBatch'
+        type: array
       CatalogUnitPrice:
         description: |-
           CatalogUnitPrice is the untiered catalog price at sale time. PriceSource
@@ -734,6 +782,32 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.OrderItemBatch:
+    properties:
+      BatchID:
+        type: integer
+      BatchNumber:
+        type: string
+      ExpiryDate:
+        type: string
+      OrderItemID:
+        type: integer
+      ProductID:
+        type: integer
+      Quantity:
+        description: base units taken from the batch
+        type: number
+      UnitCost:
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.OrderPayment:
     properties:
       Amount:
@@ -798,6 +872,32 @@ definitions:
         type: number
       PaymentID:
         type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.PeriodicReport:
+    properties:
+      DeliveredVia:
+        type: string
+      Frequency:
+        type: string
+      Label:
+        type: string
+      PeriodEnd:
+        type: string
+      PeriodStart:
+        type: string
+      SentAt:
+        type: string
+      Trigger:
+        description: schedule | manual
+        type: string
       createdAt:
         type: string
       deletedAt:
@@ -932,6 +1032,9 @@ definitions:
       Barcode:
         description: unit-specific barcode (a coil ≠ a foot)
         type: string
+      Derived:
+        description: true for auto-converted same-dimension physical units
+        type: boolean
       Factor:
         description: 1 of this unit = Factor base-stock-units
         type: number
@@ -1849,7 +1952,6 @@ definitions:
       reference:
         type: string
     required:
-    - amount
     - method
     type: object
   inventory_backend_internal_requests.CheckoutRequest:
@@ -1874,6 +1976,18 @@ definitions:
       manualDiscountValue:
         minimum: 0
         type: number
+      offlineOccurredAt:
+        type: string
+      offlineOrderRef:
+        maxLength: 80
+        type: string
+      offlineReplay:
+        description: Offline POS reconciliation metadata (populated on offline-queued
+          replays).
+        type: boolean
+      offlineTerminalId:
+        maxLength: 64
+        type: string
       paymentMethod:
         description: '"credit" = unpaid delivery (accounts receivable)'
         enum:
@@ -2257,6 +2371,8 @@ definitions:
         - STOCK_IN
         - STOCK_OUT
         type: string
+      unitId:
+        type: integer
     required:
     - quantity
     - reasonCode
@@ -2276,6 +2392,12 @@ definitions:
         type: string
       quantity:
         type: number
+      unitCost:
+        description: optional cost per entered unit (defaults to ProductUnit.PurchasePrice
+          or Product.PurchasePrice * factor)
+        type: number
+      unitId:
+        type: integer
     required:
     - batchNumber
     - quantity
@@ -2289,6 +2411,8 @@ definitions:
       quantity:
         type: number
       sourceLocationId:
+        type: integer
+      unitId:
         type: integer
     required:
     - destLocationId
@@ -2941,6 +3065,31 @@ paths:
       summary: Exchange an OIDC authorization code with PKCE for an app session
       tags:
       - auth
+  /barcode/catalog-lookup:
+    get:
+      description: 'For a barcode not in the catalog: name, brand, size, image and
+        global category from public product databases (only the barcode is sent),
+        plus the matching local category / sub-category (saved mapping, suggestion,
+        or names to create).'
+      parameters:
+      - description: GTIN / EAN / UPC
+        in: query
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Identify a barcode from global product databases
+      tags:
+      - barcode
   /barcode/generate:
     get:
       consumes:
@@ -3269,6 +3418,78 @@ paths:
       summary: Download product import template
       tags:
       - bulk
+  /catalog/category-mappings:
+    get:
+      description: Global categories seen by barcode scans and the local category
+        / sub-category each is mapped to. status=unmapped lists only those still to
+        map.
+      parameters:
+      - description: all | unmapped | mapped
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.CategoryMapping'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Global category mappings
+      tags:
+      - categories
+  /catalog/category-mappings/{id}:
+    delete:
+      description: Removes the mapping; the global category reappears as unmapped
+        the next time it is scanned.
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+      security:
+      - BearerAuth: []
+      summary: Forget a category mapping
+      tags:
+      - categories
+    put:
+      consumes:
+      - application/json
+      description: Map to existing records by ID, or give names to create (or reuse)
+        the category and sub-category in one step. Future scans with this global category
+        fill them in automatically.
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: categoryId/subCategoryId or categoryName/subCategoryName
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.CategoryMapping'
+      security:
+      - BearerAuth: []
+      summary: Map a global category to a local category / sub-category
+      tags:
+      - categories
   /categories:
     get:
       consumes:
@@ -6445,6 +6666,84 @@ paths:
       summary: Download report file
       tags:
       - reports
+  /reports/drill/orders:
+    get:
+      description: Lists the orders that make up a report number, using the same rules
+        as the reports (completed and pending orders in the period). Optional filters
+        narrow it to a day, weekday/hour, payment method, product, product pair, category,
+        cashier, customer, or taxed orders.
+      parameters:
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for day/hour filters
+        in: query
+        name: timezone
+        type: string
+      - description: YYYY-MM-DD in the timezone
+        in: query
+        name: day
+        type: string
+      - description: Weekday 0=Sunday (with hour)
+        in: query
+        name: dow
+        type: integer
+      - description: Hour 0-23 (with dow)
+        in: query
+        name: hour
+        type: integer
+      - description: Payment method
+        in: query
+        name: paymentMethod
+        type: string
+      - description: Product ID
+        in: query
+        name: productId
+        type: integer
+      - description: Second product (bought together)
+        in: query
+        name: withProductId
+        type: integer
+      - description: Category ID
+        in: query
+        name: categoryId
+        type: integer
+      - description: Cashier user ID
+        in: query
+        name: userId
+        type: integer
+      - description: Customer user ID
+        in: query
+        name: customerId
+        type: integer
+      - description: Only orders linked to a customer profile
+        in: query
+        name: hasCustomer
+        type: boolean
+      - description: Only orders with tax
+        in: query
+        name: taxed
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Orders behind an analytics figure
+      tags:
+      - reports
   /reports/employee-sales:
     get:
       description: Sales totals by user.
@@ -6594,6 +6893,105 @@ paths:
       summary: Get report job status
       tags:
       - reports
+  /reports/overview:
+    get:
+      description: Revenue, profit, orders and customers for a period compared with
+        the previous period of equal length, a daily series in the business timezone,
+        top products by revenue, and the payment mix.
+      parameters:
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for daily buckets (default UTC)
+        in: query
+        name: timezone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Sales overview
+      tags:
+      - reports
+  /reports/periodic:
+    get:
+      description: Daily / weekly / monthly sales & purchase reports that have been
+        generated, newest first.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.PeriodicReport'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Scheduled report history
+      tags:
+      - reports
+  /reports/periodic/{id}:
+    get:
+      description: 'The report exactly as it was generated: sales, purchases, comparisons,
+        top products, payments and stock status.'
+      parameters:
+      - description: Report ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: One scheduled report
+      tags:
+      - reports
+  /reports/periodic/send-now:
+    post:
+      consumes:
+      - application/json
+      description: Builds the report for the last completed day / week / month and
+        delivers it through the configured channels (in-app, email).
+      parameters:
+      - description: 'frequency: daily | weekly | monthly (defaults to the configured
+          one)'
+        in: body
+        name: body
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.PeriodicReport'
+      security:
+      - BearerAuth: []
+      summary: Generate and send a report now
+      tags:
+      - reports
   /reports/product-performance:
     get:
       description: Detailed metrics for agent reasoning (profit, stock, days of coverage).
@@ -6628,6 +7026,44 @@ paths:
       security:
       - BearerAuth: []
       summary: Get product performance analytics
+      tags:
+      - reports
+  /reports/products/{productId}/performance:
+    get:
+      description: 'For the period: totals, sales broken down by the stock batch they
+        came from (buy cost vs selling price), the selling prices used, a daily series,
+        every sale line, and stock received.'
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for the daily series
+        in: query
+        name: timezone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Sales performance of one product
       tags:
       - reports
   /reports/profit-margin:
@@ -7267,13 +7703,22 @@ paths:
     get:
       consumes:
       - application/json
-      description: Searches across products, users, suppliers, and categories.
+      description: Searches across products, customers, orders, purchase orders, suppliers,
+        categories, batches, price books, promotions, locations, and staff.
       parameters:
       - description: Search query
         in: query
         name: q
         required: true
         type: string
+      - description: Comma-separated entity types (product,customer,order,purchase_order,supplier,category,batch,price_book,promotion,location,user)
+        in: query
+        name: types
+        type: string
+      - description: Max results (default 45, max 80)
+        in: query
+        name: limit
+        type: integer
       produces:
       - application/json
       responses:
@@ -7356,6 +7801,144 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a setting
+      tags:
+      - settings
+  /settings/ai:
+    get:
+      description: Returns AI provider settings (API keys are never returned), available
+        provider presets, and the AI service's live status.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get AI configuration
+      tags:
+      - settings
+    put:
+      consumes:
+      - application/json
+      description: Saves AI providers, feature switches and (write-only) API keys.
+        Keys are encrypted at rest.
+      parameters:
+      - description: AI configuration
+        in: body
+        name: config
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update AI configuration
+      tags:
+      - settings
+  /settings/ai/check:
+    post:
+      description: Asks the AI service to send a tiny prompt through the configured
+        primary/fallback route.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Live AI check
+      tags:
+      - settings
+  /settings/ai/models:
+    post:
+      consumes:
+      - application/json
+      description: Reads the model list from an OpenAI-compatible /models endpoint
+        (works for local Ollama and LM Studio too).
+      parameters:
+      - description: Provider and optional API key
+        in: body
+        name: probe
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List a provider's models
+      tags:
+      - settings
+  /settings/ai/runtime:
+    get:
+      description: Decrypted provider configuration for the AI service. Only the AIService
+        identity may call this.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: AI service runtime configuration
+      tags:
+      - settings
+  /settings/ai/test:
+    post:
+      consumes:
+      - application/json
+      description: Sends a tiny prompt to the provider and reports latency and the
+        reply. Uses the stored key when apiKey is empty.
+      parameters:
+      - description: Provider and optional API key
+        in: body
+        name: probe
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Test an AI provider
       tags:
       - settings
   /settings/configurations:

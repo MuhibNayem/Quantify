@@ -575,6 +575,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/barcode/catalog-lookup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For a barcode not in the catalog: name, brand, size, image and global category from public product databases (only the barcode is sent), plus the matching local category / sub-category (saved mapping, suggestion, or names to create).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "barcode"
+                ],
+                "summary": "Identify a barcode from global product databases",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "GTIN / EAN / UPC",
+                        "name": "code",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/barcode/generate": {
             "get": {
                 "security": [
@@ -1073,6 +1108,114 @@ const docTemplate = `{
                         "schema": {
                             "type": "file"
                         }
+                    }
+                }
+            }
+        },
+        "/catalog/category-mappings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Global categories seen by barcode scans and the local category / sub-category each is mapped to. status=unmapped lists only those still to map.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "categories"
+                ],
+                "summary": "Global category mappings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "all | unmapped | mapped",
+                        "name": "status",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.CategoryMapping"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/catalog/category-mappings/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Map to existing records by ID, or give names to create (or reuse) the category and sub-category in one step. Future scans with this global category fill them in automatically.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "categories"
+                ],
+                "summary": "Map a global category to a local category / sub-category",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mapping ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "categoryId/subCategoryId or categoryName/subCategoryName",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.CategoryMapping"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the mapping; the global category reappears as unmapped the next time it is scanned.",
+                "tags": [
+                    "categories"
+                ],
+                "summary": "Forget a category mapping",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mapping ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 }
             }
@@ -5959,6 +6102,120 @@ const docTemplate = `{
                 }
             }
         },
+        "/reports/drill/orders": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists the orders that make up a report number, using the same rules as the reports (completed and pending orders in the period). Optional filters narrow it to a day, weekday/hour, payment method, product, product pair, category, cashier, customer, or taxed orders.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Orders behind an analytics figure",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start (RFC3339)",
+                        "name": "startDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End (RFC3339)",
+                        "name": "endDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA timezone for day/hour filters",
+                        "name": "timezone",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "YYYY-MM-DD in the timezone",
+                        "name": "day",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Weekday 0=Sunday (with hour)",
+                        "name": "dow",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hour 0-23 (with dow)",
+                        "name": "hour",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payment method",
+                        "name": "paymentMethod",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Product ID",
+                        "name": "productId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Second product (bought together)",
+                        "name": "withProductId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Category ID",
+                        "name": "categoryId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Cashier user ID",
+                        "name": "userId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Customer user ID",
+                        "name": "customerId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only orders linked to a customer profile",
+                        "name": "hasCustomer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only orders with tax",
+                        "name": "taxed",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/reports/employee-sales": {
             "get": {
                 "security": [
@@ -6190,6 +6447,155 @@ const docTemplate = `{
                 }
             }
         },
+        "/reports/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Revenue, profit, orders and customers for a period compared with the previous period of equal length, a daily series in the business timezone, top products by revenue, and the payment mix.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Sales overview",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start (RFC3339)",
+                        "name": "startDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End (RFC3339)",
+                        "name": "endDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA timezone for daily buckets (default UTC)",
+                        "name": "timezone",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/periodic": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Daily / weekly / monthly sales \u0026 purchase reports that have been generated, newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Scheduled report history",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/inventory_backend_internal_domain.PeriodicReport"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/periodic/send-now": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Builds the report for the last completed day / week / month and delivers it through the configured channels (in-app, email).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Generate and send a report now",
+                "parameters": [
+                    {
+                        "description": "frequency: daily | weekly | monthly (defaults to the configured one)",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.PeriodicReport"
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/periodic/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The report exactly as it was generated: sales, purchases, comparisons, top products, payments and stock status.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "One scheduled report",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Report ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/reports/product-performance": {
             "get": {
                 "security": [
@@ -6241,6 +6647,61 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/inventory_backend_internal_repository.ProductPerformanceAnalytics"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/products/{productId}/performance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For the period: totals, sales broken down by the stock batch they came from (buy cost vs selling price), the selling prices used, a daily series, every sale line, and stock received.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Sales performance of one product",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Product ID",
+                        "name": "productId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start (RFC3339)",
+                        "name": "startDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End (RFC3339)",
+                        "name": "endDate",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA timezone for the daily series",
+                        "name": "timezone",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -7244,7 +7705,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Searches across products, users, suppliers, and categories.",
+                "description": "Searches across products, customers, orders, purchase orders, suppliers, categories, batches, price books, promotions, locations, and staff.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7262,6 +7723,18 @@ const docTemplate = `{
                         "name": "q",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated entity types (product,customer,order,purchase_order,supplier,category,batch,price_book,promotion,location,user)",
+                        "name": "types",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max results (default 45, max 80)",
+                        "name": "limit",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -7376,6 +7849,216 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ai": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns AI provider settings (API keys are never returned), available provider presets, and the AI service's live status.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Get AI configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Saves AI providers, feature switches and (write-only) API keys. Keys are encrypted at rest.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Update AI configuration",
+                "parameters": [
+                    {
+                        "description": "AI configuration",
+                        "name": "config",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ai/check": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Asks the AI service to send a tiny prompt through the configured primary/fallback route.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Live AI check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ai/models": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Reads the model list from an OpenAI-compatible /models endpoint (works for local Ollama and LM Studio too).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "List a provider's models",
+                "parameters": [
+                    {
+                        "description": "Provider and optional API key",
+                        "name": "probe",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ai/runtime": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Decrypted provider configuration for the AI service. Only the AIService identity may call this.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "AI service runtime configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ai/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sends a tiny prompt to the provider and reports latency and the reply. Uses the stored key when apiKey is empty.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Test an AI provider",
+                "parameters": [
+                    {
+                        "description": "Provider and optional API key",
+                        "name": "probe",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -9968,6 +10651,56 @@ const docTemplate = `{
                 }
             }
         },
+        "inventory_backend_internal_domain.CategoryMapping": {
+            "type": "object",
+            "properties": {
+                "Category": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.Category"
+                },
+                "CategoryID": {
+                    "type": "integer"
+                },
+                "ExampleProduct": {
+                    "type": "string"
+                },
+                "GlobalCategory": {
+                    "type": "string"
+                },
+                "GlobalKey": {
+                    "type": "string"
+                },
+                "GlobalPath": {
+                    "type": "string"
+                },
+                "GlobalSub": {
+                    "type": "string"
+                },
+                "LastSeenAt": {
+                    "type": "string"
+                },
+                "SeenCount": {
+                    "type": "integer"
+                },
+                "SubCategory": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.SubCategory"
+                },
+                "SubCategoryID": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "inventory_backend_internal_domain.DemandForecast": {
             "type": "object",
             "properties": {
@@ -10183,17 +10916,29 @@ const docTemplate = `{
                     "description": "the entered value (% or amount)",
                     "type": "number"
                 },
+                "OfflineOrderRef": {
+                    "type": "string"
+                },
+                "OfflineTerminalID": {
+                    "type": "string"
+                },
                 "Payments": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/inventory_backend_internal_domain.OrderPayment"
                     }
                 },
+                "ReconciliationNotes": {
+                    "type": "string"
+                },
                 "Returns": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/inventory_backend_internal_domain.Return"
                     }
+                },
+                "StockOversold": {
+                    "type": "boolean"
                 },
                 "createdAt": {
                     "type": "string"
@@ -10269,6 +11014,13 @@ const docTemplate = `{
                 "BaseQuantity": {
                     "description": "quantity deducted in base stock units",
                     "type": "number"
+                },
+                "Batches": {
+                    "description": "Batches this line was drawn from. Filled by checkout and saved to\norder_item_batches right after the line (not auto-saved by GORM).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_domain.OrderItemBatch"
+                    }
                 },
                 "CatalogUnitPrice": {
                     "description": "CatalogUnitPrice is the untiered catalog price at sale time. PriceSource\nrecords which commercial rule produced UnitPrice for audit/replay.",
@@ -10362,6 +11114,45 @@ const docTemplate = `{
                 },
                 "unitPrice": {
                     "type": "number"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.OrderItemBatch": {
+            "type": "object",
+            "properties": {
+                "BatchID": {
+                    "type": "integer"
+                },
+                "BatchNumber": {
+                    "type": "string"
+                },
+                "ExpiryDate": {
+                    "type": "string"
+                },
+                "OrderItemID": {
+                    "type": "integer"
+                },
+                "ProductID": {
+                    "type": "integer"
+                },
+                "Quantity": {
+                    "description": "base units taken from the batch",
+                    "type": "number"
+                },
+                "UnitCost": {
+                    "type": "number"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -10463,6 +11254,45 @@ const docTemplate = `{
                 },
                 "PaymentID": {
                     "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "inventory_backend_internal_domain.PeriodicReport": {
+            "type": "object",
+            "properties": {
+                "DeliveredVia": {
+                    "type": "string"
+                },
+                "Frequency": {
+                    "type": "string"
+                },
+                "Label": {
+                    "type": "string"
+                },
+                "PeriodEnd": {
+                    "type": "string"
+                },
+                "PeriodStart": {
+                    "type": "string"
+                },
+                "SentAt": {
+                    "type": "string"
+                },
+                "Trigger": {
+                    "description": "schedule | manual",
+                    "type": "string"
                 },
                 "createdAt": {
                     "type": "string"
@@ -10648,6 +11478,10 @@ const docTemplate = `{
                 "Barcode": {
                     "description": "unit-specific barcode (a coil ≠ a foot)",
                     "type": "string"
+                },
+                "Derived": {
+                    "description": "true for auto-converted same-dimension physical units",
+                    "type": "boolean"
                 },
                 "Factor": {
                     "description": "1 of this unit = Factor base-stock-units",
@@ -11962,7 +12796,6 @@ const docTemplate = `{
         "inventory_backend_internal_requests.CheckoutPayment": {
             "type": "object",
             "required": [
-                "amount",
                 "method"
             ],
             "properties": {
@@ -12018,6 +12851,21 @@ const docTemplate = `{
                 "manualDiscountValue": {
                     "type": "number",
                     "minimum": 0
+                },
+                "offlineOccurredAt": {
+                    "type": "string"
+                },
+                "offlineOrderRef": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "offlineReplay": {
+                    "description": "Offline POS reconciliation metadata (populated on offline-queued replays).",
+                    "type": "boolean"
+                },
+                "offlineTerminalId": {
+                    "type": "string",
+                    "maxLength": 64
                 },
                 "paymentMethod": {
                     "description": "\"credit\" = unpaid delivery (accounts receivable)",
@@ -12573,6 +13421,9 @@ const docTemplate = `{
                         "STOCK_IN",
                         "STOCK_OUT"
                     ]
+                },
+                "unitId": {
+                    "type": "integer"
                 }
             }
         },
@@ -12599,6 +13450,13 @@ const docTemplate = `{
                 },
                 "quantity": {
                     "type": "number"
+                },
+                "unitCost": {
+                    "description": "optional cost per entered unit (defaults to ProductUnit.PurchasePrice or Product.PurchasePrice * factor)",
+                    "type": "number"
+                },
+                "unitId": {
+                    "type": "integer"
                 }
             }
         },
@@ -12621,6 +13479,9 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "sourceLocationId": {
+                    "type": "integer"
+                },
+                "unitId": {
                     "type": "integer"
                 }
             }

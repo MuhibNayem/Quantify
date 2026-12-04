@@ -134,7 +134,9 @@ class BackendClient:
             "title": title,
             "message": message,
             "type": type,
-            "permission": permission
+            "permission": permission,
+            # Opening the briefing goes to the business overview.
+            "payload": '{"route":"/reports?view=overview","entity":"briefing"}',
         }
         response = await self.client.post(url, json=payload, headers=self._get_headers())
         response.raise_for_status()
@@ -168,6 +170,14 @@ class BackendClient:
         response = await self.client.get(url, headers=self._get_headers())
         if response.status_code == 404:
             return {"error": "Supplier not found"}
+        response.raise_for_status()
+        return response.json()
+
+    async def get_ai_runtime_config(self) -> Dict[str, Any]:
+        """AI provider configuration saved in Settings (decrypted for this service only)."""
+        await self.ensure_auth()
+        url = f"{self.base_url}/api/v1/settings/ai/runtime"
+        response = await self.client.get(url, headers=self._get_headers())
         response.raise_for_status()
         return response.json()
 

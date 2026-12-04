@@ -565,6 +565,7 @@ func (h *ReturnHandler) ProcessReturn(c *gin.Context) {
 		Type:        "RETURN_UPDATED",
 		Title:       "Return Processed",
 		Message:     fmt.Sprintf("Return #%d has been %s.", updatedReturn.ID, updatedReturn.Status),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", updatedReturn.ID), "return", updatedReturn.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("returns.manage", managerNotif)
@@ -573,6 +574,7 @@ func (h *ReturnHandler) ProcessReturn(c *gin.Context) {
 		Type:        "RETURN_UPDATED",
 		Title:       "Return Update",
 		Message:     fmt.Sprintf("Return #%d for Order #%s is now %s.", updatedReturn.ID, updatedReturn.Order.OrderNumber, updatedReturn.Status),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", updatedReturn.ID), "return", updatedReturn.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("pos.view", salesNotif)

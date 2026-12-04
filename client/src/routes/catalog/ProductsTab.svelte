@@ -6,12 +6,16 @@
 	import { Select } from '$lib/components/ui/select';
 	import EntityTable from './components/EntityTable.svelte';
 	import ProductForm from './components/ProductForm.svelte';
+	import ScanStation from './components/ScanStation.svelte';
+	import { listenForScans } from '$lib/scanner/wedge';
+	import { onMount } from 'svelte';
+	import { invalidateCache } from '$lib/cache';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog.svelte';
 	import { productsApi, categoriesApi, suppliersApi, locationsApi } from '$lib/api/resources';
 	import type { Category, Location, Product, Supplier } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
 	import { statusBadge } from '$lib/catalog/detailSections';
-	import { PlusCircle, Search, Package, Download, Pencil, Trash2 } from 'lucide-svelte';
+	import { PlusCircle, Search, Package, Download, Pencil, Trash2, ScanBarcode } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
@@ -304,8 +308,34 @@
 
 	const openCreateProduct = () => {
 		editingProduct = null;
+		scannedBarcode = '';
 		drawerOpen = true;
 	};
+
+	// ----- scanning -----
+	let stationOpen = $state(false);
+	let station = $state<{ scan: (code: string) => void } | null>(null);
+	let scannedBarcode = $state('');
+	let reopenStation = false;
+
+	function createFromScan(code: string) {
+		editingProduct = null;
+		scannedBarcode = code;
+		reopenStation = true;
+		drawerOpen = true;
+	}
+
+	// A handheld scanner can be used anywhere on the products page: the scan
+	// opens the station with that code.
+	onMount(() =>
+		listenForScans({
+			enabled: () => !drawerOpen && !stationOpen && !document.querySelector('[role="dialog"]'),
+			onscan: (code) => {
+				stationOpen = true;
+				station?.scan(code);
+			}
+		})
+	);
 
 	const editProduct = (product: Product) => {
 		editingProduct = product;
@@ -368,12 +398,18 @@
 				<h2 class="section-title">{$t('catalog.products.title')}</h2>
 				<p class="text-sm text-muted-foreground">{$t('catalog.products.subtitle')}</p>
 			</div>
-			{#if auth.hasPermission('products.write')}
-				<Button onclick={openCreateProduct} class={btnPrimary}>
-					<PlusCircle class="h-4 w-4" />
-					{$t('catalog.products.add_button')}
+			<div class="flex flex-wrap items-center gap-2">
+				<Button variant="outline" class="h-10 gap-1.5 px-4" onclick={() => (stationOpen = true)} title="Scan a barcode to find or add a product">
+					<ScanBarcode class="h-4 w-4" />
+					Scan
 				</Button>
-			{/if}
+				{#if auth.hasPermission('products.write')}
+					<Button onclick={openCreateProduct} class={btnPrimary}>
+						<PlusCircle class="h-4 w-4" />
+						{$t('catalog.products.add_button')}
+					</Button>
+				{/if}
+			</div>
 		</div>
 	</div>
 
@@ -554,14 +590,43 @@
 		{suppliers}
 		{locations}
 		{products}
+		initialBarcode={scannedBarcode}
+		onrefreshcategories={async () => {
+			invalidateCache('categories:');
+			const list = await categoriesApi.list();
+			categories = Array.isArray(list) ? list : [list];
+		}}
 		onsaved={() => {
 			editingProduct = null;
 			loadAll(pagination.currentPage);
+			if (reopenStation) {
+				const code = scannedBarcode;
+				reopenStation = false;
+				scannedBarcode = '';
+				stationOpen = true;
+				// Show the new product as found, ready for the next scan.
+				setTimeout(() => station?.scan(code), 50);
+			}
 		}}
-		oncancel={() => (editingProduct = null)}
+		oncancel={() => {
+			editingProduct = null;
+			if (reopenStation) {
+				reopenStation = false;
+				scannedBarcode = '';
+				stationOpen = true;
+			}
+		}}
 		{onNavigate}
 	/>
 {/if}
+
+<ScanStation
+	bind:this={station}
+	bind:open={stationOpen}
+	canWrite={auth.hasPermission('products.write')}
+	oncreate={createFromScan}
+	onedit={(p) => editProduct(p)}
+/>
 
 <ConfirmDialog
 	bind:open={bulkDeleteOpen}

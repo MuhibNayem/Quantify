@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page as pageUrl } from '$app/stores';
 	import { purchaseOrdersApi, suppliersApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
@@ -30,6 +31,19 @@
 	let loading = $state(true);
 	let total = $state(0);
 	let createOpen = $state(false);
+	// Deep link from an alert or forecast: /purchase-orders?new=1&productId=..&qty=..&supplierId=..
+	let poPrefill = $state<{ productId: number; qty?: number; supplierId?: number } | null>(null);
+	$effect(() => {
+		const q = $pageUrl.url.searchParams;
+		const pid = Number(q.get('productId'));
+		if (q.get('new') === '1' && pid > 0 && auth.hasPermission('replenishment.write')) {
+			poPrefill = { productId: pid, qty: Number(q.get('qty')) || undefined, supplierId: Number(q.get('supplierId')) || undefined };
+			createOpen = true;
+			const url = new URL($pageUrl.url);
+			['new', 'productId', 'qty', 'supplierId', 'alert'].forEach((k) => url.searchParams.delete(k));
+			goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		}
+	});
 	let page = $state(1);
 	let limit = $state(20);
 	let statusFilter = $state('');
@@ -428,4 +442,4 @@
 </div>
 
 <ReceivePOModal bind:open={receiveOpen} po={receiveTarget} onreceived={() => loadPurchaseOrders()} />
-<CreatePOModal bind:open={createOpen} oncreated={() => loadPurchaseOrders()} />
+<CreatePOModal bind:open={createOpen} prefill={poPrefill} oncreated={() => { poPrefill = null; loadPurchaseOrders(); }} />
