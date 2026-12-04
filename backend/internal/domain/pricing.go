@@ -12,6 +12,7 @@ const (
 	PriceSourcePriceBook      = "price_book"
 	PriceSourceCustomerRate   = "customer_price"
 	PriceSourceManualOverride = "manual_override"
+	PriceSourceBatch          = "batch"
 )
 
 // PriceBook is a named commercial price list. It is attached to customers

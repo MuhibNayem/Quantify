@@ -317,7 +317,7 @@
 				{:else if column.key === 'product'}
 					<div class="flex flex-col">
 						<a
-							href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}"
+							href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}?tab=stock"
 							class="font-medium text-foreground hover:text-primary hover:underline"
 						>
 							{b.ProductName || `Product #${b.ProductID}`}

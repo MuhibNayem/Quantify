@@ -35,6 +35,8 @@ var chartOfAccounts = []domain.Account{
 	{Code: domain.AccountCodeCashOverShort, Name: "Cash Over/Short", Type: domain.AccountExpense, Description: "Cash drawer shift closing variances", System: true, IsActive: true},
 	{Code: domain.AccountCodeBadDebtExpense, Name: "Bad Debt Expense", Type: domain.AccountExpense, Description: "Uncollectible customer receivables written off", System: true, IsActive: true},
 	{Code: domain.AccountCodeMarketingExpense, Name: "Marketing & Samples", Type: domain.AccountExpense, Description: "Free promotional samples and giveaways", System: true, IsActive: true},
+	{Code: domain.AccountCodeWarrantyExpense, Name: "Warranty Expense", Type: domain.AccountExpense, Description: "Replacement and repair cost of warranty claims borne by the shop", System: true, IsActive: true},
+	{Code: domain.AccountCodeVendorClaimsReceivable, Name: "Vendor Warranty Claims Receivable", Type: domain.AccountAsset, Description: "Warranty replacements recoverable from suppliers or brands", System: true, IsActive: true},
 	{Code: domain.AccountCodeRentExpense, Name: "Rent Expense", Type: domain.AccountExpense, Description: "Shop, warehouse, and stall rent", System: true, IsActive: true},
 	{Code: domain.AccountCodeUtilitiesExpense, Name: "Utilities Expense", Type: domain.AccountExpense, Description: "Electricity, water, internet, and phone bills", System: true, IsActive: true},
 	{Code: domain.AccountCodeSalariesExpense, Name: "Salaries & Wages", Type: domain.AccountExpense, Description: "Staff payroll and daily labor wages", System: true, IsActive: true},

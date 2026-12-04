@@ -3,12 +3,12 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/message_broker"
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
+	"io"
 	"net/http"
 	"path"
 	"strconv"

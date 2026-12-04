@@ -408,7 +408,7 @@
 					{#if column.key === 'product'}
 						<div class="flex flex-col">
 							<a
-								href="/products/{encodeURIComponent(mv.ProductSKU || String(mv.ProductID))}"
+								href="/products/{encodeURIComponent(mv.ProductSKU || String(mv.ProductID))}?tab=stock"
 								class="font-medium text-foreground hover:text-primary hover:underline"
 							>
 								{mv.ProductName || `Product #${mv.ProductID}`}
@@ -508,7 +508,7 @@
 							<li class="flex items-center justify-between gap-3 px-4 py-3">
 								<div class="min-w-0">
 									<a
-										href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}"
+										href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}?tab=stock"
 										class="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
 									>
 										{b.ProductName}

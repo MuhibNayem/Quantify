@@ -5,7 +5,8 @@
 	import { Label } from '$lib/components/ui/label';
 	import { replenishmentApi, productsApi } from '$lib/api/resources';
 	import type { DemandForecast, Product } from '$lib/types';
-	import { Loader2, TrendingUp, Search, AlertCircle, CheckCircle2 } from 'lucide-svelte';
+	import { Loader2, TrendingUp, Search, AlertCircle, CheckCircle2, Boxes, LineChart } from 'lucide-svelte';
+	import { productHref } from '$lib/products/links';
 	import { toast } from 'svelte-sonner';
     import { onMount } from 'svelte';
     import { t } from '$lib/i18n';
@@ -82,9 +83,9 @@
 			<Label>{$t('intelligence.demand_forecast.select_product')}</Label>
             {#if selectedProduct}
                 <div class="flex items-center justify-between rounded-md border border-border bg-muted p-2">
-                    <div class="flex flex-col">
-                        <span class="font-medium text-foreground">{selectedProduct.Name}</span>
-                        <span class="text-xs text-muted-foreground">SKU: {selectedProduct.SKU}</span>
+                    <div class="flex min-w-0 flex-col">
+                        <a href={productHref(selectedProduct, { tab: 'performance' })} class="truncate font-medium text-foreground hover:text-primary hover:underline">{selectedProduct.Name}</a>
+                        <span class="num-mono text-xs text-muted-foreground">SKU: {selectedProduct.SKU}</span>
                     </div>
                     <Button variant="ghost" size="sm" class="h-8 w-8 p-0 text-muted-foreground hover:text-foreground" onclick={() => { selectedProduct = null; productId = null; forecast = null; }}>
                         X
@@ -158,8 +159,18 @@
                     </div>
                 {/if}
 
-				<div class="mt-2 text-xs text-muted-foreground">
-					{$t('intelligence.demand_forecast.generated_at')} {new Date(forecast.GeneratedAt).toLocaleString()}
+				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+					<span>{$t('intelligence.demand_forecast.generated_at')} {new Date(forecast.GeneratedAt).toLocaleString()}</span>
+					{#if selectedProduct}
+						<span class="inline-flex items-center gap-3">
+							<a href={productHref(selectedProduct, { tab: 'stock' })} class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+								<Boxes class="h-3.5 w-3.5" /> Stock & batches
+							</a>
+							<a href={productHref(selectedProduct, { tab: 'performance' })} class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+								<LineChart class="h-3.5 w-3.5" /> Sales performance
+							</a>
+						</span>
+					{/if}
 				</div>
 			</div>
 		{/if}

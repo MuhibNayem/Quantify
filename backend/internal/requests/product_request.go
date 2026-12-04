@@ -18,6 +18,12 @@ type ProductCreateRequest struct {
 	BaseUnitID      *uint   `json:"baseUnitId"`
 	AllowFractional *bool   `json:"allowFractional"`
 	TaxClassID      *uint   `json:"taxClassId"`
+	// Warranty & serial policy.
+	WarrantyDays     *int    `json:"warrantyDays" binding:"omitempty,gte=0,lte=3650"`
+	WarrantyType     *string `json:"warrantyType" binding:"omitempty,oneof='' replacement repair replacement_then_repair"`
+	WarrantyProvider *string `json:"warrantyProvider" binding:"omitempty,oneof='' shop brand supplier"`
+	WarrantyTerms    *string `json:"warrantyTerms" binding:"omitempty,max=4000"`
+	SerialTracking   *string `json:"serialTracking" binding:"omitempty,oneof=none optional required"`
 }
 
 // ProductUpdateRequest represents the request body for updating an existing product.
@@ -37,6 +43,12 @@ type ProductUpdateRequest struct {
 	BaseUnitID      *uint   `json:"baseUnitId"`
 	AllowFractional *bool   `json:"allowFractional"`
 	TaxClassID      *uint   `json:"taxClassId"`
+	// Warranty & serial policy.
+	WarrantyDays     *int    `json:"warrantyDays" binding:"omitempty,gte=0,lte=3650"`
+	WarrantyType     *string `json:"warrantyType" binding:"omitempty,oneof='' replacement repair replacement_then_repair"`
+	WarrantyProvider *string `json:"warrantyProvider" binding:"omitempty,oneof='' shop brand supplier"`
+	WarrantyTerms    *string `json:"warrantyTerms" binding:"omitempty,max=4000"`
+	SerialTracking   *string `json:"serialTracking" binding:"omitempty,oneof=none optional required"`
 }
 
 // ProductArchiveRequest represents the request body for archiving a product.

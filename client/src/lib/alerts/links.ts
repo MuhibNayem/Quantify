@@ -2,16 +2,21 @@
 // carries the exact product / batch / quantity so the destination opens
 // ready to act, not on a generic list.
 
+import { productHref as canonicalProductHref, type ProductTab } from '$lib/products/links';
+
 type ProductRef = { ID: number; SKU?: string } | null | undefined;
 
-export function productHref(product: ProductRef, productId?: number): string {
-	const key = product?.SKU || String(product?.ID ?? productId ?? '');
-	return `/products/${encodeURIComponent(key)}`;
+export function productHref(product: ProductRef, productId?: number, tab: ProductTab = 'overview'): string {
+	return canonicalProductHref(product, { fallbackId: productId, tab });
 }
 
-/** The product page with this alert's context and actions. */
+/** The product page opened on Stock & batches with this alert's context and actions. */
 export function alertHref(alert: { ID: number; ProductID: number; Product?: ProductRef }): string {
-	return `${productHref(alert.Product, alert.ProductID)}?alert=${alert.ID}`;
+	return canonicalProductHref(alert.Product, {
+		fallbackId: alert.ProductID,
+		tab: 'stock',
+		alertId: alert.ID
+	});
 }
 
 /** A new purchase order prefilled with the product (and supplier / quantity when known). */
@@ -84,14 +89,18 @@ export function notificationRoute(n: { Type?: string; Message?: string; Title?: 
 	}
 	const route = payload?.route;
 	if (typeof route === 'string' && route.startsWith('/') && !route.startsWith('//')) {
-		// Old alert payloads pointed at /products/<id> without the alert; add it.
-		if (payload?.alertId && /^\/products\/[^?]+$/.test(route)) return `${route}?alert=${payload.alertId}`;
+		// Ensure alert-linked product notifications land on Stock & batches with the alert banner.
+		if (payload?.alertId && /^\/products\/[^?]+$/.test(route)) {
+			return `${route}?tab=stock&alert=${payload.alertId}`;
+		}
 		return route;
 	}
 	const msg = `${n.Title ?? ''} ${n.Message ?? ''}`;
 	const type = n.Type ?? '';
 	if (payload?.productId) {
-		return payload.alertId ? `/products/${payload.productId}?alert=${payload.alertId}` : `/products/${payload.productId}`;
+		return payload.alertId
+			? `/products/${payload.productId}?tab=stock&alert=${payload.alertId}`
+			: `/products/${payload.productId}?tab=stock`;
 	}
 	if (type.startsWith('RETURN')) {
 		const ret = msg.match(/Return #(\d+)/);

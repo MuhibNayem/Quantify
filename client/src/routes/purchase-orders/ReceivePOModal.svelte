@@ -9,7 +9,16 @@
 	import { Label } from '$lib/components/ui/label';
 	import CameraScanner from '$lib/components/ui/camera-scanner.svelte';
 	import { toast } from 'svelte-sonner';
-	import { PackageCheck, Camera, Loader2 } from 'lucide-svelte';
+	import { PackageCheck, Camera, Loader2, TrendingUp, TrendingDown } from 'lucide-svelte';
+	import { settings } from '$lib/stores/settings';
+
+	const repricePrompt = $derived($settings.batch_reprice_prompt !== 'false');
+	const batchMode = $derived($settings.batch_pricing_mode === 'batch');
+	const round2 = (n: number) => Math.round(n * 100) / 100;
+	/** Keeps the current margin % when the cost moves. */
+	const suggestedPrice = (l: LineState) =>
+		l.lastCost > 0 && l.catalogPrice > 0 ? round2(l.catalogPrice * (l.unitCost / l.lastCost)) : 0;
+	const costChangePct = (l: LineState) => (l.lastCost > 0 ? ((l.unitCost - l.lastCost) / l.lastCost) * 100 : 0);
 
 	type LineState = {
 		purchaseOrderItemId: number;
@@ -23,6 +32,14 @@
 		receivedQuantity: number;
 		batchNumber: string;
 		expiryDate: string;
+		/** PO price per purchase unit, previous cost and catalog price (same unit). */
+		unitCost: number;
+		lastCost: number;
+		catalogPrice: number;
+		sellingPrice: string;
+		mrp: string;
+		serials: string;
+		serialTracking: string;
 	};
 
 	type Props = {
@@ -48,6 +65,7 @@
 					const prodAny = item.Product as { BaseUnit?: { Symbol?: string }; BaseUnitSymbol?: string } | undefined;
 					const baseSym = prodAny?.BaseUnit?.Symbol || prodAny?.BaseUnitSymbol || 'base';
 					const factor = Number((item as { UnitFactor?: number }).UnitFactor || 1) || 1;
+					const prod = (item.Product ?? {}) as { PurchasePrice?: number; SellingPrice?: number; SerialTracking?: string };
 					return {
 						purchaseOrderItemId: item.ID,
 						productId: item.ProductID,
@@ -59,7 +77,14 @@
 						remainingQty: rem,
 						receivedQuantity: rem,
 						batchNumber: `PO-${po.ID}-${idx + 1}`,
-						expiryDate: ''
+						expiryDate: '',
+						unitCost: Number(item.UnitPrice) || 0,
+						lastCost: round2((Number(prod.PurchasePrice) || 0) * factor),
+						catalogPrice: round2((Number(prod.SellingPrice) || 0) * factor),
+						sellingPrice: '',
+						mrp: '',
+						serials: '',
+						serialTracking: prod.SerialTracking || 'none'
 					};
 				})
 				.filter((l) => l.remainingQty > 0);
@@ -102,6 +127,10 @@
 				toast.warning(`${item.productName} exceeds remaining quantity (${item.remainingQty})`);
 				return;
 			}
+			if (item.sellingPrice && item.mrp && Number(item.sellingPrice) > Number(item.mrp)) {
+				toast.warning(`${item.productName}: selling price is above MRP`);
+				return;
+			}
 		}
 
 		submitting = true;
@@ -111,7 +140,12 @@
 					purchaseOrderItemId: l.purchaseOrderItemId,
 					receivedQuantity: Number(l.receivedQuantity),
 					batchNumber: l.batchNumber.trim(),
-					...(l.expiryDate ? { expiryDate: new Date(l.expiryDate).toISOString() } : {})
+					...(l.expiryDate ? { expiryDate: new Date(l.expiryDate).toISOString() } : {}),
+					...(Number(l.sellingPrice) > 0 ? { sellingPrice: Number(l.sellingPrice) } : {}),
+					...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}),
+					...(l.serials.trim()
+						? { serialNumbers: l.serials.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean) }
+						: {})
 				})),
 				inputVatAmount: Math.max(0, parseFloat(inputVatAmount) || 0),
 				landedCostAmount: Math.max(0, parseFloat(landedCostAmount) || 0),
@@ -132,7 +166,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-[720px]">
+	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-[860px]">
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center justify-between gap-2">
 				<span class="flex items-center gap-2">
@@ -205,6 +239,36 @@
 										<DateInput bind:value={line.expiryDate} size="sm" placeholder="No expiry" ariaLabel="Expiry date" />
 									</td>
 								</tr>
+								<tr class="recv-sub">
+									<td colspan="5">
+										{#if repricePrompt && line.lastCost > 0 && Math.abs(costChangePct(line)) >= 0.5}
+											{@const chg = costChangePct(line)}
+											<div class="mb-2 flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs {chg > 0 ? 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200' : 'border-emerald-500/30 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'}">
+												{#if chg > 0}<TrendingUp class="h-3.5 w-3.5" />{:else}<TrendingDown class="h-3.5 w-3.5" />{/if}
+												Cost {chg > 0 ? 'up' : 'down'} {Math.abs(chg).toFixed(1)}%: {formatCurrency(line.lastCost)} → {formatCurrency(line.unitCost)} per {line.unitSymbol}.
+												{#if suggestedPrice(line) > 0}
+													Same margin needs {formatCurrency(suggestedPrice(line))}.
+													<button type="button" class="font-semibold underline" onclick={() => { line.sellingPrice = String(suggestedPrice(line)); lines = [...lines]; }}>Use for this batch</button>
+												{/if}
+												{#if !batchMode}<span class="opacity-75">(Batch pricing is off — set it in Settings → Pricing & Costing to sell this batch at its own price.)</span>{/if}
+											</div>
+										{/if}
+										<div class="grid gap-2 sm:grid-cols-3">
+											<label class="text-[11px] text-muted-foreground">
+												Selling price / {line.unitSymbol} <span class="opacity-70">(catalog {formatCurrency(line.catalogPrice)})</span>
+												<Input type="number" min="0" step="0.01" bind:value={line.sellingPrice} placeholder="Use catalog price" class="glass-input num-mono mt-0.5 h-8 text-xs" />
+											</label>
+											<label class="text-[11px] text-muted-foreground">
+												Printed MRP / {line.unitSymbol}
+												<Input type="number" min="0" step="0.01" bind:value={line.mrp} placeholder="Optional" class="glass-input num-mono mt-0.5 h-8 text-xs" />
+											</label>
+											<label class="text-[11px] text-muted-foreground">
+												Serial / IMEI numbers{line.serialTracking === 'required' ? ' (one per unit)' : ''}
+												<Input bind:value={line.serials} placeholder={line.serialTracking === 'none' ? 'Not tracked' : 'Scan, comma-separated'} disabled={line.serialTracking === 'none'} class="glass-input mt-0.5 h-8 font-mono text-xs" />
+											</label>
+										</div>
+									</td>
+								</tr>
 							{/each}
 						</tbody>
 					</table>
@@ -267,3 +331,10 @@
 	title="Scan Item to Receive"
 	onscan={(code) => void handleScannedCode(code)}
 />
+
+<style>
+	.recv-sub td {
+		padding-top: 0;
+		border-top: none;
+	}
+</style>

@@ -241,7 +241,7 @@
 								title: t.name,
 								subtitle: `SKU ${t.sku} · orders that included this product`,
 								filters: { productId: t.productId },
-								link: { label: 'Open product', href: `/products/${encodeURIComponent(t.sku || String(t.productId))}` }
+								link: { label: 'Sales performance', href: `/products/${encodeURIComponent(t.sku || String(t.productId))}?tab=performance` }
 							})
 					}))}
 				/>

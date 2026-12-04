@@ -15,14 +15,20 @@ import (
 	"unicode"
 
 	"inventory/backend/internal/repository"
+
+	"gorm.io/gorm"
 )
 
 // ProductLookup identifies a retail barcode the catalog doesn't know yet by
-// asking public product databases, then merges and cleans what they return
-// so the product form can be prefilled. Only the barcode is sent out.
+// checking permanent Postgres cache -> free public databases -> optional
+// commercial API tier (Barcode Lookup / Go-UPC / EAN-Search), then merges and
+// cleans what they return so the product form can be prefilled. Only the barcode is sent out.
 type ProductLookup struct {
-	client  *http.Client
-	sources []lookupSource
+	client              *http.Client
+	sources             []lookupSource
+	db                  *gorm.DB
+	settings            SettingsService
+	commercialEndpoints map[string]string // optional overrides for tests
 }
 
 // LookupResult is the merged, cleaned answer for one barcode.
@@ -42,6 +48,7 @@ type LookupResult struct {
 	SuggestedSKU      string         `json:"suggestedSku,omitempty"`
 	Sources           []LookupSource `json:"sources"`
 	Cached            bool           `json:"cached"`
+	CacheLayer        string         `json:"cacheLayer,omitempty"`
 }
 
 type LookupSource struct {
@@ -72,13 +79,21 @@ type lookupSource struct {
 const lookupUserAgent = "QuantifyPOS/1.0 (product barcode lookup)"
 
 func NewProductLookup() *ProductLookup {
+	return NewProductLookupWithDeps(nil, nil)
+}
+
+// NewProductLookupWithDeps creates a ProductLookup backed by permanent
+// PostgreSQL hit caching and optional Settings/Env commercial API adapters.
+func NewProductLookupWithDeps(db *gorm.DB, settings SettingsService) *ProductLookup {
 	off := func(label, host string) lookupSource {
 		return lookupSource{name: label, fn: func(ctx context.Context, c *http.Client, code string) (*lookupHit, error) {
 			return openFactsLookup(ctx, c, label, host, code)
 		}}
 	}
 	return &ProductLookup{
-		client: &http.Client{Timeout: 8 * time.Second},
+		client:   &http.Client{Timeout: 8 * time.Second},
+		db:       db,
+		settings: settings,
 		sources: []lookupSource{
 			off("Open Food Facts", "world.openfoodfacts.org"),
 			off("Open Beauty Facts", "world.openbeautyfacts.org"),
@@ -89,50 +104,97 @@ func NewProductLookup() *ProductLookup {
 	}
 }
 
-// Lookup returns the merged result. Results are cached: found codes for 30
-// days, unknown codes for 1 day.
+// Lookup resolves a barcode across:
+//  1. Permanent PostgreSQL hit cache (never pays twice for a found barcode)
+//  2. Fast Redis cache
+//  3. Free Open Facts + UPCitemdb providers (concurrent)
+//  4. Pluggable commercial API tier waterfall (Barcode Lookup / Go-UPC / EAN-Search)
+//     — only called when all free providers miss!
 func (p *ProductLookup) Lookup(ctx context.Context, code string) (*LookupResult, error) {
 	code = strings.TrimSpace(code)
 	if !reCode.MatchString(code) {
 		return &LookupResult{Code: code, Sources: []LookupSource{}}, nil
 	}
+
+	// Tier 0: Permanent PostgreSQL hit cache (survives Redis flushes/restarts).
+	if cached, ok := p.loadPermanentCache(code); ok {
+		return cached, nil
+	}
+
+	// Tier 0b: Redis cache (fast hit or short negative cache).
 	cacheKey := "barcode:lookup:" + code
 	if raw, err := repository.GetCache(cacheKey); err == nil && raw != "" {
 		var cached LookupResult
 		if json.Unmarshal([]byte(raw), &cached) == nil {
-			cached.Cached = true
-			return &cached, nil
+			// If Redis cached a miss earlier, skip negative cache whenever commercial
+			// providers are now configured so newly added API keys work immediately.
+			if cached.Found || !p.hasAnyCommercialProvider() {
+				cached.Cached = true
+				cached.CacheLayer = "redis"
+				return &cached, nil
+			}
 		}
 	}
 
+	// Tier 1: Free public providers (concurrent).
 	var (
-		mu   sync.Mutex
-		hits []*lookupHit
-		wg   sync.WaitGroup
+		mu        sync.Mutex
+		hits      []*lookupHit
+		responded bool
+		wg        sync.WaitGroup
 	)
 	for _, src := range p.sources {
 		wg.Add(1)
 		go func(s lookupSource) {
 			defer wg.Done()
 			h, err := s.fn(ctx, p.client, code)
-			if err == nil && h != nil {
-				mu.Lock()
-				hits = append(hits, h)
-				mu.Unlock()
+			mu.Lock()
+			if err == nil {
+				responded = true
+				if h != nil {
+					hits = append(hits, h)
+				}
 			}
+			mu.Unlock()
 		}(src)
 	}
 	wg.Wait()
 
 	res := mergeHits(code, hits)
-	if encoded, err := json.Marshal(res); err == nil {
-		ttl := 24 * time.Hour
+
+	// Tier 2: Pluggable Commercial API Tier (sequential waterfall — only runs when Tier 1 missed!).
+	if !res.Found {
+		if commHit, commResponded := p.lookupCommercialWaterfall(ctx, code); commHit != nil {
+			hits = append(hits, commHit)
+			res = mergeHits(code, hits)
+			responded = true
+		} else if commResponded {
+			responded = true
+		}
+	}
+
+	if res.Found {
+		// Persist permanently in PostgreSQL so we never pay twice for this barcode.
+		p.savePermanentCache(res)
+	}
+
+	if encoded, err := json.Marshal(res); err == nil && (res.Found || responded) {
+		ttl := 15 * time.Minute
 		if res.Found {
 			ttl = 30 * 24 * time.Hour
 		}
 		_ = repository.SetCache(cacheKey, string(encoded), ttl)
 	}
 	return res, nil
+}
+
+func (p *ProductLookup) hasAnyCommercialProvider() bool {
+	for _, spec := range commercialRegistry {
+		if key, _ := p.resolveCommercialKey(spec); key != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func getJSON(ctx context.Context, c *http.Client, u string, out any) (int, error) {

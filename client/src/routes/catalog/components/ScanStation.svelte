@@ -17,6 +17,7 @@
 	import { settings } from '$lib/stores/settings';
 	import type { Product, ProductUnit } from '$lib/types';
 	import { toast } from 'svelte-sonner';
+	import { productHref } from '$lib/products/links';
 	import {
 		ScanBarcode,
 		Camera,
@@ -28,6 +29,8 @@
 		Loader2,
 		History,
 		Boxes,
+		LineChart,
+		ExternalLink,
 		X
 	} from 'lucide-svelte';
 
@@ -42,6 +45,8 @@
 		/** What the global product databases say about an unknown barcode. */
 		global?: GlobalProduct | null;
 		globalLoading?: boolean;
+		globalDisabled?: boolean;
+		globalChecked?: boolean;
 		at: Date;
 	};
 
@@ -115,8 +120,15 @@
 				update({ status: 'new', globalLoading: parsed.checksumOk !== false && /^\d{8,14}$/.test(parsed.code) });
 				if (parsed.checksumOk !== false && /^\d{8,14}$/.test(parsed.code) && canWrite) {
 					lookupBarcode(parsed.code)
-						.then((r) => update({ global: r.product?.found ? r.product : null, globalLoading: false }))
-						.catch(() => update({ global: null, globalLoading: false }));
+						.then((r) =>
+							update({
+								global: r.product?.found ? r.product : null,
+								globalDisabled: Boolean(r.disabled),
+								globalChecked: true,
+								globalLoading: false
+							})
+						)
+						.catch(() => update({ global: null, globalChecked: true, globalLoading: false }));
 				} else {
 					update({ globalLoading: false });
 				}
@@ -228,10 +240,20 @@
 						<div><dt>Status</dt><dd>{p.Status ?? 'Active'}</dd></div>
 					</dl>
 					<div class="flex flex-wrap gap-2">
+						<Button class="h-9 gap-1.5" href={productHref(p)} onclick={() => (open = false)}>
+							<ExternalLink class="h-4 w-4" /> Open product
+						</Button>
+						<Button variant="outline" class="h-9 gap-1.5" href={productHref(p, { tab: 'stock' })} onclick={() => (open = false)}>
+							<Boxes class="h-4 w-4" /> Stock & batches
+						</Button>
+						<Button variant="outline" class="h-9 gap-1.5" href={productHref(p, { tab: 'performance' })} onclick={() => (open = false)}>
+							<LineChart class="h-4 w-4" /> Performance
+						</Button>
 						{#if canWrite}
-							<Button class="h-9 gap-1.5" onclick={() => { open = false; onedit(p); }}><Pencil class="h-4 w-4" /> Edit product</Button>
+							<Button variant="outline" class="h-9 gap-1.5" onclick={() => { open = false; onedit(p); }}>
+								<Pencil class="h-4 w-4" /> Edit
+							</Button>
 						{/if}
-						<Button variant="outline" class="h-9 gap-1.5" href={`/operations?task=adjust&productId=${p.ID}`}><Boxes class="h-4 w-4" /> Adjust stock</Button>
 					</div>
 				</div>
 			{:else if current.status === 'new'}
@@ -262,6 +284,24 @@
 								</p>
 								<p class="text-[0.6875rem] text-muted-foreground">From {current.global.sources.map((x) => x.name).join(', ')}. Details fill in when you create it.</p>
 							</div>
+						</div>
+					{:else if current.globalChecked}
+						<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+							<span>
+								{#if current.globalDisabled}
+									Online barcode lookup is disabled in Settings.
+								{:else}
+									Not listed in Open Food / Beauty / Products Facts or UPCitemdb — enter details manually or look it up online.
+								{/if}
+							</span>
+							<a
+								href={`https://www.google.com/search?q=${encodeURIComponent(current.parsed.code)}`}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="inline-flex shrink-0 items-center gap-1 font-semibold text-primary hover:underline"
+							>
+								Look up online <ExternalLink class="h-3 w-3" />
+							</a>
 						</div>
 					{/if}
 					{#if current.parsed.checksumOk === false}

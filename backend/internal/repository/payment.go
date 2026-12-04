@@ -1,8 +1,8 @@
 package repository
 
 import (
-	"inventory/backend/internal/domain"
 	"gorm.io/gorm"
+	"inventory/backend/internal/domain"
 )
 
 type PaymentRepository interface {

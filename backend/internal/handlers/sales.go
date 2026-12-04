@@ -277,14 +277,16 @@ func (h *SalesHandler) ListProducts(c *gin.Context) {
 		TaxClassID      *uint   `json:"TaxClassID"`
 		TaxRate         float64 `json:"TaxRate"`
 		TaxInclusive    bool    `json:"TaxInclusive"`
+		SerialTracking  string  `json:"SerialTracking"`
+		WarrantyDays    int     `json:"WarrantyDays"`
 	}
 
 	var results []ProductWithStock
 
 	// Optimized query: Get products, base unit metadata, optional tax class, and sum their batch quantities.
 	// Using LEFT JOIN to ensure products with 0 stock, no base unit, or no tax class are returned.
-	selectCols := `products.id, products.name, products.sku, products.barcode_upc, products.purchase_price, products.selling_price, products.category_id, products.sub_category_id, products.base_unit_id, products.allow_fractional, COALESCE(units.name, '') as base_unit_name, COALESCE(units.symbol, '') as base_unit_symbol, COALESCE(SUM(batches.quantity), 0) as stock_quantity`
-	groupCols := "products.id, products.name, products.sku, products.barcode_upc, products.purchase_price, products.selling_price, products.category_id, products.sub_category_id, products.base_unit_id, products.allow_fractional, units.name, units.symbol"
+	selectCols := `products.id, products.name, products.sku, products.barcode_upc, products.purchase_price, products.selling_price, products.category_id, products.sub_category_id, products.base_unit_id, products.allow_fractional, COALESCE(units.name, '') as base_unit_name, COALESCE(units.symbol, '') as base_unit_symbol, COALESCE(SUM(batches.quantity), 0) as stock_quantity, COALESCE(products.serial_tracking, 'none') as serial_tracking, COALESCE(products.warranty_days, 0) as warranty_days`
+	groupCols := "products.id, products.name, products.sku, products.barcode_upc, products.purchase_price, products.selling_price, products.category_id, products.sub_category_id, products.base_unit_id, products.allow_fractional, units.name, units.symbol, products.serial_tracking, products.warranty_days"
 	hasTaxClasses := h.DB.Migrator().HasTable(&domain.TaxClass{})
 	if hasTaxClasses {
 		selectCols += `, products.tax_class_id, COALESCE(CASE WHEN tax_classes.is_active THEN tax_classes.rate ELSE 0 END, 0) as tax_rate, COALESCE(CASE WHEN tax_classes.is_active THEN tax_classes.is_inclusive ELSE false END, false) as tax_inclusive`
@@ -358,7 +360,7 @@ func (h *SalesHandler) ListProducts(c *gin.Context) {
 		}
 	}
 
-	cacheKey := fmt.Sprintf("pos:products:v4:page:%d:limit:%d:q:%s:status:%s",
+	cacheKey := fmt.Sprintf("pos:products:v5:page:%d:limit:%d:q:%s:status:%s",
 		pq.Page, pq.Limit, pq.Q, pq.Status)
 	if cached, err := repository.GetCache(cacheKey); err == nil && cached != "" {
 		var response gin.H
@@ -650,6 +652,8 @@ func (h *SalesHandler) GetOrderByNumber(c *gin.Context) {
 		}
 		return
 	}
+
+	services.AttachWarranties(h.DB, &order)
 
 	// Compute transient fields
 	order.AdjustedTotal = order.TotalAmount

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { alertActions, alertHref } from '$lib/alerts/links';
+	import { alertActions, alertHref, productHref } from '$lib/alerts/links';
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -620,7 +620,12 @@
 						{#each rules as rule (rule.ProductID)}
 							<li class="rule" class:rule-on={ruleForm.productId === String(rule.ProductID)}>
 								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-semibold text-foreground">{rule.Product?.Name ?? `Product #${rule.ProductID}`}</p>
+									<a
+										href={productHref(rule.Product, rule.ProductID, 'stock')}
+										class="block truncate text-sm font-semibold text-foreground hover:text-primary hover:underline"
+									>
+										{rule.Product?.Name ?? `Product #${rule.ProductID}`}
+									</a>
 									<div class="mt-1 flex flex-wrap gap-1">
 										{#if rule.LowStockLevel}<span class="pill">Low ≤ {rule.LowStockLevel}</span>{/if}
 										{#if rule.OverStockLevel}<span class="pill">High ≥ {rule.OverStockLevel}</span>{/if}

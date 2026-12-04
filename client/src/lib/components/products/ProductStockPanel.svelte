@@ -2,7 +2,12 @@
      (lot) with cost, value and expiry, and one-click stock actions. -->
 <script lang="ts">
 	import { inventoryApi } from '$lib/api/resources';
+	import { batchPricingApi } from '$lib/api/commerce';
+	import { toast } from 'svelte-sonner';
+	import SupplierPriceList from './SupplierPriceList.svelte';
+	import ProductSerials from './ProductSerials.svelte';
 	import { formatCurrency } from '$lib/utils';
+	import { locationHref } from '$lib/products/links';
 	import { settings } from '$lib/stores/settings';
 	import { auth } from '$lib/stores/auth';
 	import {
@@ -19,7 +24,47 @@
 		Loader2
 	} from 'lucide-svelte';
 
-	let { productId, onviewsales }: { productId: number; onviewsales?: () => void } = $props();
+	let {
+		productId,
+		onviewsales,
+		serialTracking = 'none'
+	}: { productId: number; onviewsales?: () => void; serialTracking?: string } = $props();
+
+	const canPrice = auth.hasPermission('pricing.write');
+	let repriceRow = $state<Row | null>(null);
+	let rpPrice = $state<string>('');
+	let rpMrp = $state<string>('');
+	let rpCatalog = $state(false);
+	let rpSaving = $state(false);
+	function openReprice(r: Row) {
+		repriceRow = r;
+		rpPrice = r.HasOwnPrice && r.SellingPrice ? String(r.SellingPrice) : '';
+		rpMrp = r.MRP ? String(r.MRP) : '';
+		rpCatalog = false;
+	}
+	async function saveReprice(e: SubmitEvent) {
+		e.preventDefault();
+		if (!repriceRow) return;
+		const price = rpPrice === '' ? null : Number(rpPrice);
+		const mrp = rpMrp === '' ? null : Number(rpMrp);
+		if (price != null && mrp != null && mrp > 0 && price > mrp) {
+			toast.error('Selling price cannot be above MRP');
+			return;
+		}
+		rpSaving = true;
+		try {
+			await batchPricingApi.reprice(repriceRow.ID, { sellingPrice: price, mrp, applyToCatalog: rpCatalog });
+			toast.success(`Batch ${repriceRow.BatchNumber} repriced`, {
+				description: 'New price applies to sales from now on. Cost and stock value are unchanged.'
+			});
+			repriceRow = null;
+			load();
+		} catch (err: any) {
+			toast.error(err?.response?.data?.error || 'Could not reprice batch');
+		} finally {
+			rpSaving = false;
+		}
+	}
 
 	type Row = {
 		ID: number;
@@ -32,6 +77,13 @@
 		ExpiryDate?: string | null;
 		CreatedAt: string;
 		BaseUnitSymbol: string;
+		SupplierID?: number;
+		SupplierName?: string;
+		PurchaseOrderID?: number;
+		ReceivedUnitCost?: number;
+		SellingPrice?: number;
+		HasOwnPrice?: boolean;
+		MRP?: number | null;
 	};
 
 	let loading = $state(true);
@@ -79,10 +131,10 @@
 	};
 	const expiring = $derived(active.filter((r) => expiryOf(r.ExpiryDate).days <= 30).length);
 	const byLocation = $derived.by(() => {
-		const m = new Map<string, { qty: number; value: number; batches: number }>();
+		const m = new Map<string, { id: number; qty: number; value: number; batches: number }>();
 		for (const r of active) {
 			const k = r.LocationName || 'Unassigned';
-			const v = m.get(k) ?? { qty: 0, value: 0, batches: 0 };
+			const v = m.get(k) ?? { id: r.LocationID, qty: 0, value: 0, batches: 0 };
 			v.qty += r.Quantity;
 			v.value += r.Value || r.Quantity * r.UnitCost;
 			v.batches += 1;
@@ -117,7 +169,11 @@
 			<ul class="divide-y divide-border/60">
 				{#each byLocation as [name, v] (name)}
 					<li class="flex items-center gap-4 px-5 py-3 text-sm">
-						<span class="min-w-0 flex-1 font-medium">{name}</span>
+						{#if v.id}
+							<a href={locationHref(v.id)} class="min-w-0 flex-1 font-medium text-foreground hover:text-primary hover:underline">{name}</a>
+						{:else}
+							<span class="min-w-0 flex-1 font-medium">{name}</span>
+						{/if}
 						<span class="w-40"><span class="block h-1.5 overflow-hidden rounded-full bg-muted"><span class="block h-full rounded-full bg-primary" style="width:{onHand ? (v.qty / onHand) * 100 : 0}%"></span></span></span>
 						<span class="num-mono w-24 text-right">{num(v.qty)} {unit}</span>
 						<span class="num-mono w-28 text-right text-muted-foreground">{money(v.value)}</span>
@@ -146,18 +202,49 @@
 		{:else}
 			<div class="overflow-x-auto">
 				<table class="sp-t">
-					<thead><tr><th>Batch</th><th>Location</th><th class="r">On hand</th><th class="r">Unit cost</th><th class="r">Value</th><th>Expiry</th><th>Received</th>{#if canWrite}<th class="r">Actions</th>{/if}</tr></thead>
+					<thead><tr><th>Batch</th><th>Location</th><th class="r">On hand</th><th class="r" title="What was paid per unit for this batch (landed)">Buy cost</th><th class="r" title="Selling price for this batch, and printed MRP">Sell price</th><th class="r">Value</th><th>Expiry</th><th>Received from</th>{#if canWrite}<th class="r">Actions</th>{/if}</tr></thead>
 					<tbody>
 						{#each rows as r (r.ID)}
 							{@const ex = expiryOf(r.ExpiryDate)}
 							<tr class:sp-empty={r.Quantity <= 0}>
 								<td class="num-mono font-semibold break-all">{r.BatchNumber}</td>
-								<td>{r.LocationName || '—'}</td>
+								<td>
+									{#if r.LocationID && r.LocationName}
+										<a href={locationHref(r.LocationID)} class="hover:text-primary hover:underline">{r.LocationName}</a>
+									{:else}
+										{r.LocationName || '—'}
+									{/if}
+								</td>
 								<td class="r num-mono font-semibold">{num(r.Quantity)}</td>
-								<td class="r num-mono">{money(r.UnitCost)}</td>
+								<td class="r num-mono">
+									{money(r.ReceivedUnitCost || r.UnitCost)}
+									{#if r.ReceivedUnitCost && Math.abs(r.ReceivedUnitCost - r.UnitCost) > 0.0001}
+										<span class="block text-[0.6875rem] text-muted-foreground" title="Weighted-average cost now carried by this batch">avg {money(r.UnitCost)}</span>
+									{/if}
+								</td>
+								<td class="r num-mono">
+									{#if canPrice && r.Quantity > 0}
+										<button type="button" class="sp-price" onclick={() => openReprice(r)} title="Change this batch's selling price / MRP">
+											{money(r.SellingPrice ?? 0)}
+										</button>
+									{:else}
+										{money(r.SellingPrice ?? 0)}
+									{/if}
+									<span class="block text-[0.6875rem] text-muted-foreground">
+										{#if r.HasOwnPrice}batch price{:else}catalog{/if}{#if r.MRP} · MRP {money(r.MRP)}{/if}
+									</span>
+								</td>
 								<td class="r num-mono">{money(r.Value || r.Quantity * r.UnitCost)}</td>
 								<td><span class="sp-exp" data-tone={ex.tone}>{ex.label}</span>{#if r.ExpiryDate && ex.tone !== 'ok'}<span class="block text-[0.6875rem] text-muted-foreground">{date(r.ExpiryDate)}</span>{/if}</td>
-								<td class="text-xs text-muted-foreground">{date(r.CreatedAt)}</td>
+								<td class="text-xs">
+									{#if r.SupplierID}
+										<a href={`/suppliers/${r.SupplierID}`} class="hover:text-primary hover:underline">{r.SupplierName || `Supplier #${r.SupplierID}`}</a>
+									{/if}
+									{#if r.PurchaseOrderID}
+										<a href={`/purchase-orders/${r.PurchaseOrderID}`} class="block text-primary hover:underline">PO #{r.PurchaseOrderID}</a>
+									{/if}
+									<span class="block text-muted-foreground">{date(r.CreatedAt)}</span>
+								</td>
 								{#if canWrite}
 									<td class="r">
 										{#if r.Quantity > 0}
@@ -176,9 +263,57 @@
 			</div>
 		{/if}
 	</section>
+
+	<SupplierPriceList {productId} />
+
+	{#if serialTracking !== 'none'}
+		<ProductSerials {productId} />
+	{/if}
 </div>
 
+{#if repriceRow}
+	<div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) repriceRow = null; }}>
+		<form class="w-full max-w-sm space-y-3 rounded-2xl border border-border bg-card p-5 shadow-2xl" onsubmit={saveReprice}>
+			<div>
+				<h3 class="text-base font-semibold">Reprice batch {repriceRow.BatchNumber}</h3>
+				<p class="text-xs text-muted-foreground">
+					Per {repriceRow.BaseUnitSymbol || 'unit'} · bought at {money(repriceRow.ReceivedUnitCost || repriceRow.UnitCost)} · {num(repriceRow.Quantity)} left
+				</p>
+			</div>
+			<label class="block text-sm">
+				<span class="text-xs font-medium text-muted-foreground">Selling price (empty = catalog price)</span>
+				<input type="number" min="0" step="0.01" bind:value={rpPrice} class="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3 num-mono" />
+			</label>
+			{#if rpPrice !== '' && Number(rpPrice) > 0}
+				{@const cost = repriceRow.ReceivedUnitCost || repriceRow.UnitCost}
+				<p class="text-xs {Number(rpPrice) < cost ? 'text-destructive' : 'text-muted-foreground'}">
+					Margin {cost > 0 ? (((Number(rpPrice) - cost) / Number(rpPrice)) * 100).toFixed(1) : '—'}% · profit {money(Number(rpPrice) - cost)} per unit
+				</p>
+			{/if}
+			<label class="block text-sm">
+				<span class="text-xs font-medium text-muted-foreground">Printed MRP (optional ceiling)</span>
+				<input type="number" min="0" step="0.01" bind:value={rpMrp} class="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3 num-mono" />
+			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<input type="checkbox" bind:checked={rpCatalog} /> Also make this the catalog price
+			</label>
+			<p class="text-[0.6875rem] text-muted-foreground">Only future sales change. Inventory value and past profit stay exactly as booked.</p>
+			<div class="flex justify-end gap-2">
+				<button type="button" class="sp-btn" onclick={() => (repriceRow = null)}>Cancel</button>
+				<button type="submit" class="sp-btn sp-primary" disabled={rpSaving}>{#if rpSaving}<Loader2 class="h-4 w-4 animate-spin" />{/if} Save price</button>
+			</div>
+		</form>
+	</div>
+{/if}
+
 <style>
+	.sp-price {
+		border-bottom: 1px dashed hsl(var(--primary) / 0.5);
+		color: hsl(var(--foreground));
+	}
+	.sp-price:hover {
+		color: hsl(var(--primary));
+	}
 	.sp-kpis {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { toast } from 'svelte-sonner';
+	import { catalogTabHref, productHref, subCategoryHref } from '$lib/products/links';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import { Select } from '$lib/components/ui/select';
@@ -95,10 +96,31 @@
 	const discountLabel = (p: Promotion) =>
 		p.DiscountType === 'PERCENTAGE' ? `${p.DiscountValue}% off` : `${money(p.DiscountValue)} off`;
 	function targetOf(p: Promotion) {
-		if (p.Product) return { kind: 'Product', name: p.Product.Name, icon: Package };
-		if (p.SubCategory) return { kind: 'Sub-category', name: p.SubCategory.Name, icon: Layers };
-		if (p.Category) return { kind: 'Category', name: p.Category.Name, icon: Layers };
-		return { kind: 'Everything', name: 'All products', icon: Tag };
+		if (p.Product) {
+			return {
+				kind: 'Product',
+				name: p.Product.Name,
+				icon: Package,
+				href: productHref(p.Product, { fallbackId: p.ProductID, tab: 'performance' })
+			};
+		}
+		if (p.SubCategory) {
+			return {
+				kind: 'Sub-category',
+				name: p.SubCategory.Name,
+				icon: Layers,
+				href: p.SubCategoryID ? subCategoryHref(p.SubCategoryID) : catalogTabHref('sub-categories')
+			};
+		}
+		if (p.Category) {
+			return {
+				kind: 'Category',
+				name: p.Category.Name,
+				icon: Layers,
+				href: catalogTabHref('categories')
+			};
+		}
+		return { kind: 'Everything', name: 'All products', icon: Tag, href: null as string | null };
 	}
 
 	let promotions = $state<Promotion[]>([]);
@@ -374,7 +396,19 @@
 		</div>
 
 		<div class="camp-meta">
-			<span class="flex min-w-0 items-center gap-1.5"><TargetIcon class="h-3.5 w-3.5 shrink-0" /><span class="truncate">{target.kind}: <strong>{target.name}</strong></span></span>
+			<span class="flex min-w-0 items-center gap-1.5">
+				<TargetIcon class="h-3.5 w-3.5 shrink-0" />
+				<span class="truncate">
+					{target.kind}:
+					{#if target.href}
+						<a href={target.href} class="font-semibold text-foreground hover:text-primary hover:underline">
+							{target.name}
+						</a>
+					{:else}
+						<strong>{target.name}</strong>
+					{/if}
+				</span>
+			</span>
 			<span class="flex items-center gap-1.5 whitespace-nowrap"><CalendarRange class="h-3.5 w-3.5" />{fmtDay(p.StartDate)} – {fmtDay(p.EndDate)}</span>
 		</div>
 

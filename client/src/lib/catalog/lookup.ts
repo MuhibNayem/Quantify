@@ -47,8 +47,44 @@ export interface CategoryMapping {
 	ExampleProduct: string;
 }
 
+export interface CommercialProviderInfo {
+	id: 'barcodelookup' | 'goupc' | 'eansearch';
+	name: string;
+	description: string;
+	docsUrl: string;
+	envVar: string;
+	configured: boolean;
+	source: 'settings' | 'env' | 'none';
+	keyHint?: string;
+}
+
+export interface BarcodeCacheStats {
+	cachedProducts: number;
+	totalCacheHits: number;
+	savedExternalCalls: number;
+}
+
+export interface BarcodeLookupProvidersResponse {
+	providers: CommercialProviderInfo[];
+	priorityOrder: string[];
+	cacheStats: BarcodeCacheStats;
+	encryptionReady: boolean;
+}
+
 export async function lookupBarcode(code: string): Promise<{ product: GlobalProduct; local: LocalCategoryMatch; disabled?: boolean }> {
 	return (await api.get('/barcode/catalog-lookup', { params: { code } })).data;
+}
+
+export async function getLookupProviders(): Promise<BarcodeLookupProvidersResponse> {
+	return (await api.get<BarcodeLookupProvidersResponse>('/barcode/lookup-providers')).data;
+}
+
+export async function updateLookupProviders(payload: {
+	apiKeys?: Record<string, string>;
+	clearKeys?: string[];
+	priorityOrder?: string[];
+}): Promise<BarcodeLookupProvidersResponse> {
+	return (await api.put<BarcodeLookupProvidersResponse>('/barcode/lookup-providers', payload)).data;
 }
 
 export const categoryMappingsApi = {

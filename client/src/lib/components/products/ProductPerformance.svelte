@@ -8,7 +8,19 @@
 	import { downloadCsv } from '$lib/analytics/csv';
 	import { rangeParams } from '$lib/analytics/range';
 
-	let { productId, from, to, tz }: { productId: number; from: string; to: string; tz: string } = $props();
+	let {
+		productId,
+		from,
+		to,
+		tz,
+		onviewstock
+	}: {
+		productId: number;
+		from: string;
+		to: string;
+		tz: string;
+		onviewstock?: () => void;
+	} = $props();
 
 	type Batch = {
 		batchId: number;
@@ -127,9 +139,16 @@
 			<header class="pp-head">
 				<div class="flex items-center gap-2"><Layers class="h-4 w-4 text-primary" /><h3>By batch</h3></div>
 				<p class="text-xs text-muted-foreground">Which stock lot each sale came from, its buying cost, and the price it sold at.</p>
-				{#if sold.length}
-					<button type="button" class="pp-csv" onclick={() => downloadCsv(`${data!.product.sku}-batches-${from}-${to}`, (data?.batches ?? []).map((b) => ({ Batch: b.batchNumber, Location: b.location, Received: b.receivedAt ?? '', Expiry: b.expiryDate ?? '', 'Buy cost': b.buyCost, 'Units sold': b.unitsSold, 'Avg sell price': b.avgSellPrice, Revenue: b.revenue, Profit: b.profit, Remaining: b.remaining })))}><Download class="h-3.5 w-3.5" /> CSV</button>
-				{/if}
+				<div class="pp-csv flex items-center gap-3">
+					{#if onviewstock}
+						<button type="button" class="text-xs font-medium text-primary hover:underline" onclick={onviewstock}>
+							Stock & batches →
+						</button>
+					{/if}
+					{#if sold.length}
+						<button type="button" class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline" onclick={() => downloadCsv(`${data!.product.sku}-batches-${from}-${to}`, (data?.batches ?? []).map((b) => ({ Batch: b.batchNumber, Location: b.location, Received: b.receivedAt ?? '', Expiry: b.expiryDate ?? '', 'Buy cost': b.buyCost, 'Units sold': b.unitsSold, 'Avg sell price': b.avgSellPrice, Revenue: b.revenue, Profit: b.profit, Remaining: b.remaining })))}><Download class="h-3.5 w-3.5" /> CSV</button>
+					{/if}
+				</div>
 			</header>
 			{#if !sold.length && !unsoldInStock.length}
 				<p class="pp-none">No sales and no stock in this period.</p>

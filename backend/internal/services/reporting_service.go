@@ -543,7 +543,7 @@ func (s *ReportingService) GetBasketAnalysisReport(startDate, endDate time.Time,
 		if cached, err := repository.GetCache(cacheKey); err == nil && cached != "" {
 			var entry struct {
 				Items []repository.BasketAnalysisItem `json:"items"`
-				Total int                              `json:"total"`
+				Total int                             `json:"total"`
 			}
 			if err := json.Unmarshal([]byte(cached), &entry); err == nil {
 				return entry.Items, entry.Total, nil
@@ -558,7 +558,7 @@ func (s *ReportingService) GetBasketAnalysisReport(startDate, endDate time.Time,
 
 	entry := struct {
 		Items []repository.BasketAnalysisItem `json:"items"`
-		Total int                              `json:"total"`
+		Total int                             `json:"total"`
 	}{Items: data, Total: total}
 	if jsonBytes, err := json.Marshal(entry); err == nil {
 		repository.SetCache(cacheKey, string(jsonBytes), 24*time.Hour)

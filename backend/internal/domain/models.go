@@ -42,6 +42,14 @@ type Product struct {
 	TaxClass   *TaxClass `json:"TaxClass,omitempty"`
 	// ProductUnits are the alternate units this product can be sold/purchased in.
 	ProductUnits []ProductUnit `gorm:"foreignKey:ProductID" json:"ProductUnits"`
+	// Warranty policy applied to every unit sold. WarrantyDays 0 = no warranty.
+	WarrantyDays     int    `gorm:"default:0" json:"WarrantyDays"`
+	WarrantyType     string `gorm:"default:''" json:"WarrantyType"`     // replacement | repair | replacement_then_repair
+	WarrantyProvider string `gorm:"default:''" json:"WarrantyProvider"` // shop | brand | supplier
+	WarrantyTerms    string `gorm:"type:text;default:''" json:"WarrantyTerms"`
+	// SerialTracking: none | optional | required. Required forces the cashier
+	// to scan one serial/IMEI per unit sold.
+	SerialTracking string `gorm:"default:'none'" json:"SerialTracking"`
 }
 
 // GetID implements the Searchable interface for Product.
@@ -169,6 +177,19 @@ type Batch struct {
 	// always reconciles GL 1200 Inventory to exactly $0.0000.
 	RemainingValue *decimal.Decimal `gorm:"type:numeric(19,4)"`
 	ExpiryDate     *time.Time       // Pointer to allow null for non-perishable
+	// Purchase lineage: which supplier sent this batch and on which PO line.
+	SupplierID          *uint `gorm:"index" json:"SupplierID,omitempty"`
+	PurchaseOrderID     *uint `gorm:"index" json:"PurchaseOrderID,omitempty"`
+	PurchaseOrderItemID *uint `json:"PurchaseOrderItemID,omitempty"`
+	// ReceivedUnitCost is the landed cost per base unit at receipt. Unlike
+	// UnitCost it is never rewritten by weighted-average pooling, so the
+	// original buying price of every batch stays visible.
+	ReceivedUnitCost float64 `gorm:"type:numeric(14,4);default:0" json:"ReceivedUnitCost"`
+	// SellingPrice / MRP are per base unit for this batch only. nil means the
+	// catalog price applies. Under batch pricing mode POS charges the price
+	// of the batch actually handed over, so old stock keeps its old price.
+	SellingPrice *float64 `gorm:"type:numeric(14,4)" json:"SellingPrice,omitempty"`
+	MRP          *float64 `gorm:"type:numeric(14,4)" json:"MRP,omitempty"`
 }
 
 // StockAdjustment represents a manual adjustment to stock levels.
@@ -396,7 +417,7 @@ type PurchaseOrder struct {
 	ExpectedDeliveryDate *time.Time
 	ActualDeliveryDate   *time.Time
 	CreatedBy            uint  // UserID of the creator
-	ApprovedBy           *uint               // UserID of the approver
+	ApprovedBy           *uint // UserID of the approver
 	ApprovedAt           *time.Time
 	InputVATAmount       decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"InputVATAmount"`
 	LandedCostAmount     decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"LandedCostAmount"`

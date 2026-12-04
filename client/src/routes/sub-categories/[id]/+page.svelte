@@ -29,7 +29,7 @@
 			<Breadcrumbs
 				items={[
 					{ label: 'Catalog', href: '/catalog' },
-					{ label: 'Sub-Categories', href: '/catalog' },
+					{ label: 'Sub-Categories', href: '/catalog?tab=sub-categories' },
 					{ label: subCategory.Name }
 				]}
 			/>
@@ -44,7 +44,7 @@
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
 				<a
-					href="/catalog"
+					href="/catalog?tab=sub-categories"
 					class="btn-soft inline-flex h-10 items-center gap-2 px-4 text-sm font-medium"
 				>
 					<ArrowLeft class="h-4 w-4" />

@@ -45,7 +45,9 @@ import {
 	BrainCircuit,
 	KeyRound,
 	PackageSearch,
-	CalendarClock
+	CalendarClock,
+	Layers,
+	ListOrdered
 } from 'lucide-svelte';
 
 export type NavSubItem = {
@@ -130,6 +132,13 @@ export const navSections: NavSection[] = [
 						href: '/returns',
 						icon: Undo2,
 						anyPermission: ['returns.manage', 'returns.request']
+					},
+					{
+						label: 'Warranty & Service',
+						description: 'Lookup by serial/IMEI, claims & repairs',
+						href: '/warranty',
+						icon: ShieldCheck,
+						anyPermission: ['pos.access', 'returns.manage']
 					}
 				]
 			},
@@ -165,11 +174,47 @@ export const navSections: NavSection[] = [
 				defaultOpen: true,
 				children: [
 					{
-						label: 'Catalog',
-						description: 'Products, categories & partners',
-						href: '/catalog',
+						label: 'Products',
+						description: 'Catalog items, pricing & scan-to-add',
+						href: '/catalog?tab=products',
+						icon: Boxes,
+						permission: 'products.read',
+						defaultForPath: true
+					},
+					{
+						label: 'Categories',
+						description: 'Top-level product categories',
+						href: '/catalog?tab=categories',
 						icon: Boxes,
 						permission: 'products.read'
+					},
+					{
+						label: 'Sub-categories',
+						description: 'Nested category tree',
+						href: '/catalog?tab=sub-categories',
+						icon: Boxes,
+						permission: 'products.read'
+					},
+					{
+						label: 'Suppliers',
+						description: 'Vendors, price lists & lead times',
+						href: '/catalog?tab=suppliers',
+						icon: Boxes,
+						permission: 'products.read'
+					},
+					{
+						label: 'Locations',
+						description: 'Stores & warehouses',
+						href: '/catalog?tab=locations',
+						icon: Boxes,
+						permission: 'products.read'
+					},
+					{
+						label: 'Global category mapping',
+						description: 'Map marketplace categories to yours',
+						href: '/catalog?tab=mappings',
+						icon: Boxes,
+						permission: 'categories.read'
 					},
 					{
 						label: 'Bulk Ops',
@@ -385,6 +430,13 @@ export const navSections: NavSection[] = [
 						permission: 'reports.view'
 					},
 					{
+						label: 'Items sold',
+						description: 'Every product: qty, avg sell & buy, profit',
+						href: '/reports?view=items',
+						icon: ListOrdered,
+						permission: 'reports.sales'
+					},
+					{
 						label: 'Inventory',
 						description: 'Stock value, age, slow movers, losses',
 						href: '/reports?view=inventory',
@@ -512,6 +564,20 @@ export const navSections: NavSection[] = [
 						description: 'Tax, bargaining & discount guardrails',
 						href: '/settings?view=sales',
 						icon: Store,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Pricing & Costing',
+						description: 'Batch prices, MRP & FIFO/WAC costing',
+						href: '/settings?view=inventory',
+						icon: Layers,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Warranty & Serials',
+						description: 'Cover, receipts & claims',
+						href: '/settings?view=warranty',
+						icon: ShieldCheck,
 						permission: 'settings.view'
 					},
 					{

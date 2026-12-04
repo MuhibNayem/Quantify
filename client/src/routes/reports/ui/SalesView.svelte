@@ -199,7 +199,7 @@
 				display: `${r.ReturnCount}`,
 				sub: [r.ReturnRate ? `${(r.ReturnRate * (r.ReturnRate <= 1 ? 100 : 1)).toFixed(1)}% return rate` : '', r.Reason].filter(Boolean).join(' · '),
 				tone: 'warning',
-				href: `/products/${r.ProductID}`
+				href: `/products/${r.ProductID}?tab=performance`
 			}))}
 		/>
 	</ReportCard>

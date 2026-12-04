@@ -403,7 +403,11 @@
 		unitId: '',
 		batchNumber: suggestBatchNumber(),
 		fundingSource: 'adjustment' as 'adjustment' | 'opening_balance',
-		expiryDate: ''
+		expiryDate: '',
+		unitCost: '',
+		sellingPrice: '',
+		mrp: '',
+		serials: ''
 	});
 	const receiveQty = $derived(Number(receive.quantity));
 	const receiveUnit = $derived(resolveSelectedUnit(receive.unitId));
@@ -432,7 +436,13 @@
 				...(receive.unitId ? { unitId: Number(receive.unitId) } : {}),
 				batchNumber: batchNo,
 				fundingSource: receive.fundingSource,
-				...(receive.expiryDate ? { expiryDate: new Date(receive.expiryDate).toISOString() } : {})
+				...(receive.expiryDate ? { expiryDate: new Date(receive.expiryDate).toISOString() } : {}),
+				...(Number(receive.unitCost) > 0 ? { unitCost: Number(receive.unitCost) } : {}),
+				...(Number(receive.sellingPrice) > 0 ? { sellingPrice: Number(receive.sellingPrice) } : {}),
+				...(Number(receive.mrp) > 0 ? { mrp: Number(receive.mrp) } : {}),
+				...(receive.serials.trim()
+					? { serialNumbers: receive.serials.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean) }
+					: {})
 			});
 			invalidateCache('dashboard:');
 			lastReceivedBatch = batchNo;
@@ -441,6 +451,10 @@
 			});
 			receive.quantity = '';
 			receive.expiryDate = '';
+			receive.unitCost = '';
+			receive.sellingPrice = '';
+			receive.mrp = '';
+			receive.serials = '';
 			receive.batchNumber = suggestBatchNumber();
 			await loadProductContext();
 		} catch (error) {
@@ -835,10 +849,10 @@
 							Label
 						</Button>
 						<a
-							href="/products/{encodeURIComponent(product.SKU)}"
+							href="/products/{encodeURIComponent(product.SKU)}?tab=stock"
 							class="inline-flex h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
 						>
-							Details
+							Stock & batches
 							<ExternalLink class="h-3.5 w-3.5" />
 						</a>
 						<Button
@@ -1050,6 +1064,31 @@
 								</div>
 							</div>
 						</div>
+
+						<fieldset class="form-section space-y-3">
+							<legend class="form-legend">Cost & shelf price for this batch</legend>
+							<div class="grid gap-3 sm:grid-cols-3">
+								<div>
+									<Label for="rcv-cost" class="field-label">Buying cost / {receiveUnit.symbol}</Label>
+									<Input id="rcv-cost" type="number" min="0" step="0.01" bind:value={receive.unitCost} placeholder="Product cost" class="num-mono h-11" />
+								</div>
+								<div>
+									<Label for="rcv-price" class="field-label">Selling price / {receiveUnit.symbol}</Label>
+									<Input id="rcv-price" type="number" min="0" step="0.01" bind:value={receive.sellingPrice} placeholder="Catalog price" class="num-mono h-11" />
+								</div>
+								<div>
+									<Label for="rcv-mrp" class="field-label">Printed MRP / {receiveUnit.symbol}</Label>
+									<Input id="rcv-mrp" type="number" min="0" step="0.01" bind:value={receive.mrp} placeholder="Optional" class="num-mono h-11" />
+								</div>
+							</div>
+							<p class="text-xs text-muted-foreground">
+								Leave the selling price empty to keep the catalog price. With batch pricing on, this batch sells at its own price until it runs out; the MRP is never exceeded.
+							</p>
+							<div>
+								<Label for="rcv-serials" class="field-label">Serial / IMEI numbers (optional)</Label>
+								<Input id="rcv-serials" bind:value={receive.serials} placeholder="Scan, separated by commas or spaces" class="h-11 font-mono" />
+							</div>
+						</fieldset>
 
 						<fieldset class="form-section space-y-3">
 							<legend class="form-legend">Accounting Funding Source</legend>

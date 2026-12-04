@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { formatCurrency, formatDate, orderNumber } from '$lib/utils';
 	import Breadcrumbs from '$lib/components/ui/breadcrumbs.svelte';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
 	import { fade, fly } from 'svelte/transition';
 	import api from '$lib/api';
 	import { auth } from '$lib/stores/auth';
@@ -13,7 +14,7 @@
 	import ActivityHistory from '$lib/components/activity-history.svelte';
 	import ThermalReceiptModal from '$lib/components/pos/ThermalReceiptModal.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Calendar, Package, Printer } from 'lucide-svelte';
+	import { Calendar, Package, Printer, ShieldCheck } from 'lucide-svelte';
 
 	let orderId = $page.params.orderNumber;
 
@@ -204,7 +205,7 @@
 							class="h-8 gap-1.5 text-xs"
 						>
 							<Printer class="h-3.5 w-3.5" />
-							Print Thermal Receipt
+							Print / PDF Invoice
 						</Button>
 						<span class="overline">Total Amount</span>
 						<div class="flex flex-col items-end">
@@ -246,9 +247,13 @@
 												{/if}
 											</div>
 											<div class="min-w-0">
-												<p class="truncate font-medium text-foreground">
-													{item.Product?.Name || `Product #${item.ProductID}`}
-												</p>
+												<ProductLink
+													product={item.Product}
+													id={item.ProductID}
+													tab="performance"
+													showSku
+													class="truncate"
+												/>
 												<p class="text-sm text-muted-foreground">
 													{#if item.ReturnedQty > 0}
 														<span class="font-medium text-warning"
@@ -258,7 +263,26 @@
 														> •
 													{/if}
 													<span class="num-mono">{formatCurrency(item.UnitPrice)}</span> / unit
+													{#if item.PriceSource === 'batch'}
+														<span class="ml-1 rounded bg-teal-500/12 px-1.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">batch price</span>
+													{/if}
 												</p>
+												{#if item.SerialNumbers}
+													<p class="mt-0.5 font-mono text-xs text-muted-foreground">
+														S/N {item.SerialNumbers.split(',').join(', ')}
+													</p>
+												{/if}
+												{#each item.Warranties ?? [] as w (w.ID)}
+													<a
+														href={`/warranty?q=${encodeURIComponent(w.WarrantyNumber)}`}
+														class="mt-1 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/8 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+														title="Open warranty / start a claim"
+													>
+														<ShieldCheck class="h-3 w-3" />
+														{w.WarrantyNumber}{w.SerialNumber ? ` · ${w.SerialNumber}` : ''} ·
+														{w.IsExpired ? 'expired' : `${w.DaysRemaining}d left`}
+													</a>
+												{/each}
 											</div>
 										</div>
 										<div class="text-right">

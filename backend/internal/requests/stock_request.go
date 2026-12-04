@@ -14,6 +14,11 @@ type StockInBatchRequest struct {
 	BatchNumber   string     `json:"batchNumber" binding:"required"`
 	ExpiryDate    *time.Time `json:"expiryDate"` // Optional for non-perishable
 	FundingSource string     `json:"fundingSource" binding:"omitempty,oneof=opening_balance adjustment"`
+	// Optional batch shelf price and MRP per entered unit, supplier and serials.
+	SellingPrice  *float64 `json:"sellingPrice,omitempty" binding:"omitempty,gte=0"`
+	MRP           *float64 `json:"mrp,omitempty" binding:"omitempty,gte=0"`
+	SupplierID    *uint    `json:"supplierId,omitempty"`
+	SerialNumbers []string `json:"serialNumbers,omitempty" binding:"omitempty,max=5000,dive,max=80"`
 }
 
 // StockAdjustmentRequest represents the request body for performing a manual stock adjustment.
@@ -40,6 +45,10 @@ type CheckoutItem struct {
 	OverrideReason       string           `json:"overrideReason,omitempty"`       // audit reason for negotiated price
 	OverrideApprovalCode string           `json:"overrideApprovalCode,omitempty"` // single-use manager approval code for floor/margin exceptions
 	SaveAsCustomerPrice  bool             `json:"saveAsCustomerPrice,omitempty"`  // persist negotiated price as customer's default rate
+	// BatchID pins this line to one batch (cashier batch picker). nil = automatic FEFO/FIFO.
+	BatchID *uint `json:"batchId,omitempty"`
+	// SerialNumbers lists the serial/IMEI of each unit handed over.
+	SerialNumbers []string `json:"serialNumbers,omitempty" binding:"omitempty,max=500,dive,max=80"`
 }
 
 type CheckoutRequest struct {
@@ -47,16 +56,19 @@ type CheckoutRequest struct {
 	CustomerID         *uint             `json:"customerId"`
 	PaymentMethod      string            `json:"paymentMethod" binding:"omitempty,oneof=bkash card cash bank credit advance split"` // "credit" = unpaid delivery (accounts receivable)
 	Payments           []CheckoutPayment `json:"payments" binding:"omitempty,dive"`
-	PointsToRedeem     int               `json:"pointsToRedeem"`                     // Optional points to redeem
+	PointsToRedeem     int               `json:"pointsToRedeem"`                         // Optional points to redeem
 	RegisterLocationID *uint             `json:"registerLocationId" binding:"omitempty"` // Register-specific location override for stock deduction
-	DueDate            *time.Time        `json:"dueDate"`                            // for credit sales: when payment is due
+	DueDate            *time.Time        `json:"dueDate"`                                // for credit sales: when payment is due
 	// Manual discount (admin opt-in; requires pos.discount permission).
 	ManualDiscountType   string  `json:"manualDiscountType" binding:"omitempty,oneof=percent fixed"` // "" | "percent" | "fixed"
 	ManualDiscountValue  float64 `json:"manualDiscountValue" binding:"omitempty,gte=0"`
 	ManualDiscountReason string  `json:"manualDiscountReason"`
 	// Offline POS reconciliation metadata (populated on offline-queued replays).
-	OfflineReplay     bool       `json:"offlineReplay,omitempty"`
-	OfflineTerminalID string     `json:"offlineTerminalId,omitempty" binding:"omitempty,max=64"`
-	OfflineOrderRef   string     `json:"offlineOrderRef,omitempty" binding:"omitempty,max=80"`
-	OfflineOccurredAt *time.Time `json:"offlineOccurredAt,omitempty"`
+	// Optional warranty holder details for walk-in customers.
+	WarrantyCustomerName  string     `json:"warrantyCustomerName,omitempty" binding:"omitempty,max=120"`
+	WarrantyCustomerPhone string     `json:"warrantyCustomerPhone,omitempty" binding:"omitempty,max=40"`
+	OfflineReplay         bool       `json:"offlineReplay,omitempty"`
+	OfflineTerminalID     string     `json:"offlineTerminalId,omitempty" binding:"omitempty,max=64"`
+	OfflineOrderRef       string     `json:"offlineOrderRef,omitempty" binding:"omitempty,max=80"`
+	OfflineOccurredAt     *time.Time `json:"offlineOccurredAt,omitempty"`
 }

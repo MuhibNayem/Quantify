@@ -407,6 +407,13 @@ func (s *InventoryDepthService) SplitBatch(ctx context.Context, sourceBatchID ui
 			UnitCost:       source.UnitCost,
 			RemainingValue: splitValPtr,
 			ExpiryDate:     source.ExpiryDate,
+			// A split is the same goods: keep price, MRP and purchase lineage.
+			ReceivedUnitCost:    source.ReceivedUnitCost,
+			SellingPrice:        source.SellingPrice,
+			MRP:                 source.MRP,
+			SupplierID:          source.SupplierID,
+			PurchaseOrderID:     source.PurchaseOrderID,
+			PurchaseOrderItemID: source.PurchaseOrderItemID,
 		}
 		if err := tx.Create(&created).Error; err != nil {
 			return err
@@ -471,6 +478,14 @@ type BatchRow struct {
 	Value          float64    `json:"Value"`
 	ExpiryDate     *time.Time `json:"ExpiryDate"`
 	CreatedAt      time.Time  `json:"CreatedAt"`
+	// Purchase lineage and shelf pricing.
+	SupplierID       *uint    `json:"SupplierID,omitempty"`
+	SupplierName     string   `json:"SupplierName,omitempty"`
+	PurchaseOrderID  *uint    `json:"PurchaseOrderID,omitempty"`
+	ReceivedUnitCost float64  `json:"ReceivedUnitCost"`
+	SellingPrice     float64  `json:"SellingPrice"` // effective per base unit (batch or catalog)
+	HasOwnPrice      bool     `json:"HasOwnPrice"`
+	MRP              *float64 `json:"MRP,omitempty"`
 }
 
 // BatchSummary aggregates live inventory health across batches.
@@ -580,6 +595,22 @@ func (s *InventoryDepthService) ListBatches(ctx context.Context, filter BatchFil
 		return nil, appErrors.NewAppError("Failed to list inventory batches", 500, err)
 	}
 
+	supplierNames := map[uint]string{}
+	{
+		ids := []uint{}
+		for _, b := range batches {
+			if b.SupplierID != nil {
+				ids = append(ids, *b.SupplierID)
+			}
+		}
+		if len(ids) > 0 {
+			var sups []domain.Supplier
+			s.DB.WithContext(ctx).Select("id, name").Where("id IN ?", ids).Find(&sups)
+			for _, sp := range sups {
+				supplierNames[sp.ID] = sp.Name
+			}
+		}
+	}
 	rows := make([]BatchRow, 0, len(batches))
 	var summary BatchSummary
 	for _, b := range batches {
@@ -591,7 +622,7 @@ func (s *InventoryDepthService) ListBatches(ctx context.Context, filter BatchFil
 		if b.Product.BaseUnit.Symbol != "" {
 			unitSym = b.Product.BaseUnit.Symbol
 		}
-		rows = append(rows, BatchRow{
+		row := BatchRow{
 			ID:             b.ID,
 			ProductID:      b.ProductID,
 			ProductName:    b.Product.Name,
@@ -605,7 +636,19 @@ func (s *InventoryDepthService) ListBatches(ctx context.Context, filter BatchFil
 			Value:          math.Round(val*100) / 100,
 			ExpiryDate:     b.ExpiryDate,
 			CreatedAt:      b.CreatedAt,
-		})
+		}
+		row.SupplierID, row.PurchaseOrderID, row.MRP = b.SupplierID, b.PurchaseOrderID, b.MRP
+		if b.SupplierID != nil {
+			row.SupplierName = supplierNames[*b.SupplierID]
+		}
+		row.ReceivedUnitCost = b.ReceivedUnitCost
+		if row.ReceivedUnitCost == 0 {
+			row.ReceivedUnitCost = b.UnitCost
+		}
+		bb := b
+		row.SellingPrice = BatchBasePrice(&bb, b.Product).InexactFloat64()
+		row.HasOwnPrice = b.SellingPrice != nil && *b.SellingPrice > 0
+		rows = append(rows, row)
 	}
 
 	// Compute summary across all active non-empty batches (location-scoped if requested)

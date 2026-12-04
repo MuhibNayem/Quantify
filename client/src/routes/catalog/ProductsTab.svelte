@@ -8,6 +8,8 @@
 	import ProductForm from './components/ProductForm.svelte';
 	import ScanStation from './components/ScanStation.svelte';
 	import { listenForScans } from '$lib/scanner/wedge';
+	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { invalidateCache } from '$lib/cache';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog.svelte';
@@ -15,7 +17,20 @@
 	import type { Category, Location, Product, Supplier } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
 	import { statusBadge } from '$lib/catalog/detailSections';
-	import { PlusCircle, Search, Package, Download, Pencil, Trash2, ScanBarcode } from 'lucide-svelte';
+	import { productHref } from '$lib/products/links';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
+	import {
+		PlusCircle,
+		Search,
+		Package,
+		Download,
+		Pencil,
+		Trash2,
+		ScanBarcode,
+		PanelRightOpen,
+		Boxes,
+		LineChart
+	} from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
@@ -182,17 +197,13 @@
 			filterType: 'select' as const,
 			filterOptions: ['Active', 'Archived', 'Discontinued']
 		},
-		...(auth.hasPermission('products.write') || auth.hasPermission('products.delete')
-			? [
-					{
-						header: $t('catalog.common.actions'),
-						accessorKey: 'id',
-						sortable: false,
-						filterable: false,
-						class: 'text-right'
-					}
-				]
-			: [])
+		{
+			header: $t('catalog.common.actions'),
+			accessorKey: 'id',
+			sortable: false,
+			filterable: false,
+			class: 'text-right'
+		}
 	]);
 
 	const loadAll = async (page = 1) => {
@@ -286,7 +297,7 @@
 			if (search.key === 'sku') {
 				const product = await productsApi.getBySku(search.term.trim());
 				if (product) {
-					onViewDetails(product, 'products');
+					goto(productHref(product));
 				} else {
 					toast.error('Product not found');
 				}
@@ -389,6 +400,15 @@
 	$effect(() => {
 		if (refreshToken >= 0) loadAll();
 	});
+
+	$effect(() => {
+		if ($page.url.searchParams.get('new') === '1' && auth.hasPermission('products.write')) {
+			openCreateProduct();
+			const url = new URL($page.url);
+			url.searchParams.delete('new');
+			goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		}
+	});
 </script>
 
 <div class="flex min-w-0 flex-col gap-4">
@@ -480,7 +500,7 @@
 			onSortChange={handleGridSortChange}
 			onSearchChange={handleGridSearchChange}
 			{loading}
-			onRowClick={(product) => onViewDetails(product, 'products')}
+			onRowClick={(product) => goto(productHref(product))}
 			selectable
 			{allSelected}
 			{someSelected}
@@ -494,8 +514,18 @@
 						onCheckedChange={() => toggleSelect(product.ID)}
 					/>
 				</td>
-				<td class="num-mono whitespace-nowrap text-xs text-muted-foreground">{product.SKU}</td>
-				<td class="font-medium text-foreground">{product.Name}</td>
+				<td class="num-mono whitespace-nowrap text-xs text-muted-foreground">
+					<a
+						href={productHref(product)}
+						onclick={(e) => e.stopPropagation()}
+						class="hover:text-primary hover:underline"
+					>
+						{product.SKU}
+					</a>
+				</td>
+				<td class="max-w-xs">
+					<ProductLink {product} />
+				</td>
 				<td class="col-num whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
 					{#if canEditPrices}
 						<EditableCell
@@ -541,42 +571,71 @@
 						<span class="text-muted-foreground">—</span>
 					{/if}
 				</td>
-				{#if auth.hasPermission('products.write') || auth.hasPermission('products.delete')}
-					<td class="text-right whitespace-nowrap">
-						<div class="flex items-center justify-end gap-1">
-							{#if auth.hasPermission('products.write')}
-								<Button
-									size="icon"
-									variant="ghost"
-									class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
-									aria-label={$t('catalog.common.edit')}
-									title={$t('catalog.common.edit')}
-									onclick={(event) => {
-										event.stopPropagation();
-										editProduct(product);
-									}}
-								>
-									<Pencil class="h-3.5 w-3.5" />
-								</Button>
-							{/if}
-							{#if auth.hasPermission('products.delete')}
-								<Button
-									size="icon"
-									variant="ghost"
-									class="h-8 w-8 text-danger hover:bg-danger/10 hover:text-danger"
-									aria-label={$t('catalog.common.delete')}
-									title={$t('catalog.common.delete')}
-									onclick={(event) => {
-										event.stopPropagation();
-										deleteProduct(product);
-									}}
-								>
-									<Trash2 class="h-3.5 w-3.5" />
-								</Button>
-							{/if}
-						</div>
-					</td>
-				{/if}
+				<td class="text-right whitespace-nowrap">
+					<div class="flex items-center justify-end gap-0.5">
+						<Button
+							size="icon"
+							variant="ghost"
+							class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+							aria-label={`Quick view ${product.Name}`}
+							title="Quick view side sheet"
+							onclick={(event) => {
+								event.stopPropagation();
+								onViewDetails(product, 'products');
+							}}
+						>
+							<PanelRightOpen class="h-3.5 w-3.5" />
+						</Button>
+						<a
+							href={productHref(product, { tab: 'stock' })}
+							onclick={(e) => e.stopPropagation()}
+							aria-label={`Stock and batches for ${product.Name}`}
+							title="Stock & batches"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+						>
+							<Boxes class="h-3.5 w-3.5" />
+						</a>
+						<a
+							href={productHref(product, { tab: 'performance' })}
+							onclick={(e) => e.stopPropagation()}
+							aria-label={`Sales performance for ${product.Name}`}
+							title="Sales performance"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+						>
+							<LineChart class="h-3.5 w-3.5" />
+						</a>
+						{#if auth.hasPermission('products.write')}
+							<Button
+								size="icon"
+								variant="ghost"
+								class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+								aria-label={$t('catalog.common.edit')}
+								title={$t('catalog.common.edit')}
+								onclick={(event) => {
+									event.stopPropagation();
+									editProduct(product);
+								}}
+							>
+								<Pencil class="h-3.5 w-3.5" />
+							</Button>
+						{/if}
+						{#if auth.hasPermission('products.delete')}
+							<Button
+								size="icon"
+								variant="ghost"
+								class="h-8 w-8 text-danger hover:bg-danger/10 hover:text-danger"
+								aria-label={$t('catalog.common.delete')}
+								title={$t('catalog.common.delete')}
+								onclick={(event) => {
+									event.stopPropagation();
+									deleteProduct(product);
+								}}
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</Button>
+						{/if}
+					</div>
+				</td>
 			{/snippet}
 		</EntityTable>
 	{/if}

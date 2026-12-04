@@ -26,6 +26,7 @@
 	import { settings } from '$lib/stores/settings';
 	import { formatCurrency } from '$lib/utils';
 	import { Input } from '$lib/components/ui/input';
+	import { settings as systemSettings } from '$lib/stores/settings';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Select } from '$lib/components/ui/select';
@@ -51,6 +52,11 @@
 	type ProductWithUnits = Product & {
 		BaseUnitID?: number;
 		AllowFractional?: boolean;
+		WarrantyDays?: number;
+		WarrantyType?: string;
+		WarrantyProvider?: string;
+		WarrantyTerms?: string;
+		SerialTracking?: string;
 	};
 
 	let {
@@ -244,6 +250,28 @@
 	let allowFractional = $state(false);
 	let taxClasses = $state<TaxClass[]>([]);
 	let taxClassId = $state<string>('');
+	// Warranty & serial policy
+	let warrantyValue = $state<number>(0);
+	let warrantyUnit = $state<'days' | 'months' | 'years'>('months');
+	let warrantyType = $state<string>('replacement');
+	let warrantyProvider = $state<string>('shop');
+	let warrantyTerms = $state('');
+	let serialTracking = $state<string>('none');
+	const warrantyDays = $derived(
+		Math.max(0, Math.round((Number(warrantyValue) || 0) * (warrantyUnit === 'years' ? 365 : warrantyUnit === 'months' ? 30 : 1)))
+	);
+	function setWarrantyFromDays(days: number) {
+		if (days > 0 && days % 365 === 0) {
+			warrantyValue = days / 365;
+			warrantyUnit = 'years';
+		} else if (days > 0 && days % 30 === 0) {
+			warrantyValue = days / 30;
+			warrantyUnit = 'months';
+		} else {
+			warrantyValue = days;
+			warrantyUnit = 'days';
+		}
+	}
 	let saving = $state(false);
 
 	let newUnitId = $state('');
@@ -595,7 +623,12 @@
 					imageUrls: (data.imageUrls ?? '').trim(),
 					baseUnitId: baseUnitId ? Number(baseUnitId) : editing ? 0 : undefined,
 					allowFractional,
-					taxClassId: taxClassId ? Number(taxClassId) : editing ? 0 : undefined
+					taxClassId: taxClassId ? Number(taxClassId) : editing ? 0 : undefined,
+					warrantyDays,
+					warrantyType: warrantyDays > 0 ? warrantyType : '',
+					warrantyProvider: warrantyDays > 0 ? warrantyProvider : '',
+					warrantyTerms: warrantyTerms.trim(),
+					serialTracking
 				};
 
 				saving = true;
@@ -692,6 +725,11 @@
 				baseUnitId = withUnits.BaseUnitID ? String(withUnits.BaseUnitID) : '';
 				allowFractional = Boolean(withUnits.AllowFractional);
 				taxClassId = current.TaxClassID ? String(current.TaxClassID) : '';
+				setWarrantyFromDays(withUnits.WarrantyDays ?? 0);
+				warrantyType = withUnits.WarrantyType || 'replacement';
+				warrantyProvider = withUnits.WarrantyProvider || 'shop';
+				warrantyTerms = withUnits.WarrantyTerms ?? '';
+				serialTracking = withUnits.SerialTracking || 'none';
 				resetNewUnit();
 				if (current.CategoryID) {
 					loadSubCategories(current.CategoryID);
@@ -714,6 +752,11 @@
 				}
 				allowFractional = false;
 				taxClassId = '';
+				setWarrantyFromDays(Number($systemSettings.warranty_default_days) || 0);
+				warrantyType = 'replacement';
+				warrantyProvider = 'shop';
+				warrantyTerms = '';
+				serialTracking = 'none';
 				const fallback =
 					units.find((u) => u.Name.toLowerCase() === 'each') ?? units.find((u) => u.IsBase);
 				baseUnitId = fallback ? String(fallback.ID) : '';
@@ -887,7 +930,19 @@
 						</div>
 					</div>
 				{:else if lookupNote}
-					<p class="gl-note">{lookupNote}</p>
+					<div class="gl-note flex flex-wrap items-center justify-between gap-2">
+						<span>{lookupNote}</span>
+						{#if $form.barCodeUPC}
+							<a
+								href={`https://www.google.com/search?q=${encodeURIComponent($form.barCodeUPC)}`}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="inline-flex shrink-0 items-center gap-1 font-semibold text-primary hover:underline"
+							>
+								Look up online <ExternalLink class="h-3 w-3" />
+							</a>
+						{/if}
+					</div>
 				{/if}
 
 				<div>
@@ -1131,6 +1186,80 @@
 						<p class="text-xs text-muted-foreground">Enable decimal checkout for wire, cable, or weight.</p>
 					</div>
 					<Switch id="allow-fractional" bind:checked={allowFractional} />
+				</div>
+			</fieldset>
+
+			<!-- Section 5: Warranty & Serials -->
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Warranty & Serial Numbers</legend>
+				<div class="grid gap-3 sm:grid-cols-[1fr_auto]">
+					<div>
+						<label class="field-label" for="warranty-period">Warranty period</label>
+						<div class="flex gap-2">
+							<Input id="warranty-period" type="number" min="0" step="1" class="h-10 w-28" bind:value={warrantyValue} />
+							<Select
+								bind:value={warrantyUnit}
+								options={[
+									{ value: 'days', label: 'Days' },
+									{ value: 'months', label: 'Months' },
+									{ value: 'years', label: 'Years' }
+								]}
+								style="h-10"
+							/>
+						</div>
+						<p class="field-hint">{warrantyDays > 0 ? `Every unit sold gets a certificate valid for ${warrantyDays} days.` : '0 = no warranty.'}</p>
+					</div>
+				</div>
+				{#if warrantyDays > 0}
+					<div class="grid gap-3 sm:grid-cols-2">
+						<div>
+							<label class="field-label">Warranty type</label>
+							<Select
+								bind:value={warrantyType}
+								options={[
+									{ value: 'replacement', label: 'Replacement' },
+									{ value: 'repair', label: 'Repair / service' },
+									{ value: 'replacement_then_repair', label: 'Replacement, then repair' }
+								]}
+								style="h-10"
+							/>
+						</div>
+						<div>
+							<label class="field-label">Honoured by</label>
+							<Select
+								bind:value={warrantyProvider}
+								options={[
+									{ value: 'shop', label: 'Shop warranty' },
+									{ value: 'brand', label: 'Brand / manufacturer' },
+									{ value: 'supplier', label: 'Supplier / distributor' }
+								]}
+								style="h-10"
+							/>
+						</div>
+					</div>
+					<div>
+						<label class="field-label" for="warranty-terms">Terms (optional)</label>
+						<textarea
+							id="warranty-terms"
+							bind:value={warrantyTerms}
+							rows="2"
+							class="w-full rounded-lg border border-input bg-background p-2 text-sm"
+							placeholder="e.g. Covers manufacturing defects; not physical or liquid damage."
+						></textarea>
+					</div>
+				{/if}
+				<div>
+					<label class="field-label">Serial / IMEI tracking</label>
+					<Select
+						bind:value={serialTracking}
+						options={[
+							{ value: 'none', label: 'Not tracked' },
+							{ value: 'optional', label: 'Optional — scan if available' },
+							{ value: 'required', label: 'Required — one per unit at the till' }
+						]}
+						style="h-10"
+					/>
+					<p class="field-hint">Use “Required” for phones, laptops and appliances so each unit's warranty can be found by its serial or IMEI.</p>
 				</div>
 			</fieldset>
 		</form>
@@ -1474,6 +1603,8 @@
 						baseUnitId = '';
 						allowFractional = false;
 						taxClassId = '';
+						setWarrantyFromDays(0);
+						serialTracking = 'none';
 						resetNewUnit();
 					}}
 				>

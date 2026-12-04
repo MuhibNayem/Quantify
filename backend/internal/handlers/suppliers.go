@@ -265,10 +265,10 @@ func (h *SupplierHandler) GetSupplierPerformanceReport(c *gin.Context) {
 	}
 
 	performanceData := gin.H{
-		"supplierId":         supplier.ID,
-		"supplierName":       supplier.Name,
+		"supplierId":          supplier.ID,
+		"supplierName":        supplier.Name,
 		"averageLeadTimeDays": averageLeadTime,
-		"onTimeDeliveryRate":   onTimeDeliveryRate,
+		"onTimeDeliveryRate":  onTimeDeliveryRate,
 	}
 
 	c.JSON(http.StatusOK, performanceData)

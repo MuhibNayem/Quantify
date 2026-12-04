@@ -150,6 +150,10 @@ export const productsApi = {
 			batchNumber: string;
 			expiryDate?: string | null;
 			fundingSource?: 'opening_balance' | 'adjustment';
+			sellingPrice?: number;
+			mrp?: number;
+			supplierId?: number;
+			serialNumbers?: string[];
 		}
 	) => {
 		const data = (await api.post<Batch>(`/products/${id}/stock/batches`, payload)).data;
@@ -420,6 +424,9 @@ export const replenishmentApi = {
 				purchaseOrderItemId: number;
 				receivedQuantity: number;
 				batchNumber: string;
+				sellingPrice?: number;
+				mrp?: number;
+				serialNumbers?: string[];
 				expiryDate?: string | null;
 			}[];
 			inputVatAmount?: number;

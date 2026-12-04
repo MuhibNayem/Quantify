@@ -15,6 +15,8 @@
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
 	import { formatCurrency } from '$lib/utils';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
+	import { catalogTabHref, subCategoryHref } from '$lib/products/links';
 	import { toast } from 'svelte-sonner';
 	import {
 		BadgeDollarSign,
@@ -969,16 +971,19 @@
 							{@const u = tier.UnitID ? unitMap.get(tier.UnitID) : undefined}
 							{#if column.key === 'target'}
 								{#if prod}
-									<div class="font-medium text-foreground">{prod.Name}</div>
-									<div class="num-mono text-xs text-muted-foreground">{prod.SKU}</div>
+									<ProductLink product={prod} tab="performance" showSku skuBelow />
+								{:else if tier.ProductID}
+									<ProductLink id={tier.ProductID} tab="performance" />
+								{:else if tier.SubCategoryID}
+									<a href={subCategoryHref(tier.SubCategoryID)} class="num-mono text-sm font-medium text-primary hover:underline">
+										Sub-Category #{tier.SubCategoryID}
+									</a>
+								{:else if tier.CategoryID}
+									<a href={catalogTabHref('categories')} class="num-mono text-sm font-medium text-primary hover:underline">
+										Category #{tier.CategoryID}
+									</a>
 								{:else}
-									<span class="num-mono text-sm">
-										{tier.ProductID
-											? `Product #${tier.ProductID}`
-											: tier.CategoryID
-												? `Category #${tier.CategoryID}`
-												: `Sub-Category #${tier.SubCategoryID}`}
-									</span>
+									<span class="num-mono text-sm">—</span>
 								{/if}
 							{:else if column.key === 'unit'}
 								{#if u}
@@ -1180,7 +1185,12 @@
 									<div class="num-mono text-xs text-muted-foreground">{r.CustomerPhone}</div>
 								{/if}
 							{:else if column.key === 'product'}
-								<div class="font-medium text-foreground">{r.ProductName}</div>
+								<ProductLink
+									id={r.ProductID}
+									sku={r.ProductSKU}
+									name={r.ProductName}
+									tab="performance"
+								/>
 								<div class="num-mono text-xs text-muted-foreground">
 									{r.ProductSKU} · Catalog {formatCurrency(Number(r.CatalogPrice || 0))}
 								</div>

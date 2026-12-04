@@ -9,7 +9,47 @@
 	import Select from '$lib/components/ui/select/select.svelte';
 	import { settings } from '$lib/stores/settings';
 	import { toast } from 'svelte-sonner';
-	import { Plus, Trash2, ShoppingBag, Loader2 } from 'lucide-svelte';
+	import { Plus, Trash2, ShoppingBag, Loader2, Star } from 'lucide-svelte';
+	import { supplierPriceApi, type SupplierOffer } from '$lib/api/commerce';
+
+	// Supplier price list per product: pre-fills cost, pack unit and MOQ for
+	// the chosen supplier and lets the buyer compare vendors per base unit.
+	let offersByProduct = $state<Record<number, SupplierOffer[]>>({});
+	async function ensureOffers(productIdNum: number) {
+		if (!productIdNum || offersByProduct[productIdNum]) return offersByProduct[productIdNum] ?? [];
+		try {
+			const list = await supplierPriceApi.list(productIdNum);
+			offersByProduct = { ...offersByProduct, [productIdNum]: list };
+			return list;
+		} catch {
+			offersByProduct = { ...offersByProduct, [productIdNum]: [] };
+			return [];
+		}
+	}
+	async function applySupplierPrice(index: number) {
+		const line = items[index];
+		const pid = Number(line?.productId);
+		if (!pid || !supplierId) return;
+		const offers = await ensureOffers(pid);
+		const offer = offers.find((o) => String(o.SupplierID) === supplierId);
+		if (!offer) return;
+		const cur = items[index];
+		if (!cur || cur.productId !== String(pid)) return;
+		items[index] = {
+			...cur,
+			unitPrice: offer.Price,
+			unitId: offer.UnitID ? String(offer.UnitID) : cur.unitId,
+			orderedQuantity: offer.MinOrderQty > 0 ? Math.max(Number(cur.orderedQuantity) || 0, offer.MinOrderQty) : cur.orderedQuantity
+		};
+		items = [...items];
+	}
+	let lastSupplier = '';
+	$effect(() => {
+		const sid = supplierId;
+		if (!sid || sid === lastSupplier) return;
+		lastSupplier = sid;
+		items.forEach((_, i) => void applySupplierPrice(i));
+	});
 
 	type POItemDraft = {
 		productId: string;
@@ -73,6 +113,7 @@
 				}
 			];
 			void ensureUnitsForProduct(pre.ID);
+			void applySupplierPrice(0);
 			return;
 		}
 		const defaultProduct = products[0];
@@ -182,7 +223,10 @@
 			unitPrice: matched ? Number(matched.PurchasePrice || 0) : items[index].unitPrice
 		};
 		items = [...items];
-		if (matched) void ensureUnitsForProduct(matched.ID);
+		if (matched) {
+			void ensureUnitsForProduct(matched.ID);
+			void applySupplierPrice(index);
+		}
 	}
 
 	function handleUnitChange(index: number, nextUnitId: string) {
@@ -429,6 +473,30 @@
 									{formatCurrency(lineSubtotal)}
 								</span>
 							</div>
+							{#if (offersByProduct[Number(item.productId)] ?? []).length > 1}
+								<div class="rounded-lg bg-muted/40 p-2 text-[11px]">
+									<p class="mb-1 font-medium text-muted-foreground">Compare suppliers (per base unit)</p>
+									<ul class="space-y-0.5">
+										{#each offersByProduct[Number(item.productId)] as o (o.ID)}
+											<li class="flex items-center justify-between gap-2 {String(o.SupplierID) === supplierId ? 'font-semibold text-foreground' : 'text-muted-foreground'}">
+												<span class="flex items-center gap-1">
+													{#if o.IsPreferred}<Star class="h-3 w-3 fill-amber-400 text-amber-500" />{/if}
+													{o.SupplierName}
+													{#if o.IsCheapest}<span class="rounded bg-emerald-500/12 px-1 text-[10px] text-emerald-700">cheapest</span>{/if}
+													{#if o.LeadTimeDays}<span class="opacity-70">· {o.LeadTimeDays}d</span>{/if}
+													{#if o.MinOrderQty}<span class="opacity-70">· MOQ {o.MinOrderQty}</span>{/if}
+												</span>
+												<span class="flex items-center gap-2">
+													<span class="num-mono">{formatCurrency(o.BaseUnitPrice)}</span>
+													{#if String(o.SupplierID) !== supplierId}
+														<button type="button" class="text-primary hover:underline" onclick={() => (supplierId = String(o.SupplierID))}>Use</button>
+													{/if}
+												</span>
+											</li>
+										{/each}
+									</ul>
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>

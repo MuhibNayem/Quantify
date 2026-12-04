@@ -17,6 +17,7 @@
 	import AlertFocus from '$lib/components/alerts/AlertFocus.svelte';
 	import ProductStockPanel from '$lib/components/products/ProductStockPanel.svelte';
 	import ProductPerformance from '$lib/components/products/ProductPerformance.svelte';
+	import { catalogTabHref, locationHref, subCategoryHref, supplierHref } from '$lib/products/links';
 	import { DateRangeInput } from '$lib/components/ui/date-input';
 	import { addDays, todayIn } from '$lib/analytics/range';
 	import { LayoutGrid, Boxes, LineChart } from 'lucide-svelte';
@@ -194,13 +195,13 @@
 			</nav>
 
 			{#if tab === 'stock'}
-				<ProductStockPanel productId={product.ID} onviewsales={() => setTab('performance')} />
+				<ProductStockPanel productId={product.ID} serialTracking={(product as any).SerialTracking ?? 'none'} onviewsales={() => setTab('performance')} />
 			{:else if tab === 'performance'}
 				<div class="flex flex-wrap items-center gap-3">
 					<DateRangeInput from={perfFrom} to={perfTo} class="w-[19rem] max-w-full" ariaLabel="Sales period" onchange={(f, t) => { perfFrom = f || addDays(perfTo, -364); perfTo = t || todayIn(tz); }} />
 					<span class="text-xs text-muted-foreground">Sales of this product in the selected period.</span>
 				</div>
-				<ProductPerformance productId={product.ID} from={perfFrom} to={perfTo} {tz} />
+				<ProductPerformance productId={product.ID} from={perfFrom} to={perfTo} {tz} onviewstock={() => setTab('stock')} />
 			{:else}
 			<div class="grid gap-6 lg:grid-cols-3">
 				<!-- Product Details -->
@@ -224,19 +225,51 @@
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Category</dt>
-									<dd class="mt-1 text-foreground">{product.Category?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Category?.Name}
+											<a href={catalogTabHref('categories')} class="font-medium text-primary hover:underline">
+												{product.Category.Name}
+											</a>
+										{:else}
+											N/A
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Sub-Category</dt>
-									<dd class="mt-1 text-foreground">{product.SubCategory?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.SubCategory?.Name && product.SubCategoryID}
+											<a href={subCategoryHref(product.SubCategoryID)} class="font-medium text-primary hover:underline">
+												{product.SubCategory.Name}
+											</a>
+										{:else}
+											{product.SubCategory?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Supplier</dt>
-									<dd class="mt-1 text-foreground">{product.Supplier?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Supplier?.Name && product.SupplierID}
+											<a href={supplierHref(product.SupplierID)} class="font-medium text-primary hover:underline">
+												{product.Supplier.Name}
+											</a>
+										{:else}
+											{product.Supplier?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Location</dt>
-									<dd class="mt-1 text-foreground">{product.Location?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Location?.Name && product.LocationID}
+											<a href={locationHref(product.LocationID)} class="font-medium text-primary hover:underline">
+												{product.Location.Name}
+											</a>
+										{:else}
+											{product.Location?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Purchase Price</dt>
@@ -283,7 +316,13 @@
 								<History class="h-4 w-4 text-primary" />
 								<h2 class="section-title">Stock History</h2>
 							</div>
-							<span class="text-xs text-muted-foreground">Recent</span>
+							<button
+								type="button"
+								onclick={() => setTab('stock')}
+								class="text-xs font-semibold text-primary hover:underline"
+							>
+								Stock & batches →
+							</button>
 						</div>
 						<div class="custom-scrollbar max-h-[26rem] overflow-y-auto">
 							<table class="glass-table">

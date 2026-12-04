@@ -233,7 +233,7 @@ func NewApp(cfg *config.Config) *App {
 	c.SearchHandler = handlers.NewSearchHandler(c.SearchSvc)
 	c.DashboardHandler = handlers.NewDashboardHandler(c.Dashboard)
 	c.SettingsHandler = handlers.NewSettingsHandler(c.SettingsSvc)
-	c.CatalogLookup = handlers.NewCatalogLookupHandler(c.DB, services.NewProductLookup(), c.SettingsSvc)
+	c.CatalogLookup = handlers.NewCatalogLookupHandler(c.DB, services.NewProductLookupWithDeps(c.DB, c.SettingsSvc), c.SettingsSvc)
 	c.PeriodicReportSvc = services.NewPeriodicReportService(c.DB, c.SettingsSvc, c.Notifications, cfg)
 	c.PeriodicReports = handlers.NewPeriodicReportHandler(c.DB, c.PeriodicReportSvc)
 	c.AIConfigHandler = handlers.NewAIConfigHandler(services.NewAIConfigService(c.SettingsSvc), cfg.AIServiceURL, cfg.AIServiceKey)

@@ -81,6 +81,33 @@ func (h *CatalogLookupHandler) LookupBarcode(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"product": res, "local": match})
 }
 
+// GetLookupProviders returns commercial barcode API configuration status and
+// permanent PostgreSQL cache metrics (never returns raw API keys).
+func (h *CatalogLookupHandler) GetLookupProviders(c *gin.Context) {
+	c.JSON(http.StatusOK, h.lookup.ProviderStatus())
+}
+
+// UpdateLookupProviders saves or clears encrypted commercial barcode API keys
+// and updates the waterfall priority order.
+func (h *CatalogLookupHandler) UpdateLookupProviders(c *gin.Context) {
+	var req services.BarcodeLookupProvidersUpdate
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(appErrors.NewAppError("Invalid provider configuration payload", http.StatusBadRequest, err))
+		return
+	}
+	authUserID, exists := c.Get("user_id")
+	if !exists {
+		c.Error(appErrors.NewAppError("Authenticated user not found", http.StatusUnauthorized, nil))
+		return
+	}
+	status, err := h.lookup.SaveCommercialProviders(req, authUserID.(uint))
+	if err != nil {
+		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))
+		return
+	}
+	c.JSON(http.StatusOK, status)
+}
+
 // matchLocal records the global category (so it shows up for mapping later)
 // and resolves it to a local category / sub-category.
 func (h *CatalogLookupHandler) matchLocal(res *services.LookupResult) LocalCategoryMatch {

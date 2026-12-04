@@ -60,19 +60,23 @@ type pendingApprovalUse struct {
 // SettingsService (which queries s.DB) never contends for a second pool
 // connection while tx holds an open connection.
 type checkoutPolicy struct {
-	currency                 string
-	taxRatePct               decimal.Decimal
-	loyaltyRedemptionRate    decimal.Decimal
-	loyaltyEarningRate       decimal.Decimal
-	manualDiscountEnabled    bool
-	manualDiscountReqReason  bool
-	manualDiscountMaxPct     decimal.Decimal
-	manualDiscountMaxAmt     decimal.Decimal
-	priceOverrideEnabled     bool
-	priceOverrideReqReason   bool
-	priceOverrideMaxDiscPct  decimal.Decimal
-	priceOverrideMinMargin   decimal.Decimal
-	priceOverrideAllowBelow  bool
+	currency                string
+	taxRatePct              decimal.Decimal
+	loyaltyRedemptionRate   decimal.Decimal
+	loyaltyEarningRate      decimal.Decimal
+	manualDiscountEnabled   bool
+	manualDiscountReqReason bool
+	manualDiscountMaxPct    decimal.Decimal
+	manualDiscountMaxAmt    decimal.Decimal
+	priceOverrideEnabled    bool
+	priceOverrideReqReason  bool
+	priceOverrideMaxDiscPct decimal.Decimal
+	priceOverrideMinMargin  decimal.Decimal
+	priceOverrideAllowBelow bool
+	batchPricingMode        string
+	enforceMRP              bool
+	costingMethod           string
+	warrantyEnabled         bool
 }
 
 func (s *SalesService) loadCheckoutPolicy() checkoutPolicy {
@@ -90,6 +94,10 @@ func (s *SalesService) loadCheckoutPolicy() checkoutPolicy {
 		priceOverrideMaxDiscPct: s.settingDecimal("price_override_max_discount_percent", decimal.NewFromInt(25)),
 		priceOverrideMinMargin:  s.settingDecimal("price_override_min_margin_percent", decimal.Zero),
 		priceOverrideAllowBelow: s.settingBool("price_override_allow_below_cost", false),
+		batchPricingMode:        NormalizeBatchPricingMode(SettingString(s.Settings, "batch_pricing_mode", BatchPricingCatalog)),
+		enforceMRP:              s.settingBool("batch_price_enforce_mrp", true),
+		costingMethod:           NormalizeCostingMethod(SettingString(s.Settings, "inventory_costing_method", CostingFEFO)),
+		warrantyEnabled:         s.settingBool("warranty_enabled", true),
 	}
 }
 
@@ -204,7 +212,9 @@ func preloadReplayedOrder(db *gorm.DB, order *domain.Order) {
 	if db.Migrator().HasTable(&domain.OrderPayment{}) {
 		q = q.Preload("Payments")
 	}
-	_ = q.First(order, order.ID).Error
+	if err := q.First(order, order.ID).Error; err == nil {
+		AttachWarranties(db, order)
+	}
 }
 
 func (s *SalesService) processCheckout(req requests.CheckoutRequest, userID uint, idempotencyKey string) (*domain.Order, bool, error) {
@@ -489,6 +499,10 @@ func (s *SalesService) processItems(
 			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("calculated base stock quantity for product %q is zero", product.Name)
 		}
 
+		if err := validateLineSerials(product, item.SerialNumbers, baseQtyDec); err != nil {
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
+		}
+
 		deductionLocationID := resolveDeductionLocation(product, req.RegisterLocationID)
 
 		// Fetch live locked batches inside the transaction so multiple lines of
@@ -507,6 +521,32 @@ func (s *SalesService) processItems(
 				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
 			}
 			batches = allForProd
+		}
+
+		// Issue order follows the configured costing method.
+		OrderBatchesForIssue(batches, policy.costingMethod)
+		batchByID := make(map[uint]*domain.Batch, len(batches))
+		for _, b := range batches {
+			batchByID[b.ID] = b
+		}
+		// Cashier batch picker: draw only from the chosen batch.
+		if item.BatchID != nil && *item.BatchID != 0 {
+			picked, ok := batchByID[*item.BatchID]
+			if !ok {
+				var pb domain.Batch
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("id = ? AND product_id = ?", *item.BatchID, product.ID).First(&pb).Error; err != nil {
+					return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("batch %d does not belong to %q", *item.BatchID, product.Name)
+				}
+				picked = &pb
+				batchByID[pb.ID] = picked
+			}
+			if units.Dec(picked.Quantity).LessThan(baseQtyDec) && !allowOfflineOversell {
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf(
+					"batch %s of %q has only %s left (requested %s)", picked.BatchNumber, product.Name,
+					units.Dec(picked.Quantity).String(), baseQtyDec.String())
+			}
+			batches = []*domain.Batch{picked}
 		}
 
 		var takenBatches []domain.OrderItemBatch
@@ -529,10 +569,32 @@ func (s *SalesService) processItems(
 		unitCostBaseDec := units.RoundPrice(lineCostDec.Div(baseQtyDec))
 		unitCostSellingDec := units.RoundPrice(unitCostBaseDec.Mul(sellingFactorDec))
 
+		// Stamp each drawn batch with its shelf price / MRP.
+		batchPricing := priceTakenBatches(takenBatches, batchByID, product, baseQtyDec)
+
 		// Price per SELLING unit: explicit ProductUnit.Price wins, else base price × factor.
 		catalogUnitPriceDec := units.EffectivePriceDec(unitPriceOverrideDec, units.Dec(product.SellingPrice), sellingFactorDec)
-		baseUnitPriceDec := catalogUnitPriceDec
 		priceSource := domain.PriceSourceCatalog
+		// Batch pricing: the batches actually handed over set the shelf price.
+		// A pack/unit price is scaled by the same batch-to-catalog ratio.
+		if policy.batchPricingMode == BatchPricingBatch && batchPricing.UsesBatchPrice {
+			if unitPriceOverrideDec.IsPositive() && product.SellingPrice > 0 {
+				catalogUnitPriceDec = units.RoundPrice(unitPriceOverrideDec.Mul(batchPricing.WeightedBasePrice).Div(units.Dec(product.SellingPrice)))
+			} else {
+				catalogUnitPriceDec = units.RoundPrice(batchPricing.WeightedBasePrice.Mul(sellingFactorDec))
+			}
+			priceSource = domain.PriceSourceBatch
+		} else {
+			// Catalog mode: record the catalog price on every batch row.
+			for i := range takenBatches {
+				takenBatches[i].UnitPrice = units.RoundPrice(units.Dec(product.SellingPrice)).InexactFloat64()
+			}
+		}
+		mrpCapDec := decimal.Zero
+		if batchPricing.WeightedMRP.IsPositive() {
+			mrpCapDec = units.RoundPrice(batchPricing.WeightedMRP.Mul(sellingFactorDec))
+		}
+		baseUnitPriceDec := catalogUnitPriceDec
 		var priceBookID, priceRuleID, customerPriceID *uint
 		if s.Pricing != nil && s.Pricing.Enabled {
 			pricingCtx := tx.Statement.Context
@@ -553,7 +615,9 @@ func (s *SalesService) processItems(
 				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("failed to resolve commercial price: %w", err)
 			}
 			baseUnitPriceDec = units.RoundPrice(units.Dec(resolved.UnitPrice))
-			priceSource = resolved.Source
+			if !(resolved.Source == domain.PriceSourceCatalog && priceSource == domain.PriceSourceBatch) {
+				priceSource = resolved.Source
+			}
 			priceBookID = resolved.PriceBookID
 			priceRuleID = resolved.PriceRuleID
 			customerPriceID = resolved.CustomerPriceID
@@ -563,11 +627,23 @@ func (s *SalesService) processItems(
 		discountDec := decimal.Zero
 		// A negotiated customer price is the agreed commercial price; catalog
 		// promotions must not silently stack on top of a contract.
-		if priceSource == domain.PriceSourceCatalog {
+		if priceSource == domain.PriceSourceCatalog || priceSource == domain.PriceSourceBatch {
 			unitPriceDec, discountDec = s.applyPromotion(baseUnitPriceDec, product, qtyDec, sellingFactorDec, activePromotions)
 			if discountDec.IsPositive() {
 				priceSource = domain.PriceSourcePromotion
 			}
+		}
+
+		// MRP is a legal ceiling: never charge more than the printed MRP of
+		// the batches handed over.
+		if policy.enforceMRP && mrpCapDec.IsPositive() && unitPriceDec.GreaterThan(mrpCapDec) {
+			discountDec = discountDec.Add(units.RoundMoney(unitPriceDec.Sub(mrpCapDec).Mul(qtyDec)))
+			unitPriceDec = mrpCapDec
+		}
+		if policy.enforceMRP && mrpCapDec.IsPositive() && item.OverrideUnitPrice != nil &&
+			units.RoundPrice(*item.OverrideUnitPrice).GreaterThan(mrpCapDec) {
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf(
+				"price %s for %q is above its MRP %s", units.RoundPrice(*item.OverrideUnitPrice).StringFixed(2), product.Name, mrpCapDec.StringFixed(2))
 		}
 
 		var overrideReason string
@@ -650,6 +726,7 @@ func (s *SalesService) processItems(
 			OverrideBy:       overrideBy,
 			ApprovedBy:       approvedBy,
 			Batches:          takenBatches,
+			SerialNumbers:    strings.Join(cleanSerials(item.SerialNumbers), ","),
 		})
 	}
 
@@ -1078,6 +1155,9 @@ func (s *SalesService) createOrderAndTransaction(
 		return nil, fmt.Errorf("failed to create order items: %w", err)
 	}
 	if err := saveOrderItemBatches(tx, orderItems); err != nil {
+		return nil, err
+	}
+	if err := s.issueWarrantiesAndSerials(tx, &order, orderItems, req, policy); err != nil {
 		return nil, err
 	}
 	order.OrderItems = orderItems

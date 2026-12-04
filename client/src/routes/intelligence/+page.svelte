@@ -4,6 +4,8 @@
 	import { t } from '$lib/i18n';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
+	import { supplierHref } from '$lib/products/links';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { DataGrid } from '$lib/components/ui/data-grid';
@@ -245,13 +247,15 @@
 		>
 			{#snippet cell({ row: suggestion, column })}
 				{#if column.key === 'product'}
-					<span class="text-sm font-medium text-foreground">
-						{suggestion.Product?.Name ?? `Product ${suggestion.ProductID}`}
-					</span>
+					<ProductLink product={suggestion.Product} id={suggestion.ProductID} tab="stock" showSku skuBelow />
 				{:else if column.key === 'supplier'}
-					<span class="text-sm text-muted-foreground">
-						{suggestion.Supplier?.Name ?? String(suggestion.SupplierID)}
-					</span>
+					{#if suggestion.SupplierID}
+						<a href={supplierHref(suggestion.SupplierID)} class="text-sm text-muted-foreground hover:text-foreground hover:underline">
+							{suggestion.Supplier?.Name ?? `Supplier #${suggestion.SupplierID}`}
+						</a>
+					{:else}
+						<span class="text-sm text-muted-foreground">—</span>
+					{/if}
 				{:else if column.key === 'suggestedQty'}
 					<span>{suggestion.SuggestedOrderQuantity}</span>
 				{:else if column.key === 'status'}

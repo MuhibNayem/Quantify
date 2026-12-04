@@ -30,8 +30,13 @@
 		Eye,
 		Settings as SettingsIcon,
 		ScanBarcode,
-		CalendarClock
+		CalendarClock,
+		Printer,
+		Layers,
+		Scale,
+		Wrench
 	} from 'lucide-svelte';
+	import { batchPricingApi } from '$lib/api/commerce';
 	import { settingsApi } from '$lib/api/settings';
 	import api from '$lib/api';
 	import { notificationsApi } from '$lib/api/resources';
@@ -47,6 +52,7 @@
 	import SettingsCard from './components/SettingsCard.svelte';
 	import SettingRow from './components/SettingRow.svelte';
 	import AISettings from './components/AISettings.svelte';
+	import BarcodeProvidersCard from './components/BarcodeProvidersCard.svelte';
 	import { settings as systemSettings } from '$lib/stores/settings';
 	import { auth } from '$lib/stores/auth';
 
@@ -67,6 +73,16 @@
 			label: 'Sales & POS',
 			description: 'Tax, price bargaining and discount guardrails applied at the till.',
 			icon: Store
+		},
+		inventory: {
+			label: 'Pricing & Costing',
+			description: 'Batch-specific selling prices and MRP, and how stock cost flows into profit and the books.',
+			icon: Layers
+		},
+		warranty: {
+			label: 'Warranty & Serials',
+			description: 'Warranty certificates on receipts, default cover, and serial/IMEI tracking.',
+			icon: ShieldCheck
 		},
 		loyalty: {
 			label: 'Loyalty Rules',
@@ -134,6 +150,17 @@
 		privacy_policy: '',
 		terms_of_service: '',
 		barcode_online_lookup: 'true',
+		print_default_format: 'thermal',
+		print_thermal_width: '80mm',
+		print_pdf_paper_size: 'A4',
+		print_auto_open_pos: 'true',
+		print_show_sku: 'true',
+		print_show_tax_breakdown: 'true',
+		print_business_address: '',
+		print_business_phone: '',
+		print_tax_id: '',
+		print_header_note: '',
+		print_footer_note: 'Thank you for your business!',
 		report_schedule_enabled: 'false',
 		report_frequency: 'daily',
 		report_send_time: '08:00',
@@ -141,7 +168,16 @@
 		report_month_day: '1',
 		report_channel_in_app: 'true',
 		report_channel_email: 'false',
-		report_email_recipients: ''
+		report_email_recipients: '',
+		batch_pricing_mode: 'catalog',
+		batch_price_enforce_mrp: 'true',
+		batch_reprice_prompt: 'true',
+		inventory_costing_method: 'fefo',
+		inventory_costing_effective: '',
+		warranty_enabled: 'true',
+		warranty_default_days: '0',
+		warranty_print_on_receipt: 'true',
+		warranty_terms_footer: ''
 	};
 	// Keys the server knows how to validate and store.
 	const KEYS = Object.keys(DEFAULTS);
@@ -223,7 +259,11 @@
 			return;
 		}
 		saving = true;
-		const keys = changedKeys.filter((k) => k !== 'currency_symbol');
+		const costingChanged = changedKeys.includes('inventory_costing_method');
+		if (costingChanged) {
+			form.inventory_costing_effective = new Date().toISOString().slice(0, 10);
+		}
+		const keys = KEYS.filter((k) => String(form[k] ?? '') !== String(saved[k] ?? '')).filter((k) => k !== 'currency_symbol');
 		if (keys.includes('currency_code')) keys.push('currency_symbol');
 		const failed: string[] = [];
 		for (const k of keys) {
@@ -242,6 +282,16 @@
 			toast.error('Some settings were not saved', { description: failed.join(' · ') });
 		} else if (aiOk) {
 			toast.success('Settings saved');
+		}
+		if (costingChanged && !failed.length && form.inventory_costing_method === 'wac') {
+			try {
+				const r = await batchPricingApi.poolWAC();
+				toast.success('Stock re-valued at weighted-average cost', {
+					description: `${r.products} product(s) now carry one average cost. Total inventory value is unchanged.`
+				});
+			} catch {
+				toast.error('Could not re-value stock at average cost — try saving again.');
+			}
 		}
 	}
 	function discardAll() {
@@ -443,7 +493,7 @@
 		{/snippet}
 	</WorkspaceHeader>
 
-	{#if !canManage && ['general', 'sales', 'loyalty', 'policies', 'ai', 'reports'].includes(view)}
+	{#if !canManage && ['general', 'sales', 'inventory', 'warranty', 'loyalty', 'policies', 'ai', 'reports'].includes(view)}
 		<div class="ro-banner">
 			<Eye class="h-4 w-4" /> You can view these settings. Ask an administrator to change them.
 		</div>
@@ -540,7 +590,7 @@
 			<SettingsCard title="Product lookup" description="Identify new products when their barcode is scanned." icon={ScanBarcode}>
 				<SettingRow
 					label="Look up unknown barcodes online"
-					help="Fills the name, brand, size, image and category from public product databases (Open Food / Beauty / Products Facts, UPCitemdb). Only the barcode number is sent."
+					help="Fills the name, brand, size, image and category from public product databases (Open Food / Beauty / Products Facts, UPCitemdb) plus optional commercial APIs. Only the barcode number is sent."
 					changed={isChanged('barcode_online_lookup')}
 				>
 					<div class="toggle-line">
@@ -548,6 +598,75 @@
 						<span>{bool('barcode_online_lookup') ? 'On' : 'Off — new products are entered by hand'}</span>
 					</div>
 					{#snippet hint()}Map global categories to yours in <a href="/catalog?tab=mappings" class="text-primary hover:underline">Catalog → Barcode categories</a>.{/snippet}
+				</SettingRow>
+				{#if bool('barcode_online_lookup')}
+					<BarcodeProvidersCard {canManage} />
+				{/if}
+			</SettingsCard>
+
+			<SettingsCard title="Receipt & invoice printing" description="Configure both Thermal receipt printers (58mm / 80mm) and standard A4 / Letter PDF invoices." icon={Printer}>
+				<SettingRow label="Default print format" help="Which layout opens first in the print preview. Cashiers can always switch between Thermal and Normal PDF on the fly." changed={isChanged('print_default_format')}>
+					<div class="seg" role="radiogroup" aria-label="Default print format">
+						<button type="button" role="radio" aria-checked={form.print_default_format !== 'pdf'} class:seg-on={form.print_default_format !== 'pdf'} disabled={!canManage} onclick={() => (form.print_default_format = 'thermal')}>
+							Thermal Receipt
+						</button>
+						<button type="button" role="radio" aria-checked={form.print_default_format === 'pdf'} class:seg-on={form.print_default_format === 'pdf'} disabled={!canManage} onclick={() => (form.print_default_format = 'pdf')}>
+							Normal / PDF Invoice
+						</button>
+					</div>
+				</SettingRow>
+				<SettingRow label="Thermal roll width" help="Default paper width for thermal POS receipt printers." changed={isChanged('print_thermal_width')}>
+					<div class="seg" role="radiogroup" aria-label="Thermal paper width">
+						<button type="button" role="radio" aria-checked={form.print_thermal_width === '58mm'} class:seg-on={form.print_thermal_width === '58mm'} disabled={!canManage} onclick={() => (form.print_thermal_width = '58mm')}>
+							58mm (Mobile)
+						</button>
+						<button type="button" role="radio" aria-checked={form.print_thermal_width !== '58mm'} class:seg-on={form.print_thermal_width !== '58mm'} disabled={!canManage} onclick={() => (form.print_thermal_width = '80mm')}>
+							80mm (Counter)
+						</button>
+					</div>
+				</SettingRow>
+				<SettingRow label="Normal / PDF paper size" help="Standard sheet size for laser/inkjet printing and Save as PDF." changed={isChanged('print_pdf_paper_size')}>
+					<div class="seg" role="radiogroup" aria-label="PDF paper size">
+						<button type="button" role="radio" aria-checked={form.print_pdf_paper_size !== 'Letter'} class:seg-on={form.print_pdf_paper_size !== 'Letter'} disabled={!canManage} onclick={() => (form.print_pdf_paper_size = 'A4')}>
+							A4 (210 × 297 mm)
+						</button>
+						<button type="button" role="radio" aria-checked={form.print_pdf_paper_size === 'Letter'} class:seg-on={form.print_pdf_paper_size === 'Letter'} disabled={!canManage} onclick={() => (form.print_pdf_paper_size = 'Letter')}>
+							US Letter
+						</button>
+					</div>
+				</SettingRow>
+				<SettingRow label="Auto-open print preview after POS sale" help="Open the receipt / invoice print dialog immediately after checkout completes." changed={isChanged('print_auto_open_pos')}>
+					<div class="toggle-line">
+						<Switch checked={bool('print_auto_open_pos')} disabled={!canManage} onCheckedChange={(v) => setBool('print_auto_open_pos', v)} aria-label="Auto-open print preview after POS sale" />
+						<span>{bool('print_auto_open_pos') ? 'Auto-open after checkout' : 'Manual only (print from Orders)'}</span>
+					</div>
+				</SettingRow>
+				<SettingRow label="Invoice line details" help="Control whether SKU codes and VAT/tax percentages appear on printed lines." changed={isChanged('print_show_sku') || isChanged('print_show_tax_breakdown')}>
+					<div class="flex flex-wrap items-center gap-5">
+						<div class="toggle-line">
+							<Switch checked={bool('print_show_sku')} disabled={!canManage} onCheckedChange={(v) => setBool('print_show_sku', v)} aria-label="Show SKU on receipts and invoices" />
+							<span>Show SKU</span>
+						</div>
+						<div class="toggle-line">
+							<Switch checked={bool('print_show_tax_breakdown')} disabled={!canManage} onCheckedChange={(v) => setBool('print_show_tax_breakdown', v)} aria-label="Show tax breakdown" />
+							<span>Show Tax / VAT lines</span>
+						</div>
+					</div>
+				</SettingRow>
+				<SettingRow label="Store address" help="Printed in the header of both thermal receipts and A4/Letter PDF invoices." forId="s-print-addr" changed={isChanged('print_business_address')}>
+					<Input id="s-print-addr" class="h-10" placeholder="e.g. 42 Nawabpur Road, Dhaka 1100" bind:value={form.print_business_address} disabled={!canManage} />
+				</SettingRow>
+				<SettingRow label="Store phone & Tax / BIN ID" help="Contact number and optional BIN / TIN / VAT registration shown on official tax invoices." forId="s-print-phone" changed={isChanged('print_business_phone') || isChanged('print_tax_id')}>
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+						<Input id="s-print-phone" class="h-10" placeholder="Phone: +880 17..." bind:value={form.print_business_phone} disabled={!canManage} />
+						<Input class="h-10 num-mono" placeholder="BIN / VAT / Tax ID (optional)" bind:value={form.print_tax_id} disabled={!canManage} />
+					</div>
+				</SettingRow>
+				<SettingRow label="Header & footer notes" help="Optional tagline at the top and return policy / thank-you message at the bottom." forId="s-print-footer" changed={isChanged('print_header_note') || isChanged('print_footer_note')}>
+					<div class="space-y-2">
+						<Input class="h-10" placeholder="Header tagline (optional, e.g. Authorized Electrical & Hardware Distributor)" bind:value={form.print_header_note} disabled={!canManage} />
+						<Textarea id="s-print-footer" class="min-h-[72px] text-sm" placeholder="Thank you for your business! Goods sold can be returned within 7 days with original invoice." bind:value={form.print_footer_note} disabled={!canManage} />
+					</div>
 				</SettingRow>
 			</SettingsCard>
 
@@ -576,6 +695,80 @@
 						</div>
 					</SettingRow>
 				{/if}
+			</SettingsCard>
+		{:else if view === 'inventory'}
+			<SettingsCard title="Selling price per batch" description="Different deliveries can carry different prices. Choose whether the till charges one catalog price or the price of the batch being handed over." icon={Tags}>
+				<SettingRow label="Pricing mode" help="Batch pricing is how pharmacies and FMCG shops honour old stock at its old price (and printed MRP) while new stock sells at the new price." changed={isChanged('batch_pricing_mode')}>
+					<div class="choice-grid">
+						{#each [{ v: 'catalog', t: 'One catalog price', d: 'Every unit sells at the product price, whichever batch it came from.' }, { v: 'batch', t: 'Price by batch', d: 'Each batch keeps its own price. A sale across two batches is charged each at its price.' }] as o (o.v)}
+							<button type="button" class="choice {form.batch_pricing_mode === o.v ? 'on' : ''}" disabled={!canManage} onclick={() => (form.batch_pricing_mode = o.v)}>
+								<span class="choice-t">{o.t}</span><span class="choice-d">{o.d}</span>
+							</button>
+						{/each}
+					</div>
+					{#snippet hint()}
+						{#if form.batch_pricing_mode === 'batch'}Example: 2 bags left at {money(120, 0)} and a new delivery at {money(130, 0)} — selling 3 charges <span class="num-mono text-foreground">{money(2 * 120 + 130, 0)}</span>, and profit uses each batch's real cost.{:else}Batches without their own price always use the catalog price.{/if}
+					{/snippet}
+				</SettingRow>
+				<SettingRow label="Never above MRP" help="If a batch carries a printed MRP, the till will not charge more — even if the catalog price is higher. Manual prices above MRP are refused." changed={isChanged('batch_price_enforce_mrp')}>
+					<div class="toggle-line">
+						<Switch checked={bool('batch_price_enforce_mrp')} disabled={!canManage} onCheckedChange={(v) => setBool('batch_price_enforce_mrp', v)} aria-label="Cap price at MRP" />
+						<span>{bool('batch_price_enforce_mrp') ? 'MRP is a hard ceiling' : 'MRP is shown only'}</span>
+					</div>
+				</SettingRow>
+				<SettingRow label="Ask to reprice on receiving" help="When a delivery's cost differs from the last one, offer to set a new selling price for that batch (and optionally the catalog)." changed={isChanged('batch_reprice_prompt')}>
+					<div class="toggle-line">
+						<Switch checked={bool('batch_reprice_prompt')} disabled={!canManage} onCheckedChange={(v) => setBool('batch_reprice_prompt', v)} aria-label="Prompt to reprice" />
+						<span>{bool('batch_reprice_prompt') ? 'Suggest a new price when cost changes' : 'Off'}</span>
+					</div>
+				</SettingRow>
+			</SettingsCard>
+
+			<SettingsCard title="Inventory costing" description="How the cost of what you sell is measured. This drives COGS, gross profit and the stock value on your balance sheet." icon={Scale}>
+				<SettingRow label="Costing method" help="Allowed under IFRS (IAS 2) and BFRS. Switching applies from today; past sales keep the cost they were booked at." changed={isChanged('inventory_costing_method')}>
+					<div class="choice-grid three">
+						{#each [{ v: 'fefo', t: 'FEFO (FIFO cost)', d: 'Earliest-expiry stock leaves first and is costed at what that batch cost. Best for food, medicine, cosmetics.' }, { v: 'fifo', t: 'FIFO', d: 'Oldest delivery leaves first at its own cost. Best for non-perishables.' }, { v: 'wac', t: 'Weighted average', d: 'Every unit carries one moving average cost, recalculated on each delivery. Smooths price swings.' }] as o (o.v)}
+							<button type="button" class="choice {form.inventory_costing_method === o.v ? 'on' : ''}" disabled={!canManage} onclick={() => (form.inventory_costing_method = o.v)}>
+								<span class="choice-t">{o.t}</span><span class="choice-d">{o.d}</span>
+							</button>
+						{/each}
+					</div>
+					{#snippet hint()}
+						<span class="block">Why no LIFO? IAS 2 (and BFRS, which adopts it) has banned LIFO since 2005 because it understates stock value; it is only allowed under US GAAP.</span>
+						{#if form.inventory_costing_effective}<span class="block">Current method in effect since {form.inventory_costing_effective}.</span>{/if}
+						{#if isChanged('inventory_costing_method') && form.inventory_costing_method === 'wac'}<span class="block text-amber-600">On save, all open batches are re-valued to one average cost per product. Total stock value does not change, and each batch's original buying price stays on record.</span>{/if}
+					{/snippet}
+				</SettingRow>
+			</SettingsCard>
+		{:else if view === 'warranty'}
+			<SettingsCard title="Warranty" description="Certificates are issued automatically for every product with a warranty policy and can be looked up by invoice, serial/IMEI or phone." icon={ShieldCheck}>
+				<SettingRow label="Issue warranties" help="Turn off to stop issuing new certificates. Existing ones stay valid." changed={isChanged('warranty_enabled')}>
+					<div class="toggle-line">
+						<Switch checked={bool('warranty_enabled')} disabled={!canManage} onCheckedChange={(v) => setBool('warranty_enabled', v)} aria-label="Issue warranties" />
+						<span>{bool('warranty_enabled') ? 'Issued at checkout' : 'Paused'}</span>
+					</div>
+				</SettingRow>
+				<SettingRow label="Default cover for new products" help="Pre-fills the warranty period when you create a product. Each product can change it." forId="s-wdays" changed={isChanged('warranty_default_days')}>
+					<div class="unit-input">
+						<Input id="s-wdays" type="number" min="0" max="3650" step="1" class="h-10 num-mono" bind:value={form.warranty_default_days} disabled={!canManage} />
+						<span>days</span>
+					</div>
+				</SettingRow>
+				<SettingRow label="Print on receipts & invoices" help="Adds the serial/IMEI, warranty number and expiry date under each covered item." changed={isChanged('warranty_print_on_receipt')}>
+					<div class="toggle-line">
+						<Switch checked={bool('warranty_print_on_receipt')} disabled={!canManage} onCheckedChange={(v) => setBool('warranty_print_on_receipt', v)} aria-label="Print warranty on receipts" />
+						<span>{bool('warranty_print_on_receipt') ? 'Printed' : 'Not printed'}</span>
+					</div>
+				</SettingRow>
+				<SettingRow label="Warranty terms" help="Printed at the bottom of receipts that include a covered item." forId="s-wterms" changed={isChanged('warranty_terms_footer')}>
+					<Textarea id="s-wterms" rows={4} bind:value={form.warranty_terms_footer} disabled={!canManage} placeholder="e.g. Warranty void if seal is broken or the unit is physically/liquid damaged. Keep this receipt." />
+				</SettingRow>
+			</SettingsCard>
+			<SettingsCard title="Claims desk" description="Run repairs and replacements from intake to hand-over." icon={Wrench}>
+				<p class="px-1 text-sm text-muted-foreground">
+					Replacements are issued from stock and booked to <strong>Warranty expense (5450)</strong>, or to <strong>Vendor claims receivable (1310)</strong> when the brand or supplier will reimburse you.
+					<a class="text-primary hover:underline" href="/warranty?tab=claims">Open the claims desk →</a>
+				</p>
 			</SettingsCard>
 		{:else if view === 'loyalty'}
 			<SettingsCard title="Points" description="Customers with a profile earn points on every purchase." icon={HandCoins}>
@@ -860,6 +1053,43 @@
 	}
 	.unit-input :global(input) {
 		max-width: 9rem;
+	}
+	.choice-grid {
+		display: grid;
+		gap: 0.5rem;
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+	}
+	.choice {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		text-align: left;
+		border: 1px solid hsl(var(--border));
+		border-radius: 0.75rem;
+		padding: 0.7rem 0.85rem;
+		background: hsl(var(--background));
+		transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+	}
+	.choice:hover:not(:disabled) {
+		border-color: hsl(var(--primary) / 0.5);
+	}
+	.choice.on {
+		border-color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.06);
+		box-shadow: 0 0 0 3px hsl(var(--primary) / 0.12);
+	}
+	.choice:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.choice-t {
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	.choice-d {
+		font-size: 0.75rem;
+		line-height: 1.35;
+		color: hsl(var(--muted-foreground));
 	}
 	.toggle-line {
 		display: flex;

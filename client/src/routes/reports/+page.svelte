@@ -4,7 +4,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
-	import { LayoutDashboard, TrendingUp, Boxes, Landmark, PackageSearch, CalendarClock, RefreshCw, CalendarRange, Download, Loader2, FileSpreadsheet, FileText, FileType } from 'lucide-svelte';
+	import { LayoutDashboard, TrendingUp, Boxes, Landmark, PackageSearch, CalendarClock, ListOrdered, RefreshCw, CalendarRange, Download, Loader2, FileSpreadsheet, FileText, FileType } from 'lucide-svelte';
 	import { Popover } from 'bits-ui';
 	import { toast } from 'svelte-sonner';
 	import { productsApi, reportsApi } from '$lib/api/resources';
@@ -20,6 +20,7 @@
 	import FinanceView from './ui/FinanceView.svelte';
 	import DrillDrawer from './ui/DrillDrawer.svelte';
 	import PeriodicReportsView from './ui/PeriodicReportsView.svelte';
+	import ItemsSoldView from './ui/ItemsSoldView.svelte';
 	import ProductPerformance from '$lib/components/products/ProductPerformance.svelte';
 	import ProductSelector from '$lib/components/ui/product-selector.svelte';
 	import type { Product } from '$lib/types';
@@ -33,6 +34,7 @@
 	const VIEWS = {
 		overview: { label: 'Overview', description: 'How the business is doing: sales, profit and what needs attention.', icon: LayoutDashboard },
 		sales: { label: 'Sales', description: 'When and what you sell, who sells it, and who buys it.', icon: TrendingUp },
+		items: { label: 'Items sold', description: 'Every product sold: quantity, average selling price and buying cost, revenue, cost, profit and margin.', icon: ListOrdered },
 		inventory: { label: 'Inventory', description: 'Stock value, age, slow movers, losses and supplier reliability.', icon: Boxes },
 		financial: { label: 'Finance', description: 'Margins, tax collected, cash drawer balancing and till audit.', icon: Landmark },
 		products: { label: 'Product performance', description: 'Pick a product: its sales by batch, buying vs selling price, quantity and revenue.', icon: PackageSearch },
@@ -212,6 +214,8 @@
 					<OverviewView {from} {to} {tz} {refreshKey} />
 				{:else if view === 'sales'}
 					<SalesView {from} {to} {tz} {refreshKey} />
+				{:else if view === 'items'}
+					<ItemsSoldView {from} {to} {tz} {refreshKey} />
 				{:else if view === 'inventory'}
 					<InventoryView {from} {to} {tz} {refreshKey} />
 				{:else if view === 'products'}

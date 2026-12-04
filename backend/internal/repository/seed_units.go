@@ -18,12 +18,12 @@ type dimensionSeed struct {
 // unitSeed defines a unit. Factor is relative to the dimension's base unit
 // (1 of this unit = Factor base units).
 type unitSeed struct {
-	Code     string
-	Name     string
-	Symbol   string
-	DimCode  string
-	Factor   float64
-	IsBase   bool
+	Code    string
+	Name    string
+	Symbol  string
+	DimCode string
+	Factor  float64
+	IsBase  bool
 }
 
 // Universal unit catalog. Data-driven and extensible — add a row to support a

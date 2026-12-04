@@ -72,8 +72,8 @@ func (m *memNotes) CreateNotificationsForPermission(p string, n domain.Notificat
 type mapSettings struct{ m map[string]string }
 
 func (s mapSettings) GetAllSettings() (map[string][]domain.SystemSetting, error) { return nil, nil }
-func (s mapSettings) GetPublicSettings() (map[string]string, error)            { return nil, nil }
-func (s mapSettings) UpdateSetting(string, string, uint) error                  { return nil }
+func (s mapSettings) GetPublicSettings() (map[string]string, error)              { return nil, nil }
+func (s mapSettings) UpdateSetting(string, string, uint) error                   { return nil }
 func (s mapSettings) GetSetting(k string) (string, error) {
 	if v, ok := s.m[k]; ok {
 		return v, nil

@@ -118,7 +118,9 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 		BaseUnitID:      baseUnitID,
 		AllowFractional: allowFractional,
 		TaxClassID:      taxClassID,
+		SerialTracking:  "none",
 	}
+	applyWarrantyPolicy(&product, req.WarrantyDays, req.WarrantyType, req.WarrantyProvider, req.WarrantyTerms, req.SerialTracking)
 
 	if err := h.productRepo.CreateProduct(&product); err != nil {
 		// Check for unique constraint violation (e.g., SKU, BarcodeUPC)
@@ -212,15 +214,15 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 	}
 
 	orderClause := parseGridSort(c, map[string]string{
-		"sku":           "sku",
-		"name":          "name",
-		"sellingprice":  "selling_price",
-		"selling_price": "selling_price",
-		"purchaseprice": "purchase_price",
+		"sku":            "sku",
+		"name":           "name",
+		"sellingprice":   "selling_price",
+		"selling_price":  "selling_price",
+		"purchaseprice":  "purchase_price",
 		"purchase_price": "purchase_price",
-		"status":        "status",
-		"createdat":     "created_at",
-		"created_at":    "created_at",
+		"status":         "status",
+		"createdat":      "created_at",
+		"created_at":     "created_at",
 	}, "id DESC")
 
 	cacheKey := fmt.Sprintf("products:page:%d:limit:%d:search:%s:sku:%s:name:%s:sp:%s:pp:%s:category:%s:supplier:%s:status:%s:location:%s:order:%s",
@@ -461,6 +463,21 @@ func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 			updates["sub_category_id"] = *req.SubCategoryID
 		}
 	}
+	if req.WarrantyDays != nil {
+		updates["warranty_days"] = *req.WarrantyDays
+	}
+	if req.WarrantyType != nil {
+		updates["warranty_type"] = *req.WarrantyType
+	}
+	if req.WarrantyProvider != nil {
+		updates["warranty_provider"] = *req.WarrantyProvider
+	}
+	if req.WarrantyTerms != nil {
+		updates["warranty_terms"] = *req.WarrantyTerms
+	}
+	if req.SerialTracking != nil {
+		updates["serial_tracking"] = *req.SerialTracking
+	}
 	if req.BaseUnitID != nil {
 		if *req.BaseUnitID == 0 {
 			updates["base_unit_id"] = nil
@@ -608,4 +625,23 @@ func (h *ProductHandler) ArchiveProduct(c *gin.Context) {
 	repository.DeleteCachePattern("products:*") // Invalidate all product list caches
 
 	c.JSON(http.StatusOK, product)
+}
+
+// applyWarrantyPolicy copies optional warranty/serial fields onto a product.
+func applyWarrantyPolicy(p *domain.Product, days *int, typ, provider, terms, serial *string) {
+	if days != nil {
+		p.WarrantyDays = *days
+	}
+	if typ != nil {
+		p.WarrantyType = *typ
+	}
+	if provider != nil {
+		p.WarrantyProvider = *provider
+	}
+	if terms != nil {
+		p.WarrantyTerms = *terms
+	}
+	if serial != nil && *serial != "" {
+		p.SerialTracking = *serial
+	}
 }

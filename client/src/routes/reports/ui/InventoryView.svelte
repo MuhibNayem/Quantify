@@ -135,7 +135,7 @@
 					<thead><tr><th>Oldest stock</th><th class="text-right">Age</th><th class="text-right">Qty</th><th class="text-right">Value</th></tr></thead>
 					<tbody>
 						{#each [...aging].sort((a, b) => b.AgeDays - a.AgeDays).slice(0, 6) as a (a.ProductID + a.bucket)}
-							<tr class="rpt-click" use:clickable onclick={() => goto(`/products/${encodeURIComponent(a.SKU || String(a.ProductID))}`)}>
+							<tr class="rpt-click" use:clickable onclick={() => goto(`/products/${encodeURIComponent(a.SKU || String(a.ProductID))}?tab=stock`)}>
 								<td><span class="font-medium">{a.ProductName}</span> <span class="num-mono text-xs text-muted-foreground">{a.SKU}</span></td>
 								<td class="num-mono text-right">{a.AgeDays} d</td>
 								<td class="num-mono text-right">{a.Quantity}</td>
@@ -155,7 +155,7 @@
 					display: money(s.LostValue || 0),
 					sub: `${s.Quantity ?? s.LostQuantity ?? 0} units · ${reasonLabel(s.Reason)}`,
 					tone: 'danger',
-					href: `/products/${s.ProductID}`
+					href: `/products/${s.ProductID}?tab=stock`
 				}))}
 			/>
 		</ReportCard>
@@ -176,7 +176,7 @@
 					<thead><tr><th>Product</th><th class="text-right">Qty</th><th class="text-right">Value</th><th class="text-right">Last sold</th></tr></thead>
 					<tbody>
 						{#each dead.slice(0, 12) as d (d.ProductID)}
-							<tr class="rpt-click" use:clickable onclick={() => goto(`/products/${encodeURIComponent(d.SKU || String(d.ProductID))}`)}>
+							<tr class="rpt-click" use:clickable onclick={() => goto(`/products/${encodeURIComponent(d.SKU || String(d.ProductID))}?tab=stock`)}>
 								<td><span class="font-medium">{d.ProductName}</span> <span class="num-mono text-xs text-muted-foreground">{d.SKU}</span></td>
 								<td class="num-mono text-right">{d.Quantity}</td>
 								<td class="num-mono text-right">{money(d.Value)}</td>

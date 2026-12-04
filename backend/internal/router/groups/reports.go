@@ -27,6 +27,7 @@ func RegisterReports(rg *gin.RouterGroup, c *app.Container, roleRepo repository.
 		reports.GET("/periodic/:id", middleware.RequirePermission(roleRepo, "reports.sales"), c.PeriodicReports.GetPeriodicReport)
 		reports.POST("/periodic/send-now", middleware.RequirePermission(roleRepo, "settings.manage"), c.PeriodicReports.SendPeriodicReportNow)
 		reports.GET("/products/:productId/performance", middleware.RequirePermission(roleRepo, "reports.sales"), reportHandler.GetProductPerformance)
+		reports.GET("/items-sold", middleware.RequirePermission(roleRepo, "reports.sales"), reportHandler.GetItemsSold)
 		reports.GET("/drill/orders", middleware.RequirePermission(roleRepo, "reports.sales"), reportHandler.GetReportDrillOrders)
 		reports.GET("/overview", middleware.RequirePermission(roleRepo, "reports.sales"), reportHandler.GetSalesOverview)
 		reports.GET("/heatmap", middleware.RequirePermission(roleRepo, "reports.sales"), reportHandler.GetHourlySalesHeatmap)

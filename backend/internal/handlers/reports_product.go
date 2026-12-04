@@ -40,6 +40,13 @@ type perfBatch struct {
 	AvgSellPrice float64    `json:"avgSellPrice"`
 	Remaining    float64    `json:"remaining"`
 	Untracked    bool       `json:"untracked,omitempty"`
+	// Purchase lineage and batch shelf pricing.
+	SupplierID      *uint    `json:"supplierId,omitempty"`
+	Supplier        string   `json:"supplier,omitempty"`
+	PurchaseOrderID *uint    `json:"purchaseOrderId,omitempty"`
+	ReceivedCost    float64  `json:"receivedCost"`
+	SellingPrice    *float64 `json:"sellingPrice,omitempty"`
+	MRP             *float64 `json:"mrp,omitempty"`
 }
 
 type perfPricePoint struct {
@@ -164,8 +171,31 @@ func (h *ReportHandler) GetProductPerformance(c *gin.Context) {
 	var batches []domain.Batch
 	h.db.Preload("Location").Where("product_id = ?", pid).Find(&batches)
 	byID := map[uint]domain.Batch{}
+	supplierIDs := []uint{}
 	for _, b := range batches {
 		byID[b.ID] = b
+		if b.SupplierID != nil {
+			supplierIDs = append(supplierIDs, *b.SupplierID)
+		}
+	}
+	supplierNames := map[uint]string{}
+	if len(supplierIDs) > 0 {
+		var sups []domain.Supplier
+		h.db.Select("id, name").Where("id IN ?", supplierIDs).Find(&sups)
+		for _, sp := range sups {
+			supplierNames[sp.ID] = sp.Name
+		}
+	}
+	lineage := func(pb *perfBatch, b domain.Batch) {
+		pb.SupplierID, pb.PurchaseOrderID = b.SupplierID, b.PurchaseOrderID
+		if b.SupplierID != nil {
+			pb.Supplier = supplierNames[*b.SupplierID]
+		}
+		pb.ReceivedCost = b.ReceivedUnitCost
+		if pb.ReceivedCost == 0 {
+			pb.ReceivedCost = b.UnitCost
+		}
+		pb.SellingPrice, pb.MRP = b.SellingPrice, b.MRP
 	}
 	out := []perfBatch{}
 	tracked := 0.0
@@ -182,6 +212,7 @@ func (h *ReportHandler) GetProductPerformance(c *gin.Context) {
 			pb.ExpiryDate, pb.Remaining, pb.Location = b.ExpiryDate, b.Quantity, b.Location.Name
 			created := b.CreatedAt
 			pb.ReceivedAt = &created
+			lineage(&pb, b)
 		}
 		tracked += a.Units
 		trackedRevenue += a.Revenue
@@ -206,7 +237,9 @@ func (h *ReportHandler) GetProductPerformance(c *gin.Context) {
 			continue
 		}
 		created := b.CreatedAt
-		out = append(out, perfBatch{BatchID: b.ID, BatchNumber: b.BatchNumber, ExpiryDate: b.ExpiryDate, ReceivedAt: &created, Location: b.Location.Name, BuyCost: b.UnitCost, Remaining: b.Quantity})
+		pb := perfBatch{BatchID: b.ID, BatchNumber: b.BatchNumber, ExpiryDate: b.ExpiryDate, ReceivedAt: &created, Location: b.Location.Name, BuyCost: b.UnitCost, Remaining: b.Quantity}
+		lineage(&pb, b)
+		out = append(out, pb)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UnitsSold > out[j].UnitsSold })
 

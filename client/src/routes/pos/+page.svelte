@@ -83,9 +83,11 @@
 	import Cart from './components/Cart.svelte';
 	import SplitPaymentPanel, { type SplitLeg } from './components/SplitPaymentPanel.svelte';
 	import CashDrawerBar from './components/CashDrawerBar.svelte';
+	import TodaySalesProfit from '$lib/components/sales/TodaySalesProfit.svelte';
 	import HeldCartsDialog, { type HeldCartSnapshot } from './components/HeldCartsDialog.svelte';
 	import ShortcutsDialog from './components/ShortcutsDialog.svelte';
 	import { DateInput, todayIso } from '$lib/components/ui/date-input';
+	import { batchPricingApi, previewBatchPrice, type SellableBatches } from '$lib/api/commerce';
 
 	type PosProductLike = {
 		ID: number;
@@ -104,6 +106,8 @@
 		TaxClassID?: number | null;
 		TaxRate?: number;
 		TaxInclusive?: boolean;
+		SerialTracking?: string;
+		WarrantyDays?: number;
 		stock?: { currentQuantity: number };
 	};
 
@@ -125,6 +129,10 @@
 		overrideReason: string;
 		overrideApprovalCode: string;
 		saveAsCustomerPrice: boolean;
+		/** Cashier-pinned batch (batch picker); undefined = automatic FEFO/FIFO. */
+		batchId?: number;
+		/** Serial / IMEI numbers scanned for this line. */
+		serialNumbers?: string[];
 	};
 
 	type PosCustomer = UserSummary & {
@@ -223,6 +231,19 @@
 			}
 		>
 	>({});
+	// Sellable batches per product: drives batch-specific prices, the MRP cap
+	// and the batch picker. Server checkout re-computes the same numbers.
+	let batchInfo = $state<Record<number, SellableBatches>>({});
+	async function loadBatchInfo(productId: number, force = false) {
+		if (!isOnline || (!force && batchInfo[productId])) return;
+		try {
+			const info = await batchPricingApi.sellable(productId);
+			batchInfo = { ...batchInfo, [productId]: info };
+		} catch {
+			/* offline or no permission: catalog pricing applies */
+		}
+	}
+
 	let quoteSequence = 0;
 	let isQuoting = $state(false);
 	let quoteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1053,6 +1074,7 @@
 			cart = [...cart, item];
 		}
 		selectedLineKey = targetKey;
+		void loadBatchInfo(product.ID);
 		void refreshQuote();
 		return true;
 	};
@@ -1338,16 +1360,67 @@
 		return Number.isFinite(n) ? n : fallback;
 	}
 
+	/**
+	 * Batch pricing: the batches this line will actually be drawn from set the
+	 * shelf price (quantity-weighted when the line spans batches), and the
+	 * printed MRP caps it. Mirrors the server's checkout calculation.
+	 */
+	const batchAdjusted = <
+		T extends Pick<PosCartItem, 'ID' | 'Name' | 'SellingPrice' | 'unitFactor' | 'explicitUnitPrice'>
+	>(
+		item: T & {
+			quantity?: number;
+			batchId?: number;
+		}
+	): { product: T; explicit?: number; mrpCap: number | null } | null => {
+		const info = batchInfo[item.ID];
+		if (!info || info.batches.length === 0) return null;
+		const factor = item.unitFactor || 1;
+		const baseQty = Math.max(0, (item.quantity ?? 1) * factor);
+		const pv = previewBatchPrice(info.batches, baseQty || factor, info.catalogPrice, item.batchId ?? null);
+		const mrpCap = info.enforceMRP && pv.mrpCap ? Math.round(pv.mrpCap * factor * 10000) / 10000 : null;
+		if (info.pricingMode !== 'batch' || !pv.usesBatchPrice) return { product: item, explicit: item.explicitUnitPrice, mrpCap };
+		const explicit =
+			item.explicitUnitPrice && item.SellingPrice > 0
+				? Math.round(((item.explicitUnitPrice * pv.unitPrice) / item.SellingPrice) * 10000) / 10000
+				: undefined;
+		return { product: { ...item, SellingPrice: pv.unitPrice }, explicit, mrpCap };
+	};
+
 	const getLineBasePrice = (
 		item: Pick<
 			PosCartItem,
 			'lineKey' | 'unitFactor' | 'explicitUnitPrice' | 'ID' | 'Name' | 'SellingPrice' | 'CategoryID' | 'SubCategoryID'
-		>
+		> & { quantity?: number; batchId?: number }
 	): number => {
 		const quoted = quotedPrices[item.lineKey];
-		if (quoted && quoted.source !== 'catalog') return quoted.unitPrice;
-		return getProductPrice(item, item.unitFactor || 1, item.explicitUnitPrice).price;
+		if (quoted && quoted.source !== 'catalog' && quoted.source !== 'batch') return quoted.unitPrice;
+		const adj = batchAdjusted(item);
+		const price = adj
+			? getProductPrice(adj.product, item.unitFactor || 1, adj.explicit).price
+			: getProductPrice(item, item.unitFactor || 1, item.explicitUnitPrice).price;
+		return adj?.mrpCap != null ? Math.min(price, adj.mrpCap) : price;
 	};
+
+	const updateLineBatch = (lineKey: string, batchId: number | undefined) => {
+		const item = cart.find((i) => i.lineKey === lineKey);
+		if (!item) return;
+		item.batchId = batchId;
+		cart = [...cart];
+	};
+	const updateLineSerials = (lineKey: string, serials: string[]) => {
+		const item = cart.find((i) => i.lineKey === lineKey);
+		if (!item) return;
+		item.serialNumbers = serials;
+		cart = [...cart];
+	};
+	const missingSerialLine = $derived(
+		cart.find(
+			(i) =>
+				i.SerialTracking === 'required' &&
+				(i.serialNumbers?.length ?? 0) < Math.round(i.quantity * (i.unitFactor || 1))
+		)
+	);
 
 	const getLinePrice = (
 		item: Pick<
@@ -1664,6 +1737,15 @@
 			toast.error('Redeemed points exceed the order total');
 			return;
 		}
+		if (missingSerialLine) {
+			toast.error(`Scan the serial/IMEI for ${missingSerialLine.Name}`, {
+				description: `${missingSerialLine.serialNumbers?.length ?? 0} of ${Math.round(
+					missingSerialLine.quantity * (missingSerialLine.unitFactor || 1)
+				)} scanned — open the # chip on the line.`
+			});
+			selectedLineKey = missingSerialLine.lineKey;
+			return;
+		}
 		if (discountInvalid) {
 			toast.error(
 				discountValueInvalid
@@ -1729,6 +1811,10 @@
 					productId: item.id,
 					quantity: item.quantity,
 					...(item.unitId ? { unitId: item.unitId } : {}),
+					...(item.batchId ? { batchId: item.batchId } : {}),
+					...(item.serialNumbers && item.serialNumbers.length > 0
+						? { serialNumbers: item.serialNumbers }
+						: {}),
 					...(item.overrideUnitPrice != null
 						? {
 								overrideUnitPrice: String(item.overrideUnitPrice),
@@ -1833,21 +1919,37 @@
 						TotalPrice: round2(getLinePrice(i) * i.quantity)
 					}))
 				};
-				receiptOpen = true;
-			} else {
-				toast.success($t('pos.toasts.order_success'), { id: toastId });
-				if (selectedCustomer && potentialPoints > 0) {
-					toast.info($t('pos.toasts.loyalty_earned', { points: potentialPoints }));
+				if ($settings.print_auto_open_pos !== 'false') {
+					receiptOpen = true;
 				}
+			} else {
+				const shouldAutoPrint = $settings.print_auto_open_pos !== 'false';
 				if (checkoutRes?.order) {
 					receiptOrder = checkoutRes.order;
-					receiptOpen = true;
+					if (shouldAutoPrint) {
+						receiptOpen = true;
+					}
+				}
+				toast.success($t('pos.toasts.order_success'), {
+					id: toastId,
+					...(!shouldAutoPrint && checkoutRes?.order
+						? {
+								action: {
+									label: 'Print / PDF',
+									onClick: () => (receiptOpen = true)
+								}
+							}
+						: {})
+				});
+				if (selectedCustomer && potentialPoints > 0) {
+					toast.info($t('pos.toasts.loyalty_earned', { points: potentialPoints }));
 				}
 			}
 
 			cart = [];
 			selectedLineKey = null;
 			quotedPrices = {};
+			batchInfo = {}; // stock moved: refetch batches on next add
 			quoteSequence++;
 			paymentMethod = 'CASH';
 			cashTendered = '';
@@ -2292,6 +2394,8 @@
 
 		<!-- Secondary Utility Triggers (Held, Sound, Shortcuts — Customer & Discount are inline in the Cart!) -->
 		<div class="flex flex-wrap items-center gap-1">
+			<TodaySalesProfit compact />
+			<span class="mx-0.5 h-4 w-px bg-border/80" aria-hidden="true"></span>
 			<button
 				type="button"
 				onclick={() => (heldOpen = true)}
@@ -2711,6 +2815,9 @@
 				onUpdateUnit={updateUnit}
 				onAddAnotherUnit={addAnotherUnit}
 				onUpdatePriceOverride={updatePriceOverride}
+				{batchInfo}
+				onUpdateBatch={updateLineBatch}
+				onUpdateSerials={updateLineSerials}
 				onGenerateApprovalCode={handleGenerateApprovalCode}
 				onHold={holdCurrentCart}
 				onClear={clearCart}

@@ -31,12 +31,12 @@ func TestCheckoutHandler_SplitPaymentHTTP(t *testing.T) {
 	require.NoError(t, db.Create(&loc).Error)
 
 	prod := domain.Product{
-		SKU:          "SPLIT-SKU-1",
-		Name:         "Split Test Cable",
-		SellingPrice: 100,
+		SKU:           "SPLIT-SKU-1",
+		Name:          "Split Test Cable",
+		SellingPrice:  100,
 		PurchasePrice: 60,
-		LocationID:   loc.ID,
-		Status:       "Active",
+		LocationID:    loc.ID,
+		Status:        "Active",
 	}
 	require.NoError(t, db.Create(&prod).Error)
 

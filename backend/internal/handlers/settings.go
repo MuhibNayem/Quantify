@@ -82,8 +82,20 @@ var settingDescriptors = map[string]SettingDescriptor{
 	"privacy_policy":                 {Type: "long_text", Validate: maxLength(50000)},
 	"terms_of_service":               {Type: "long_text", Validate: maxLength(50000)},
 	"ai_wake_up_time":                {Type: "string", Validate: clockTime},
-	// Look up unknown barcodes in public product databases (only the code is sent).
+	// Look up unknown barcodes in public & optional commercial product databases.
 	"barcode_online_lookup": {Type: "boolean", Validate: booleanValue},
+	// Receipt & invoice printing preferences (supports both Thermal and Normal/PDF).
+	"print_default_format":     {Type: "string", Validate: oneOf("thermal", "pdf")},
+	"print_thermal_width":      {Type: "string", Validate: oneOf("58mm", "80mm")},
+	"print_pdf_paper_size":     {Type: "string", Validate: oneOf("A4", "Letter")},
+	"print_auto_open_pos":      {Type: "boolean", Validate: booleanValue},
+	"print_show_sku":           {Type: "boolean", Validate: booleanValue},
+	"print_show_tax_breakdown": {Type: "boolean", Validate: booleanValue},
+	"print_business_address":   {Type: "string", Validate: maxLength(300)},
+	"print_business_phone":     {Type: "string", Validate: maxLength(80)},
+	"print_tax_id":             {Type: "string", Validate: maxLength(80)},
+	"print_header_note":        {Type: "string", Validate: maxLength(200)},
+	"print_footer_note":        {Type: "string", Validate: maxLength(500)},
 	// Scheduled sales & purchase reports.
 	"report_schedule_enabled": {Type: "boolean", Validate: booleanValue},
 	"report_frequency":        {Type: "string", Validate: oneOf("daily", "weekly", "monthly")},
@@ -93,6 +105,17 @@ var settingDescriptors = map[string]SettingDescriptor{
 	"report_channel_in_app":   {Type: "boolean", Validate: booleanValue},
 	"report_channel_email":    {Type: "boolean", Validate: booleanValue},
 	"report_email_recipients": {Type: "string", Validate: emailList},
+	// Batch pricing & inventory costing (IAS 2: FIFO/FEFO or weighted average; LIFO not permitted).
+	"batch_pricing_mode":          {Type: "string", Validate: oneOf("catalog", "batch")},
+	"batch_price_enforce_mrp":     {Type: "boolean", Validate: booleanValue},
+	"batch_reprice_prompt":        {Type: "boolean", Validate: booleanValue},
+	"inventory_costing_method":    {Type: "string", Validate: oneOf("fefo", "fifo", "wac")},
+	"inventory_costing_effective": {Type: "string", Validate: maxLength(40)},
+	// Warranty & serial tracking.
+	"warranty_enabled":          {Type: "boolean", Validate: booleanValue},
+	"warranty_default_days":     {Type: "number", Validate: numericRange(0, 3650)},
+	"warranty_print_on_receipt": {Type: "boolean", Validate: booleanValue},
+	"warranty_terms_footer":     {Type: "long_text", Validate: maxLength(2000)},
 }
 
 func maxLength(n int) func(string) error {

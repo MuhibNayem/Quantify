@@ -409,6 +409,14 @@ func (h *ReplenishmentHandler) ReceivePurchaseOrder(c *gin.Context) {
 		InputVATAmount:   units.Dec(req.InputVATAmount),
 		LandedCostAmount: units.Dec(req.LandedCostAmount),
 		LandedCostMethod: req.LandedCostMethod,
+		ItemPricing:      map[uint]services.ReceiveItemPricing{},
+	}
+	for _, item := range req.Items {
+		if item.SellingPrice != nil || item.MRP != nil || len(item.SerialNumbers) > 0 {
+			opts.ItemPricing[item.PurchaseOrderItemID] = services.ReceiveItemPricing{
+				SellingPrice: item.SellingPrice, MRP: item.MRP, Serials: item.SerialNumbers,
+			}
+		}
 	}
 	po, err := h.PurchaseOrderService.ReceivePurchaseOrderWithOptions(c.Request.Context(), poID, userID, serviceItems, opts)
 	if err != nil {

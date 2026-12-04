@@ -6,7 +6,9 @@
 	import { locationsApi } from '$lib/api/resources';
 	import type { Location } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
-	import { PlusCircle } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
+	import { PanelRightOpen, PlusCircle } from 'lucide-svelte';
+	import { locationHref } from '$lib/products/links';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 
@@ -25,9 +27,7 @@
 	const locationColumns = $derived([
 		{ header: $t('catalog.locations.form.name'), accessorKey: 'Name' },
 		{ header: $t('catalog.locations.columns.address'), accessorKey: 'Address' },
-		...(auth.hasPermission('locations.write')
-			? [{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }]
-			: [])
+		{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }
 	]);
 
 	const loadLocations = async () => {
@@ -86,14 +86,35 @@
 		data={locations}
 		columns={locationColumns}
 		{loading}
-		onRowClick={(location) => onViewDetails(location, 'locations')}
+		onRowClick={(location) => goto(locationHref(location.ID))}
 	>
 		{#snippet children(location)}
-			<td class="font-medium text-foreground">{location.Name}</td>
+			<td class="font-medium text-foreground">
+				<a
+					href={locationHref(location.ID)}
+					onclick={(e) => e.stopPropagation()}
+					class="hover:text-primary hover:underline"
+				>
+					{location.Name}
+				</a>
+			</td>
 			<td class="text-muted-foreground">{location.Address ?? '—'}</td>
-			{#if auth.hasPermission('locations.write')}
-				<td class="text-right">
-					<div class="flex items-center justify-end gap-1">
+			<td class="text-right">
+				<div class="flex items-center justify-end gap-1">
+					<Button
+						size="icon"
+						variant="ghost"
+						class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+						aria-label={`Quick view ${location.Name}`}
+						title="Quick view side sheet"
+						onclick={(event) => {
+							event.stopPropagation();
+							onViewDetails(location, 'locations');
+						}}
+					>
+						<PanelRightOpen class="h-3.5 w-3.5" />
+					</Button>
+					{#if auth.hasPermission('locations.write')}
 						<Button
 							size="sm"
 							variant="ghost"
@@ -117,9 +138,9 @@
 						>
 							{$t('catalog.common.delete')}
 						</Button>
-					</div>
-				</td>
-			{/if}
+					{/if}
+				</div>
+			</td>
 		{/snippet}
 	</EntityTable>
 </div>

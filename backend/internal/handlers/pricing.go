@@ -546,26 +546,26 @@ func (h *PricingHandler) ListAllCustomerPrices(c *gin.Context) {
 		return
 	}
 	type customerPriceDTO struct {
-		ID               uint       `json:"ID"`
-		CustomerID       uint       `json:"CustomerID"`
-		CustomerName     string     `json:"CustomerName"`
-		CustomerPhone    string     `json:"CustomerPhone"`
-		ProductID        uint       `json:"ProductID"`
-		ProductName      string     `json:"ProductName"`
-		ProductSKU       string     `json:"ProductSKU"`
-		CatalogPrice     float64    `json:"CatalogPrice"`
-		BaseUnitSymbol   string     `json:"BaseUnitSymbol"`
-		UnitID           *uint      `json:"UnitID"`
-		UnitName         string     `json:"UnitName"`
-		UnitSymbol       string     `json:"UnitSymbol"`
-		MinQuantity      float64    `json:"MinQuantity"`
-		MaxQuantity      *float64   `json:"MaxQuantity"`
-		Price            float64    `json:"Price"`
-		Priority         int        `json:"Priority"`
-		IsActive         bool       `json:"IsActive"`
-		ValidFrom        *time.Time `json:"ValidFrom"`
-		ValidTo          *time.Time `json:"ValidTo"`
-		UpdatedAt        time.Time  `json:"UpdatedAt"`
+		ID             uint       `json:"ID"`
+		CustomerID     uint       `json:"CustomerID"`
+		CustomerName   string     `json:"CustomerName"`
+		CustomerPhone  string     `json:"CustomerPhone"`
+		ProductID      uint       `json:"ProductID"`
+		ProductName    string     `json:"ProductName"`
+		ProductSKU     string     `json:"ProductSKU"`
+		CatalogPrice   float64    `json:"CatalogPrice"`
+		BaseUnitSymbol string     `json:"BaseUnitSymbol"`
+		UnitID         *uint      `json:"UnitID"`
+		UnitName       string     `json:"UnitName"`
+		UnitSymbol     string     `json:"UnitSymbol"`
+		MinQuantity    float64    `json:"MinQuantity"`
+		MaxQuantity    *float64   `json:"MaxQuantity"`
+		Price          float64    `json:"Price"`
+		Priority       int        `json:"Priority"`
+		IsActive       bool       `json:"IsActive"`
+		ValidFrom      *time.Time `json:"ValidFrom"`
+		ValidTo        *time.Time `json:"ValidTo"`
+		UpdatedAt      time.Time  `json:"UpdatedAt"`
 	}
 	out := make([]customerPriceDTO, 0, len(prices))
 	for _, p := range prices {
