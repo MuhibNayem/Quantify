@@ -399,7 +399,7 @@ func (s *SalesService) fetchActivePromotions(tx *gorm.DB) ([]domain.Promotion, e
 	var activePromotions []domain.Promotion
 	now := time.Now()
 	if err := tx.Preload("Product").Preload("Category").Preload("SubCategory").
-		Where("is_active = ? AND start_date <= ? AND end_date >= ?", true, now, now).
+		Where("is_active = ? AND archived_at IS NULL AND start_date <= ? AND end_date >= ?", true, now, now).
 		Find(&activePromotions).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch promotions: %w", err)
 	}

@@ -15,9 +15,12 @@ func RegisterAlerts(rg *gin.RouterGroup, c *app.Container, roleRepo repository.R
 	alerts := rg.Group("/alerts")
 	{
 		alerts.GET("", middleware.RequirePermission(roleRepo, "alerts.view"), handlers.ListAlerts)
+		alerts.GET("/rules", middleware.RequirePermission(roleRepo, "alerts.view"), handlers.ListProductAlertSettings)
 		alerts.GET("/:alertId", middleware.RequirePermission(roleRepo, "alerts.view"), handlers.GetAlert)
 		alerts.PATCH("/:alertId/resolve", middleware.RequirePermission(roleRepo, "alerts.manage"), handlers.ResolveAlert)
+		alerts.GET("/products/:productId/settings", middleware.RequirePermission(roleRepo, "alerts.view"), handlers.GetProductAlertSettings)
 		alerts.PUT("/products/:productId/settings", middleware.RequirePermission(roleRepo, "alerts.manage"), handlers.PutProductAlertSettings)
+		alerts.DELETE("/products/:productId/settings", middleware.RequirePermission(roleRepo, "alerts.manage"), handlers.DeleteProductAlertSettings)
 		alerts.PUT("/users/:userId/notification-settings", middleware.RequirePermission(roleRepo, "settings.manage"), handlers.PutUserNotificationSettings)
 		alerts.POST("/check", func(c *gin.Context) {
 			handlers.CheckAndTriggerAlerts()

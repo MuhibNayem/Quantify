@@ -92,6 +92,77 @@ func PutProductAlertSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, settings)
 }
 
+// ListProductAlertSettings godoc
+// @Summary List product alert rules
+// @Description Every product that has alert thresholds configured, most recently changed first. Products without a rule never raise stock alerts.
+// @Tags alerts
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} map[string][]domain.ProductAlertSettings
+// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Router /alerts/rules [get]
+func ListProductAlertSettings(c *gin.Context) {
+	var rules []domain.ProductAlertSettings
+	if err := repository.DB().Preload("Product").Order("updated_at desc").Find(&rules).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to load alert rules", http.StatusInternalServerError, err))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"rules": rules})
+}
+
+// GetProductAlertSettings godoc
+// @Summary Get a product's alert rule
+// @Description Returns the product's thresholds; all zero (off) when none are configured.
+// @Tags alerts
+// @Produce json
+// @Param productId path int true "Product ID"
+// @Security BearerAuth
+// @Success 200 {object} domain.ProductAlertSettings
+// @Failure 400 {object} map[string]interface{} "Bad Request"
+// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Router /alerts/products/{productId}/settings [get]
+func GetProductAlertSettings(c *gin.Context) {
+	productID, err := strconv.ParseUint(c.Param("productId"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid product ID", http.StatusBadRequest, err))
+		return
+	}
+	var settings domain.ProductAlertSettings
+	err = repository.DB().Where("product_id = ?", productID).First(&settings).Error
+	if err == gorm.ErrRecordNotFound {
+		c.JSON(http.StatusOK, domain.ProductAlertSettings{ProductID: uint(productID)})
+		return
+	}
+	if err != nil {
+		c.Error(appErrors.NewAppError("Failed to load alert rule", http.StatusInternalServerError, err))
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
+// DeleteProductAlertSettings godoc
+// @Summary Remove a product's alert rule
+// @Description Stops all stock alerts for the product. Existing alerts are kept.
+// @Tags alerts
+// @Param productId path int true "Product ID"
+// @Security BearerAuth
+// @Success 204 "No Content"
+// @Failure 400 {object} map[string]interface{} "Bad Request"
+// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Router /alerts/products/{productId}/settings [delete]
+func DeleteProductAlertSettings(c *gin.Context) {
+	productID, err := strconv.ParseUint(c.Param("productId"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid product ID", http.StatusBadRequest, err))
+		return
+	}
+	if err := repository.DB().Unscoped().Where("product_id = ?", productID).Delete(&domain.ProductAlertSettings{}).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to remove alert rule", http.StatusInternalServerError, err))
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // ListAlerts godoc
 // @Summary Get a list of all active alerts
 // @Description Retrieves a list of all active stock-related alerts

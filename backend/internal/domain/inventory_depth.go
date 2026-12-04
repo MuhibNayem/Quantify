@@ -34,6 +34,8 @@ type StocktakeLine struct {
 	Stocktake       Stocktake
 	ProductID       uint    `gorm:"not null;index" json:"ProductID"`
 	Product         Product `json:"-"`
+	ProductName     string  `gorm:"-" json:"ProductName,omitempty"`
+	ProductSKU      string  `gorm:"-" json:"ProductSKU,omitempty"`
 	BatchID         *uint   `gorm:"index" json:"BatchID"`
 	Batch           *Batch  `json:"-"`
 	BatchNumber     string  `json:"BatchNumber"`

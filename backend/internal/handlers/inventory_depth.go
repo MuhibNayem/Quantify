@@ -170,6 +170,57 @@ func (h *InventoryDepthHandler) SplitBatch(c *gin.Context) {
 	c.JSON(http.StatusCreated, batch)
 }
 
+func (h *InventoryDepthHandler) ListBatches(c *gin.Context) {
+	locationID, _ := strconv.ParseUint(c.Query("locationId"), 10, 64)
+	productID, _ := strconv.ParseUint(c.Query("productId"), 10, 64)
+	page, _ := strconv.Atoi(c.Query("page"))
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	res, err := h.Service.ListBatches(c.Request.Context(), services.BatchFilter{
+		LocationID:   uint(locationID),
+		ProductID:    uint(productID),
+		Expiry:       c.Query("expiry"),
+		Search:       c.Query("search"),
+		BatchNumber:  c.Query("batchNumber"),
+		Product:      c.Query("product"),
+		Location:     c.Query("location"),
+		SortBy:       c.Query("sortBy"),
+		SortDir:      c.Query("sortDir"),
+		IncludeEmpty: c.Query("includeEmpty") == "true",
+		Page:         page,
+		Limit:        limit,
+	})
+	if err != nil {
+		writeInventoryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *InventoryDepthHandler) ListMovements(c *gin.Context) {
+	locationID, _ := strconv.ParseUint(c.Query("locationId"), 10, 64)
+	productID, _ := strconv.ParseUint(c.Query("productId"), 10, 64)
+	page, _ := strconv.Atoi(c.Query("page"))
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	res, err := h.Service.ListMovements(c.Request.Context(), services.MovementFilter{
+		LocationID: uint(locationID),
+		ProductID:  uint(productID),
+		Type:       c.Query("type"),
+		ReasonCode: c.Query("reasonCode"),
+		Search:     c.Query("search"),
+		Product:    c.Query("product"),
+		Location:   c.Query("location"),
+		SortBy:     c.Query("sortBy"),
+		SortDir:    c.Query("sortDir"),
+		Page:       page,
+		Limit:      limit,
+	})
+	if err != nil {
+		writeInventoryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 func inventoryParam(c *gin.Context, name string) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param(name), 10, 64)
 	if err != nil || id == 0 {

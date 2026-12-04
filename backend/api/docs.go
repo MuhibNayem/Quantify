@@ -73,6 +73,132 @@ const docTemplate = `{
                 }
             }
         },
+        "/alerts/products/{productId}/settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the product's thresholds; all zero (off) when none are configured.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "alerts"
+                ],
+                "summary": "Get a product's alert rule",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Product ID",
+                        "name": "productId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.ProductAlertSettings"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stops all stock alerts for the product. Existing alerts are kept.",
+                "tags": [
+                    "alerts"
+                ],
+                "summary": "Remove a product's alert rule",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Product ID",
+                        "name": "productId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/alerts/rules": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every product that has alert thresholds configured, most recently changed first. Products without a rule never raise stock alerts.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "alerts"
+                ],
+                "summary": "List product alert rules",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/inventory_backend_internal_domain.ProductAlertSettings"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/alerts/subscriptions": {
             "get": {
                 "security": [
@@ -4138,7 +4264,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get a list of all promotions",
+                "description": "Get promotions. Archived promotions are excluded unless archived=true, which returns only archived ones.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4149,6 +4275,20 @@ const docTemplate = `{
                     "promotions"
                 ],
                 "summary": "List promotions",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "Only promotions running right now",
+                        "name": "active",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Return archived promotions instead of the working list",
+                        "name": "archived",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -4315,6 +4455,102 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/promotions/{id}/archive": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Retire a promotion from the working list and stop it applying at checkout. It is kept for history and can be restored.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "promotions"
+                ],
+                "summary": "Archive a promotion",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Promotion ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.Promotion"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/promotions/{id}/restore": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Return an archived promotion to the working list. It comes back paused so it does not start applying unexpectedly.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "promotions"
+                ],
+                "summary": "Restore an archived promotion",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Promotion ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/inventory_backend_internal_domain.Promotion"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     },
                     "500": {
                         "description": "Internal Server Error",
@@ -9098,7 +9334,6 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "message",
-                "permission",
                 "title",
                 "type"
             ],
@@ -9359,6 +9594,10 @@ const docTemplate = `{
                     "description": "total owed for this receipt",
                     "type": "number"
                 },
+                "CreditedAmount": {
+                    "description": "vendor returns / debit memos reducing AP",
+                    "type": "number"
+                },
                 "DueDate": {
                     "type": "string"
                 },
@@ -9405,6 +9644,10 @@ const docTemplate = `{
                     "description": "original amount owed",
                     "type": "number"
                 },
+                "CreditedAmount": {
+                    "description": "credit memos / returns reducing AR",
+                    "type": "number"
+                },
                 "Customer": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.User"
                 },
@@ -9428,8 +9671,18 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "Status": {
-                    "description": "UNPAID, PARTIAL, PAID",
+                    "description": "UNPAID, PARTIAL, PAID, WRITTEN_OFF",
                     "type": "string"
+                },
+                "WriteOffJournalEntryID": {
+                    "type": "integer"
+                },
+                "WriteOffReason": {
+                    "type": "string"
+                },
+                "WrittenOffAmount": {
+                    "description": "bad debt write-offs reducing AR",
+                    "type": "number"
                 },
                 "createdAt": {
                     "type": "string"
@@ -9599,6 +9852,10 @@ const docTemplate = `{
                 "quantity": {
                     "type": "number"
                 },
+                "remainingValue": {
+                    "description": "RemainingValue is the exact remaining carrying value of this batch in\nGL account 1200 (Inventory) at 4 decimal places. Tracking carrying value\nalongside Quantity eliminates rounding drift on repeating unit-cost\ndivisions (e.g. $100 / 300 m = $0.333333.../m) so depleting a batch\nalways reconciles GL 1200 Inventory to exactly $0.0000.",
+                    "type": "number"
+                },
                 "unitCost": {
                     "description": "UnitCost is the landed cost per base unit for this batch. COGS and\ninventory valuation use it so later price changes cannot rewrite history.",
                     "type": "number"
@@ -9611,6 +9868,9 @@ const docTemplate = `{
         "inventory_backend_internal_domain.CashDrawerSession": {
             "type": "object",
             "properties": {
+                "CloseJournalEntryID": {
+                    "type": "integer"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -9923,6 +10183,12 @@ const docTemplate = `{
                     "description": "the entered value (% or amount)",
                     "type": "number"
                 },
+                "Payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_domain.OrderPayment"
+                    }
+                },
                 "Returns": {
                     "type": "array",
                     "items": {
@@ -9997,6 +10263,9 @@ const docTemplate = `{
         "inventory_backend_internal_domain.OrderItem": {
             "type": "object",
             "properties": {
+                "ApprovedBy": {
+                    "type": "integer"
+                },
                 "BaseQuantity": {
                     "description": "quantity deducted in base stock units",
                     "type": "number"
@@ -10008,9 +10277,20 @@ const docTemplate = `{
                 "CustomerPriceID": {
                     "type": "integer"
                 },
+                "LineCost": {
+                    "description": "LineCost is the exact 4dp COGS / Inventory credit posted for this line at\nsale time. Tracking it alongside ReturnedCost eliminates rounding drift on\ncustomer returns of repeating-cost PO batches (e.g. $100 / 300 m).",
+                    "type": "number"
+                },
                 "LocationID": {
                     "description": "location stock was deducted from, used to restock returns correctly",
                     "type": "integer"
+                },
+                "OverrideBy": {
+                    "type": "integer"
+                },
+                "OverrideReason": {
+                    "description": "Per-line bargaining / manual price override audit trail.",
+                    "type": "string"
                 },
                 "PriceBookID": {
                     "type": "integer"
@@ -10020,6 +10300,21 @@ const docTemplate = `{
                 },
                 "PriceSource": {
                     "type": "string"
+                },
+                "ReturnedCost": {
+                    "type": "number"
+                },
+                "TaxAmount": {
+                    "type": "number"
+                },
+                "TaxClassID": {
+                    "type": "integer"
+                },
+                "TaxInclusive": {
+                    "type": "boolean"
+                },
+                "TaxRate": {
+                    "type": "number"
                 },
                 "Unit": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Unit"
@@ -10073,6 +10368,35 @@ const docTemplate = `{
                 }
             }
         },
+        "inventory_backend_internal_domain.OrderPayment": {
+            "type": "object",
+            "properties": {
+                "Amount": {
+                    "type": "number"
+                },
+                "Method": {
+                    "type": "string"
+                },
+                "OrderID": {
+                    "type": "integer"
+                },
+                "Reference": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "inventory_backend_internal_domain.Payment": {
             "type": "object",
             "properties": {
@@ -10106,6 +10430,10 @@ const docTemplate = `{
                 },
                 "ReceivedBy": {
                     "type": "integer"
+                },
+                "UnappliedAmount": {
+                    "description": "overpayment posted to Customer Advances",
+                    "type": "number"
                 },
                 "createdAt": {
                     "type": "string"
@@ -10199,6 +10527,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/inventory_backend_internal_domain.ProductUnit"
                     }
                 },
+                "TaxClass": {
+                    "$ref": "#/definitions/inventory_backend_internal_domain.TaxClass"
+                },
+                "TaxClassID": {
+                    "description": "TaxClassID selects a per-product tax profile (nil falls back to global setting).",
+                    "type": "integer"
+                },
                 "barcodeUPC": {
                     "description": "Index for barcode lookups",
                     "type": "string"
@@ -10260,7 +10595,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/inventory_backend_internal_domain.SubCategory"
                 },
                 "subCategoryID": {
-                    "description": "Index for subcategory filters",
+                    "description": "Optional index for subcategory filters",
                     "type": "integer"
                 },
                 "supplier": {
@@ -10355,6 +10690,10 @@ const docTemplate = `{
         "inventory_backend_internal_domain.Promotion": {
             "type": "object",
             "properties": {
+                "archivedAt": {
+                    "description": "ArchivedAt retires a promotion from the working list without deleting it.\nArchived promotions never apply at checkout and can be restored.",
+                    "type": "string"
+                },
                 "category": {
                     "$ref": "#/definitions/inventory_backend_internal_domain.Category"
                 },
@@ -10417,6 +10756,12 @@ const docTemplate = `{
         "inventory_backend_internal_domain.PurchaseOrder": {
             "type": "object",
             "properties": {
+                "InputVATAmount": {
+                    "type": "number"
+                },
+                "LandedCostAmount": {
+                    "type": "number"
+                },
                 "actualDeliveryDate": {
                     "type": "string"
                 },
@@ -10698,6 +11043,9 @@ const docTemplate = `{
         "inventory_backend_internal_domain.Return": {
             "type": "object",
             "properties": {
+                "AdvanceCredit": {
+                    "type": "number"
+                },
                 "approvedAt": {
                     "type": "string"
                 },
@@ -10990,6 +11338,10 @@ const docTemplate = `{
                 "SupplierID": {
                     "type": "integer"
                 },
+                "UnappliedAmount": {
+                    "description": "overpayment posted to Vendor Prepayments",
+                    "type": "number"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -11033,11 +11385,46 @@ const docTemplate = `{
                 }
             }
         },
+        "inventory_backend_internal_domain.TaxClass": {
+            "type": "object",
+            "properties": {
+                "Code": {
+                    "type": "string"
+                },
+                "IsActive": {
+                    "type": "boolean"
+                },
+                "IsDefault": {
+                    "type": "boolean"
+                },
+                "IsInclusive": {
+                    "type": "boolean"
+                },
+                "Name": {
+                    "type": "string"
+                },
+                "Rate": {
+                    "type": "number"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "inventory_backend_internal_domain.Unit": {
             "type": "object",
             "properties": {
                 "Code": {
-                    "description": "ft, in, m, kg, lb, each, dozen",
+                    "description": "ft, in, m, kg, lb, each, dozen, coil",
                     "type": "string"
                 },
                 "DimensionID": {
@@ -11050,12 +11437,15 @@ const docTemplate = `{
                 "IsBase": {
                     "type": "boolean"
                 },
+                "IsCustom": {
+                    "type": "boolean"
+                },
                 "Name": {
-                    "description": "Foot, Inch, Meter",
+                    "description": "Foot, Inch, Meter, Coil",
                     "type": "string"
                 },
                 "Symbol": {
-                    "description": "ft, in, m",
+                    "description": "ft, in, m, coil",
                     "type": "string"
                 },
                 "createdAt": {
@@ -11541,11 +11931,27 @@ const docTemplate = `{
                 "quantity"
             ],
             "properties": {
+                "overrideApprovalCode": {
+                    "description": "single-use manager approval code for floor/margin exceptions",
+                    "type": "string"
+                },
+                "overrideReason": {
+                    "description": "audit reason for negotiated price",
+                    "type": "string"
+                },
+                "overrideUnitPrice": {
+                    "description": "negotiated/bargained price per selling unit",
+                    "type": "number"
+                },
                 "productId": {
                     "type": "integer"
                 },
                 "quantity": {
                     "type": "number"
+                },
+                "saveAsCustomerPrice": {
+                    "description": "persist negotiated price as customer's default rate",
+                    "type": "boolean"
                 },
                 "unitId": {
                     "description": "selling unit; nil/omitted = product base unit",
@@ -11553,11 +11959,36 @@ const docTemplate = `{
                 }
             }
         },
+        "inventory_backend_internal_requests.CheckoutPayment": {
+            "type": "object",
+            "required": [
+                "amount",
+                "method"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "method": {
+                    "type": "string",
+                    "enum": [
+                        "cash",
+                        "card",
+                        "bkash",
+                        "bank",
+                        "credit",
+                        "advance"
+                    ]
+                },
+                "reference": {
+                    "type": "string"
+                }
+            }
+        },
         "inventory_backend_internal_requests.CheckoutRequest": {
             "type": "object",
             "required": [
-                "items",
-                "paymentMethod"
+                "items"
             ],
             "properties": {
                 "customerId": {
@@ -11595,8 +12026,17 @@ const docTemplate = `{
                         "bkash",
                         "card",
                         "cash",
-                        "credit"
+                        "bank",
+                        "credit",
+                        "advance",
+                        "split"
                     ]
+                },
+                "payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/inventory_backend_internal_requests.CheckoutPayment"
+                    }
                 },
                 "pointsToRedeem": {
                     "description": "Optional points to redeem",
@@ -11810,8 +12250,14 @@ const docTemplate = `{
                 "supplierId"
             ],
             "properties": {
+                "allowFractional": {
+                    "type": "boolean"
+                },
                 "barcodeUpc": {
                     "type": "string"
+                },
+                "baseUnitId": {
+                    "type": "integer"
                 },
                 "brand": {
                     "type": "string"
@@ -11848,14 +12294,23 @@ const docTemplate = `{
                 },
                 "supplierId": {
                     "type": "integer"
+                },
+                "taxClassId": {
+                    "type": "integer"
                 }
             }
         },
         "inventory_backend_internal_requests.ProductUpdateRequest": {
             "type": "object",
             "properties": {
+                "allowFractional": {
+                    "type": "boolean"
+                },
                 "barcodeUpc": {
                     "type": "string"
+                },
+                "baseUnitId": {
+                    "type": "integer"
                 },
                 "brand": {
                     "type": "string"
@@ -11889,6 +12344,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "supplierId": {
+                    "type": "integer"
+                },
+                "taxClassId": {
                     "type": "integer"
                 }
             }
@@ -11963,6 +12421,9 @@ const docTemplate = `{
         "inventory_backend_internal_requests.PromotionUpdateRequest": {
             "type": "object",
             "properties": {
+                "categoryId": {
+                    "type": "integer"
+                },
                 "description": {
                     "type": "string"
                 },
@@ -11988,8 +12449,15 @@ const docTemplate = `{
                 "priority": {
                     "type": "integer"
                 },
+                "productId": {
+                    "description": "Targeting: when any of these is sent, the promotion is retargeted to\nexactly what was sent (the others are cleared).",
+                    "type": "integer"
+                },
                 "startDate": {
                     "type": "string"
+                },
+                "subCategoryId": {
+                    "type": "integer"
                 }
             }
         },
@@ -12021,12 +12489,28 @@ const docTemplate = `{
                 "items"
             ],
             "properties": {
+                "inputVatAmount": {
+                    "type": "number",
+                    "minimum": 0
+                },
                 "items": {
                     "type": "array",
                     "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/inventory_backend_internal_requests.ReceivePOItemRequest"
                     }
+                },
+                "landedCostAmount": {
+                    "type": "number",
+                    "minimum": 0
+                },
+                "landedCostMethod": {
+                    "type": "string",
+                    "enum": [
+                        "ap",
+                        "cash",
+                        "bank"
+                    ]
                 }
             }
         },
@@ -12105,6 +12589,13 @@ const docTemplate = `{
                 "expiryDate": {
                     "description": "Optional for non-perishable",
                     "type": "string"
+                },
+                "fundingSource": {
+                    "type": "string",
+                    "enum": [
+                        "opening_balance",
+                        "adjustment"
+                    ]
                 },
                 "quantity": {
                     "type": "number"
@@ -12323,6 +12814,9 @@ const docTemplate = `{
         "inventory_backend_internal_services.BalanceSheet": {
             "type": "object",
             "properties": {
+                "AsOf": {
+                    "type": "string"
+                },
                 "Assets": {
                     "type": "number"
                 },
@@ -12336,7 +12830,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "RetainedEarnings": {
-                    "description": "net income rolled into equity",
+                    "description": "cumulative unclosed net income rolled into equity",
                     "type": "number"
                 },
                 "TotalLiabilitiesAndEquity": {

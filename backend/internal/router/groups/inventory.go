@@ -15,6 +15,8 @@ func RegisterInventory(rg *gin.RouterGroup, c *app.Container, roleRepo repositor
 		inventory.POST("/transfers", middleware.RequirePermission(roleRepo, "products.write"), handlers.CreateStockTransfer)
 
 		depth := c.InventoryDepthHandler
+		inventory.GET("/batches", middleware.RequirePermission(roleRepo, "inventory.view"), depth.ListBatches)
+		inventory.GET("/movements", middleware.RequirePermission(roleRepo, "inventory.view"), depth.ListMovements)
 		inventory.POST("/stocktakes", middleware.RequirePermission(roleRepo, "inventory.write"), depth.CreateStocktake)
 		inventory.GET("/stocktakes", middleware.RequirePermission(roleRepo, "inventory.read"), depth.ListStocktakes)
 		inventory.GET("/stocktakes/:id", middleware.RequirePermission(roleRepo, "inventory.read"), depth.GetStocktake)

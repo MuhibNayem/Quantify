@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -93,7 +94,7 @@ func (s *InventoryDepthService) CreateStocktake(ctx context.Context, input Creat
 	if err != nil {
 		return nil, err
 	}
-	return &stocktake, nil
+	return s.GetStocktake(ctx, stocktake.ID)
 }
 
 func (s *InventoryDepthService) ListStocktakes(ctx context.Context, locationID uint) ([]domain.Stocktake, error) {
@@ -104,6 +105,9 @@ func (s *InventoryDepthService) ListStocktakes(ctx context.Context, locationID u
 	}
 	if err := query.Find(&stocktakes).Error; err != nil {
 		return nil, appErrors.NewAppError("Failed to list stocktakes", 500, err)
+	}
+	for i := range stocktakes {
+		s.enrichStocktakeLines(ctx, stocktakes[i].Lines)
 	}
 	return stocktakes, nil
 }
@@ -116,7 +120,36 @@ func (s *InventoryDepthService) GetStocktake(ctx context.Context, id uint) (*dom
 		}
 		return nil, appErrors.NewAppError("Failed to fetch stocktake", 500, err)
 	}
+	s.enrichStocktakeLines(ctx, stocktake.Lines)
 	return &stocktake, nil
+}
+
+func (s *InventoryDepthService) enrichStocktakeLines(ctx context.Context, lines []domain.StocktakeLine) {
+	if len(lines) == 0 {
+		return
+	}
+	seen := make(map[uint]struct{}, len(lines))
+	ids := make([]uint, 0, len(lines))
+	for _, l := range lines {
+		if _, ok := seen[l.ProductID]; !ok {
+			seen[l.ProductID] = struct{}{}
+			ids = append(ids, l.ProductID)
+		}
+	}
+	var products []domain.Product
+	if err := s.DB.WithContext(ctx).Unscoped().Select("id, name, sku").Where("id IN ?", ids).Find(&products).Error; err != nil {
+		return
+	}
+	byID := make(map[uint]domain.Product, len(products))
+	for _, p := range products {
+		byID[p.ID] = p
+	}
+	for i := range lines {
+		if p, ok := byID[lines[i].ProductID]; ok {
+			lines[i].ProductName = p.Name
+			lines[i].ProductSKU = p.SKU
+		}
+	}
 }
 
 func (s *InventoryDepthService) SubmitCounts(ctx context.Context, id uint, counts []StocktakeCount) (*domain.Stocktake, error) {
@@ -405,4 +438,379 @@ func (s *InventoryDepthService) SplitBatch(ctx context.Context, sourceBatchID ui
 		return nil, err
 	}
 	return &created, nil
+}
+
+// BatchFilter constrains the global batch explorer query.
+type BatchFilter struct {
+	LocationID   uint
+	ProductID    uint
+	Expiry       string // "", "expired", "expiring", "healthy"
+	Search       string
+	BatchNumber  string
+	Product      string
+	Location     string
+	SortBy       string
+	SortDir      string
+	IncludeEmpty bool
+	Page         int
+	Limit        int
+}
+
+// BatchRow is a richly linked batch item for Operations visibility.
+type BatchRow struct {
+	ID             uint       `json:"ID"`
+	ProductID      uint       `json:"ProductID"`
+	ProductName    string     `json:"ProductName"`
+	ProductSKU     string     `json:"ProductSKU"`
+	BaseUnitSymbol string     `json:"BaseUnitSymbol"`
+	LocationID     uint       `json:"LocationID"`
+	LocationName   string     `json:"LocationName"`
+	BatchNumber    string     `json:"BatchNumber"`
+	Quantity       float64    `json:"Quantity"`
+	UnitCost       float64    `json:"UnitCost"`
+	Value          float64    `json:"Value"`
+	ExpiryDate     *time.Time `json:"ExpiryDate"`
+	CreatedAt      time.Time  `json:"CreatedAt"`
+}
+
+// BatchSummary aggregates live inventory health across batches.
+type BatchSummary struct {
+	ActiveBatches     int     `json:"activeBatches"`
+	TotalUnits        float64 `json:"totalUnits"`
+	TotalValue        float64 `json:"totalValue"`
+	ExpiredCount      int     `json:"expiredCount"`
+	ExpiringSoonCount int     `json:"expiringSoonCount"`
+}
+
+// BatchListResult is returned by ListBatches.
+type BatchListResult struct {
+	Batches []BatchRow   `json:"batches"`
+	Summary BatchSummary `json:"summary"`
+	Total   int64        `json:"total"`
+	Page    int          `json:"page"`
+	Limit   int          `json:"limit"`
+}
+
+// ListBatches lists batches across products and locations with FEFO ordering
+// and live summary counts for the Operations Control Center.
+func (s *InventoryDepthService) ListBatches(ctx context.Context, filter BatchFilter) (*BatchListResult, error) {
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 300 {
+		limit = 50
+	}
+
+	q := s.DB.WithContext(ctx).Model(&domain.Batch{})
+
+	if !filter.IncludeEmpty {
+		q = q.Where("batches.quantity > 0")
+	}
+	if filter.LocationID != 0 {
+		q = q.Where("batches.location_id = ?", filter.LocationID)
+	}
+	if filter.ProductID != 0 {
+		q = q.Where("batches.product_id = ?", filter.ProductID)
+	}
+	now := time.Now()
+	soon := now.AddDate(0, 0, 30)
+	switch strings.ToLower(strings.TrimSpace(filter.Expiry)) {
+	case "expired":
+		q = q.Where("batches.expiry_date IS NOT NULL AND batches.expiry_date < ?", now)
+	case "expiring":
+		q = q.Where("batches.expiry_date IS NOT NULL AND batches.expiry_date >= ? AND batches.expiry_date <= ?", now, soon)
+	case "attention":
+		q = q.Where("batches.expiry_date IS NOT NULL AND batches.expiry_date <= ?", soon)
+	case "healthy":
+		q = q.Where("batches.expiry_date IS NULL OR batches.expiry_date > ?", soon)
+	}
+	if bn := strings.TrimSpace(filter.BatchNumber); bn != "" {
+		q = q.Where("LOWER(batches.batch_number) LIKE ?", "%"+strings.ToLower(bn)+"%")
+	}
+	if prod := strings.TrimSpace(filter.Product); prod != "" {
+		like := "%" + strings.ToLower(prod) + "%"
+		q = q.Where("EXISTS (SELECT 1 FROM products p WHERE p.id = batches.product_id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?))", like, like)
+	}
+	if loc := strings.TrimSpace(filter.Location); loc != "" {
+		like := "%" + strings.ToLower(loc) + "%"
+		q = q.Where("EXISTS (SELECT 1 FROM locations l WHERE l.id = batches.location_id AND LOWER(l.name) LIKE ?)", like)
+	}
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		q = q.Where(
+			"(LOWER(batches.batch_number) LIKE ? OR EXISTS (SELECT 1 FROM products p WHERE p.id = batches.product_id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?)) OR EXISTS (SELECT 1 FROM locations l WHERE l.id = batches.location_id AND LOWER(l.name) LIKE ?))",
+			like, like, like, like,
+		)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, appErrors.NewAppError("Failed to count inventory batches", 500, err)
+	}
+
+	orderClause := "CASE WHEN batches.expiry_date IS NULL THEN 1 ELSE 0 END, batches.expiry_date ASC, batches.id DESC"
+	if sb := strings.ToLower(strings.TrimSpace(filter.SortBy)); sb != "" {
+		dir := "DESC"
+		if strings.EqualFold(filter.SortDir, "asc") || strings.EqualFold(filter.SortDir, "ascending") {
+			dir = "ASC"
+		}
+		switch sb {
+		case "batchnumber", "batch_number", "batch":
+			orderClause = "batches.batch_number " + dir
+		case "quantity", "qty":
+			orderClause = "batches.quantity " + dir
+		case "unitcost", "unit_cost":
+			orderClause = "batches.unit_cost " + dir
+		case "value":
+			orderClause = "(batches.quantity * batches.unit_cost) " + dir
+		case "expiry", "expirydate", "expiry_date":
+			orderClause = "CASE WHEN batches.expiry_date IS NULL THEN 1 ELSE 0 END, batches.expiry_date " + dir
+		}
+	}
+
+	var batches []domain.Batch
+	if err := q.Preload("Product.BaseUnit").
+		Preload("Location").
+		Order(orderClause).
+		Limit(limit).
+		Offset((page - 1) * limit).
+		Find(&batches).Error; err != nil {
+		return nil, appErrors.NewAppError("Failed to list inventory batches", 500, err)
+	}
+
+	rows := make([]BatchRow, 0, len(batches))
+	var summary BatchSummary
+	for _, b := range batches {
+		val := b.Quantity * b.UnitCost
+		if b.RemainingValue != nil {
+			val = b.RemainingValue.InexactFloat64()
+		}
+		unitSym := "units"
+		if b.Product.BaseUnit.Symbol != "" {
+			unitSym = b.Product.BaseUnit.Symbol
+		}
+		rows = append(rows, BatchRow{
+			ID:             b.ID,
+			ProductID:      b.ProductID,
+			ProductName:    b.Product.Name,
+			ProductSKU:     b.Product.SKU,
+			BaseUnitSymbol: unitSym,
+			LocationID:     b.LocationID,
+			LocationName:   b.Location.Name,
+			BatchNumber:    b.BatchNumber,
+			Quantity:       b.Quantity,
+			UnitCost:       b.UnitCost,
+			Value:          math.Round(val*100) / 100,
+			ExpiryDate:     b.ExpiryDate,
+			CreatedAt:      b.CreatedAt,
+		})
+	}
+
+	// Compute summary across all active non-empty batches (location-scoped if requested)
+	var allActive []domain.Batch
+	sumQ := s.DB.WithContext(ctx).Model(&domain.Batch{}).Where("quantity > 0")
+	if filter.LocationID != 0 {
+		sumQ = sumQ.Where("location_id = ?", filter.LocationID)
+	}
+	if err := sumQ.Find(&allActive).Error; err == nil {
+		for _, b := range allActive {
+			val := b.Quantity * b.UnitCost
+			if b.RemainingValue != nil {
+				val = b.RemainingValue.InexactFloat64()
+			}
+			summary.ActiveBatches++
+			summary.TotalUnits += b.Quantity
+			summary.TotalValue += val
+			if b.ExpiryDate != nil {
+				if b.ExpiryDate.Before(now) {
+					summary.ExpiredCount++
+				} else if !b.ExpiryDate.After(soon) {
+					summary.ExpiringSoonCount++
+				}
+			}
+		}
+	}
+	summary.TotalValue = math.Round(summary.TotalValue*100) / 100
+
+	return &BatchListResult{Batches: rows, Summary: summary, Total: total, Page: page, Limit: limit}, nil
+}
+
+// MovementFilter constrains the global stock movements ledger query.
+type MovementFilter struct {
+	LocationID uint
+	ProductID  uint
+	Type       string // STOCK_IN, STOCK_OUT, TRANSFER_IN, TRANSFER_OUT, TRANSFER
+	ReasonCode string
+	Search     string
+	Product    string
+	Location   string
+	SortBy     string
+	SortDir    string
+	Page       int
+	Limit      int
+}
+
+// MovementRow is a richly linked stock movement record for Operations auditability.
+type MovementRow struct {
+	ID               uint      `json:"ID"`
+	ProductID        uint      `json:"ProductID"`
+	ProductName      string    `json:"ProductName"`
+	ProductSKU       string    `json:"ProductSKU"`
+	BaseUnitSymbol   string    `json:"BaseUnitSymbol"`
+	LocationID       uint      `json:"LocationID"`
+	LocationName     string    `json:"LocationName"`
+	Type             string    `json:"Type"`
+	Quantity         float64   `json:"Quantity"`
+	UnitCost         float64   `json:"UnitCost"`
+	ReasonCode       string    `json:"ReasonCode"`
+	Notes            string    `json:"Notes"`
+	AdjustedBy       uint      `json:"AdjustedBy"`
+	AdjustedByName   string    `json:"AdjustedByName"`
+	AdjustedAt       time.Time `json:"AdjustedAt"`
+	PreviousQuantity float64   `json:"PreviousQuantity"`
+	NewQuantity      float64   `json:"NewQuantity"`
+}
+
+// MovementListResult is returned by ListMovements.
+type MovementListResult struct {
+	Movements []MovementRow `json:"movements"`
+	Total     int64         `json:"total"`
+	Page      int           `json:"page"`
+	Limit     int           `json:"limit"`
+}
+
+// ListMovements returns recent stock adjustments, receipts, transfers, and
+// cycle-count variances across all products and locations.
+func (s *InventoryDepthService) ListMovements(ctx context.Context, filter MovementFilter) (*MovementListResult, error) {
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+
+	q := s.DB.WithContext(ctx).Model(&domain.StockAdjustment{})
+	if filter.LocationID != 0 {
+		q = q.Where("stock_adjustments.location_id = ?", filter.LocationID)
+	}
+	if filter.ProductID != 0 {
+		q = q.Where("stock_adjustments.product_id = ?", filter.ProductID)
+	}
+	if t := strings.ToUpper(strings.TrimSpace(filter.Type)); t != "" {
+		if t == "TRANSFER" {
+			q = q.Where("stock_adjustments.reason_code IN ? OR stock_adjustments.type IN ?",
+				[]string{"TRANSFER_IN", "TRANSFER_OUT", "TRANSFER"},
+				[]string{"TRANSFER_IN", "TRANSFER_OUT"},
+			)
+		} else {
+			q = q.Where("stock_adjustments.type = ?", t)
+		}
+	}
+	if rc := strings.ToUpper(strings.TrimSpace(filter.ReasonCode)); rc != "" {
+		q = q.Where("LOWER(stock_adjustments.reason_code) LIKE ?", "%"+strings.ToLower(rc)+"%")
+	}
+	if prod := strings.TrimSpace(filter.Product); prod != "" {
+		like := "%" + strings.ToLower(prod) + "%"
+		q = q.Where("EXISTS (SELECT 1 FROM products p WHERE p.id = stock_adjustments.product_id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?))", like, like)
+	}
+	if loc := strings.TrimSpace(filter.Location); loc != "" {
+		like := "%" + strings.ToLower(loc) + "%"
+		q = q.Where("EXISTS (SELECT 1 FROM locations l WHERE l.id = stock_adjustments.location_id AND LOWER(l.name) LIKE ?)", like)
+	}
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		q = q.Where(
+			"(EXISTS (SELECT 1 FROM products p WHERE p.id = stock_adjustments.product_id AND (LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ?)) OR LOWER(stock_adjustments.reason_code) LIKE ? OR LOWER(stock_adjustments.notes) LIKE ?)",
+			like, like, like, like,
+		)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, appErrors.NewAppError("Failed to count stock movements", 500, err)
+	}
+
+	orderClause := "stock_adjustments.adjusted_at DESC, stock_adjustments.id DESC"
+	if sb := strings.ToLower(strings.TrimSpace(filter.SortBy)); sb != "" {
+		dir := "DESC"
+		if strings.EqualFold(filter.SortDir, "asc") || strings.EqualFold(filter.SortDir, "ascending") {
+			dir = "ASC"
+		}
+		switch sb {
+		case "type":
+			orderClause = "stock_adjustments.type " + dir
+		case "quantity", "qty":
+			orderClause = "stock_adjustments.quantity " + dir
+		case "reason", "reasoncode":
+			orderClause = "stock_adjustments.reason_code " + dir
+		case "date", "adjustedat", "when":
+			orderClause = "stock_adjustments.adjusted_at " + dir
+		}
+	}
+
+	var adjustments []domain.StockAdjustment
+	if err := q.Preload("Product.BaseUnit").Preload("Location").
+		Order(orderClause).
+		Limit(limit).
+		Offset((page - 1) * limit).
+		Find(&adjustments).Error; err != nil {
+		return nil, appErrors.NewAppError("Failed to list stock movements", 500, err)
+	}
+
+	userIDs := make([]uint, 0, len(adjustments))
+	seenUsers := make(map[uint]struct{})
+	for _, a := range adjustments {
+		if a.AdjustedBy > 0 {
+			if _, ok := seenUsers[a.AdjustedBy]; !ok {
+				seenUsers[a.AdjustedBy] = struct{}{}
+				userIDs = append(userIDs, a.AdjustedBy)
+			}
+		}
+	}
+	userNames := make(map[uint]string, len(userIDs))
+	if len(userIDs) > 0 {
+		var users []domain.User
+		if err := s.DB.WithContext(ctx).Unscoped().Select("id, username").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+			for _, u := range users {
+				userNames[u.ID] = u.Username
+			}
+		}
+	}
+
+	rows := make([]MovementRow, 0, len(adjustments))
+	for _, a := range adjustments {
+		unitSym := "units"
+		if a.Product.BaseUnit.Symbol != "" {
+			unitSym = a.Product.BaseUnit.Symbol
+		}
+		adjAt := a.AdjustedAt
+		if adjAt.IsZero() {
+			adjAt = a.CreatedAt
+		}
+		rows = append(rows, MovementRow{
+			ID:               a.ID,
+			ProductID:        a.ProductID,
+			ProductName:      a.Product.Name,
+			ProductSKU:       a.Product.SKU,
+			BaseUnitSymbol:   unitSym,
+			LocationID:       a.LocationID,
+			LocationName:     a.Location.Name,
+			Type:             a.Type,
+			Quantity:         a.Quantity,
+			UnitCost:         a.UnitCost,
+			ReasonCode:       a.ReasonCode,
+			Notes:            a.Notes,
+			AdjustedBy:       a.AdjustedBy,
+			AdjustedByName:   userNames[a.AdjustedBy],
+			AdjustedAt:       adjAt,
+			PreviousQuantity: a.PreviousQuantity,
+			NewQuantity:      a.NewQuantity,
+		})
+	}
+
+	return &MovementListResult{Movements: rows, Total: total, Page: page, Limit: limit}, nil
 }

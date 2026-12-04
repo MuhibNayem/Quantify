@@ -571,6 +571,9 @@ type Promotion struct {
 	EndDate       time.Time `gorm:"not null"`
 	IsActive      bool      `gorm:"default:true"`
 	Priority      int       `gorm:"default:0"` // Higher number = higher priority
+	// ArchivedAt retires a promotion from the working list without deleting it.
+	// Archived promotions never apply at checkout and can be restored.
+	ArchivedAt *time.Time `gorm:"index"`
 
 	// Targets (Nullable, only one should be set ideally, or hierarchical)
 	ProductID     *uint `gorm:"index"`
