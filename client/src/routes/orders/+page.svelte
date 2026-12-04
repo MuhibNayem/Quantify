@@ -46,6 +46,9 @@
 		Customer?: { FirstName?: string; LastName?: string; Username?: string; Email?: string };
 		HasPendingReturn?: boolean;
 		AdjustedTotal?: number;
+		StockOversold?: boolean;
+		OfflineOrderRef?: string;
+		ReconciliationNotes?: string;
 	}
 
 	let salesOrders = $state<SalesOrder[]>([]);
@@ -440,6 +443,14 @@
 							{#if order.HasPendingReturn}
 								<span class="mt-0.5 text-[11px] font-semibold text-warning">
 									Return pending review
+								</span>
+							{/if}
+							{#if order.StockOversold}
+								<span
+									class="mt-0.5 text-[11px] font-semibold text-destructive"
+									title={order.ReconciliationNotes || 'Offline replay exceeded live stock — flagged for cycle count'}
+								>
+									Offline oversell flagged
 								</span>
 							{/if}
 						</div>

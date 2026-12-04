@@ -35,7 +35,11 @@
 		Wallet,
 		Truck,
 		RefreshCw,
-		ArrowRight
+		ArrowRight,
+		Lock,
+		LockOpen,
+		CalendarCheck,
+		CalendarPlus
 	} from 'lucide-svelte';
 	import { BarChart, Tooltip } from 'layerchart';
 	import type {
@@ -173,6 +177,75 @@
 	let periods = $state<AccountingPeriodRow[]>([]);
 	let periodsLoading = $state(false);
 	const periodForm = $state({ name: '', startDate: '', endDate: '', notes: '' });
+	let creatingPeriod = $state(false);
+
+	// Periods are whole days in local time and may never overlap (enforced by the API).
+	const ymd = (d: Date) =>
+		`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	const periodDay = (iso: string) => ymd(new Date(iso));
+	const monthName = (d: Date) => d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+	const sortedPeriods = $derived(
+		[...periods].sort((a, b) => new Date(b.StartDate).getTime() - new Date(a.StartDate).getTime())
+	);
+	const todayYmd = ymd(new Date());
+	const currentPeriod = $derived(
+		periods.find((p) => periodDay(p.StartDate) <= todayYmd && periodDay(p.EndDate) >= todayYmd) ?? null
+	);
+	const closedPeriods = $derived(periods.filter((p) => p.Status !== 'OPEN'));
+	const lockedThrough = $derived(
+		closedPeriods.length
+			? closedPeriods.map((p) => p.EndDate).sort().at(-1) ?? null
+			: null
+	);
+	const periodPresets = $derived.by(() => {
+		const now = new Date();
+		const y = now.getFullYear(), m = now.getMonth();
+		const q = Math.floor(m / 3);
+		const presets = [
+			{ label: 'This month', name: monthName(new Date(y, m, 1)), start: new Date(y, m, 1), end: new Date(y, m + 1, 0) },
+			{ label: 'Next month', name: monthName(new Date(y, m + 1, 1)), start: new Date(y, m + 1, 1), end: new Date(y, m + 2, 0) },
+			{ label: 'This quarter', name: `Q${q + 1} ${y}`, start: new Date(y, q * 3, 1), end: new Date(y, q * 3 + 3, 0) },
+			{ label: 'This year', name: `FY ${y}`, start: new Date(y, 0, 1), end: new Date(y, 11, 31) }
+		];
+		const last = sortedPeriods[0];
+		if (last) {
+			const s0 = new Date(last.EndDate);
+			const start = new Date(s0.getFullYear(), s0.getMonth(), s0.getDate() + 1);
+			const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+			presets.unshift({ label: 'Next after latest', name: monthName(start), start, end });
+		}
+		return presets.map((p) => ({ ...p, start: ymd(p.start), end: ymd(p.end) }));
+	});
+	function applyPeriodPreset(p: { name: string; start: string; end: string }) {
+		periodForm.name = p.name;
+		periodForm.startDate = p.start;
+		periodForm.endDate = p.end;
+	}
+	const periodDays = $derived(
+		periodForm.startDate && periodForm.endDate
+			? Math.round(
+					(new Date(`${periodForm.endDate}T00:00:00`).getTime() -
+						new Date(`${periodForm.startDate}T00:00:00`).getTime()) /
+						86_400_000
+				) + 1
+			: 0
+	);
+	const periodOverlap = $derived(
+		periodForm.startDate && periodForm.endDate
+			? periods.find(
+					(p) => periodDay(p.StartDate) <= periodForm.endDate && periodDay(p.EndDate) >= periodForm.startDate
+				) ?? null
+			: null
+	);
+	const periodError = $derived(
+		!periodForm.startDate || !periodForm.endDate
+			? 'Choose a start and end date, or pick a quick option above.'
+			: periodDays < 1
+				? 'The end date cannot be before the start date.'
+				: periodOverlap
+					? `Overlaps “${periodOverlap.Name}”. Periods cannot overlap.`
+					: ''
+	);
 
 	// Journal entries, bad-debt write-off, customer advance application
 	let journalEntries = $state<JournalEntryRow[]>([]);
@@ -630,20 +703,22 @@
 	}
 
 	async function createPeriod() {
-		if (!periodForm.startDate || !periodForm.endDate) return;
+		if (periodError || creatingPeriod) return;
+		creatingPeriod = true;
 		try {
 			await financeApi.createPeriod({
-				name: periodForm.name,
-				startDate: new Date(periodForm.startDate).toISOString(),
-				endDate: new Date(periodForm.endDate).toISOString(),
+				name: periodForm.name.trim(),
+				startDate: new Date(`${periodForm.startDate}T00:00:00`).toISOString(),
+				endDate: new Date(`${periodForm.endDate}T00:00:00`).toISOString(),
 				notes: periodForm.notes
 			});
-			periodForm.name = '';
-			periodForm.notes = '';
-			toast.success('Accounting period created');
+			toast.success('Accounting period created', { description: periodForm.name || undefined });
+			Object.assign(periodForm, { name: '', startDate: '', endDate: '', notes: '' });
 			await loadPeriods();
 		} catch (e) {
 			toast.error('Failed to create period', { description: errMessage(e) });
+		} finally {
+			creatingPeriod = false;
 		}
 	}
 
@@ -953,9 +1028,7 @@
 						<Plus class="h-4 w-4" />
 						Record Supplier Payment
 					</Button>
-				{:else if activeTab === 'journals'}
-					<!-- The journal panel has its own New Journal Entry action. -->
-				{:else}
+				{:else if activeTab === 'statements' || activeTab === 'receivables'}
 					<Button
 						onclick={() => openPayment()}
 						class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold"
@@ -1685,87 +1758,152 @@
 			</section>
 		{:else if activeTab === 'periods'}
 			<div class="space-y-6">
-				<section class="panel">
-					<div class="panel-header">
-						<div>
-							<p class="overline">Financial control</p>
-							<h2 class="section-title">Accounting periods</h2>
-							<p class="text-sm text-muted-foreground">
-								A closed period blocks every journal posting in its date range.
+				<!-- Period status at a glance -->
+				<section class="panel grid grid-cols-1 divide-y divide-border/60 overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0" aria-label="Period summary">
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon"><CalendarCheck class="h-4 w-4" /></span>
+						<div class="min-w-0">
+							<p class="overline">Current period</p>
+							<p class="mt-1 truncate text-base font-semibold text-foreground">{currentPeriod?.Name ?? 'None covers today'}</p>
+							<p class="text-xs text-muted-foreground">
+								{currentPeriod ? `${formatDate(currentPeriod.StartDate)} – ${formatDate(currentPeriod.EndDate)}` : 'Postings today are not inside any period.'}
 							</p>
 						</div>
 					</div>
-					<div class="panel-body space-y-5">
-						{#if periodsLoading}
-							<Skeleton class="h-24 w-full" />
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon pd-warn"><Lock class="h-4 w-4" /></span>
+						<div>
+							<p class="overline">Books locked through</p>
+							<p class="mt-1 text-base font-semibold text-foreground">{lockedThrough ? formatDate(lockedThrough) : 'Nothing locked yet'}</p>
+							<p class="text-xs text-muted-foreground">No journal can be posted on or before this date.</p>
+						</div>
+					</div>
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon pd-ok"><LockOpen class="h-4 w-4" /></span>
+						<div>
+							<p class="overline">Periods</p>
+							<p class="mt-1 text-base font-semibold text-foreground">
+								{periods.length - closedPeriods.length} open · {closedPeriods.length} closed
+							</p>
+							<p class="text-xs text-muted-foreground">Close a period once its books are final.</p>
+						</div>
+					</div>
+				</section>
+
+				<div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+					<!-- Period list -->
+					<section class="panel overflow-hidden" aria-label="Accounting periods">
+						<div class="panel-header">
+							<div>
+								<h2 class="section-title">All periods</h2>
+								<p class="text-sm text-muted-foreground">Newest first. Closing a period locks every posting in its dates.</p>
+							</div>
+						</div>
+						{#if periodsLoading && periods.length === 0}
+							<div class="space-y-2 p-5">{#each [0, 1, 2] as i (i)}<Skeleton class="h-16 w-full" />{/each}</div>
 						{:else if periods.length === 0}
 							<EmptyState
 								icon={BookOpen}
-								title="No accounting periods"
-								description="Create a period to establish a posting lock boundary."
+								title="No accounting periods yet"
+								description="Create your first period, for example this month, to start locking finished books."
 							/>
 						{:else}
-							<DataGrid
-								caption="Accounting Periods"
-								rows={periods}
-								columns={[
-									{ key: 'name', label: 'Period', type: 'text', hideable: false, accessor: (p: any) => p.Name },
-									{ key: 'start', label: 'Start', type: 'date', accessor: (p: any) => p.StartDate },
-									{ key: 'end', label: 'End', type: 'date', accessor: (p: any) => p.EndDate },
-									{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (p: any) => p.Status },
-									{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
-								]}
-								getRowKey={(p: any) => p.ID}
-								pageSize={10}
-								enableExport={false}
-								itemLabel="periods"
-							>
-								{#snippet cell({ row: period, column })}
-									{#if column.key === 'name'}
-										<span class="font-medium">{period.Name}</span>
-									{:else if column.key === 'start'}
-										<span class="num-mono text-xs">{formatDate(period.StartDate)}</span>
-									{:else if column.key === 'end'}
-										<span class="num-mono text-xs">{formatDate(period.EndDate)}</span>
-									{:else if column.key === 'status'}
-										<span class={period.Status === 'OPEN' ? 'badge-success' : 'badge-warning'}>
-											{period.Status}
+							<ul>
+								{#each sortedPeriods as period (period.ID)}
+									{@const isOpen = period.Status === 'OPEN'}
+									{@const isCurrent = currentPeriod?.ID === period.ID}
+									<li class="pd-row" class:pd-row-current={isCurrent}>
+										<span class="pd-icon {isOpen ? 'pd-ok' : 'pd-warn'}">
+											{#if isOpen}<LockOpen class="h-4 w-4" />{:else}<Lock class="h-4 w-4" />{/if}
 										</span>
-									{:else if column.key === 'actions'}
+										<div class="min-w-0 flex-1">
+											<div class="flex flex-wrap items-center gap-2">
+												<p class="truncate font-semibold text-foreground">{period.Name}</p>
+												{#if isCurrent}<span class="badge-info">Today</span>{/if}
+											</div>
+											<p class="num-mono mt-0.5 text-xs text-muted-foreground">
+												{formatDate(period.StartDate)} – {formatDate(period.EndDate)}
+											</p>
+										</div>
+										<span class={isOpen ? 'badge-success' : 'badge-warning'}>{isOpen ? 'Open' : 'Closed'}</span>
 										{#if auth.hasPermission('finance.manage')}
-											<div class="flex justify-end gap-1.5">
-												<Button variant="outline" size="sm" onclick={() => togglePeriod(period)}>
-													{period.Status === 'OPEN' ? 'Close' : 'Reopen'}
+											<div class="flex shrink-0 items-center gap-1.5">
+												<Button variant="outline" size="sm" class="h-8 gap-1.5 px-3 text-xs" onclick={() => togglePeriod(period)}>
+													{#if isOpen}<Lock class="h-3.5 w-3.5" /> Close{:else}<LockOpen class="h-3.5 w-3.5" /> Reopen{/if}
 												</Button>
-												{#if period.Status === 'OPEN'}
+												{#if isOpen}
 													<Button
-														variant="outline"
+														variant="ghost"
 														size="sm"
-														class="text-warning"
+														class="h-8 px-2.5 text-xs text-warning hover:bg-warning/10"
+														title="Close the period and move the year's profit into Retained Earnings (3300)"
 														onclick={() => closeYear(period)}
 													>
-														Close Year-End
+														Year-end close
 													</Button>
 												{/if}
 											</div>
 										{/if}
-									{/if}
-								{/snippet}
-							</DataGrid>
+									</li>
+								{/each}
+							</ul>
 						{/if}
+					</section>
 
-						{#if auth.hasPermission('finance.manage')}
-							<div class="grid gap-2 border-t border-border pt-4 sm:grid-cols-4">
-								<Input placeholder="Period name" bind:value={periodForm.name} />
-								<DateInput bind:value={periodForm.startDate} placeholder="Start date" ariaLabel="Period start date" />
-								<DateInput bind:value={periodForm.endDate} min={periodForm.startDate} placeholder="End date" ariaLabel="Period end date" />
-								<Button onclick={createPeriod} disabled={!periodForm.startDate || !periodForm.endDate}>
-									<Plus class="mr-2 h-4 w-4" /> Create
+					<!-- New period -->
+					{#if auth.hasPermission('finance.manage')}
+						<section class="panel overflow-hidden lg:sticky lg:top-24" aria-label="New accounting period">
+							<div class="panel-header">
+								<div class="flex items-center gap-2.5">
+									<span class="pd-icon"><CalendarPlus class="h-4 w-4" /></span>
+									<h2 class="section-title">New period</h2>
+								</div>
+							</div>
+							<div class="space-y-4 p-5">
+								<div>
+									<p class="field-label">Quick fill</p>
+									<div class="flex flex-wrap gap-1.5">
+										{#each periodPresets as preset (preset.label)}
+											<button
+												type="button"
+												class="pd-chip"
+												class:pd-chip-on={periodForm.startDate === preset.start && periodForm.endDate === preset.end}
+												onclick={() => applyPeriodPreset(preset)}
+											>
+												{preset.label}
+											</button>
+										{/each}
+									</div>
+								</div>
+								<div>
+									<label for="period-name" class="field-label">Name</label>
+									<Input id="period-name" placeholder="e.g. December 2026" bind:value={periodForm.name} class="h-10" />
+								</div>
+								<div>
+									<label for="period-start" class="field-label">Starts</label>
+									<DateInput id="period-start" bind:value={periodForm.startDate} placeholder="Choose start date" />
+								</div>
+								<div>
+									<label for="period-end" class="field-label">Ends</label>
+									<DateInput id="period-end" bind:value={periodForm.endDate} min={periodForm.startDate} placeholder="Choose end date" />
+								</div>
+								{#if periodDays > 0 && !periodOverlap}
+									<p class="pd-preview">
+										<CalendarCheck class="h-4 w-4 text-primary" />
+										<span><strong>{periodDays} {periodDays === 1 ? 'day' : 'days'}</strong>, opens immediately for posting.</span>
+									</p>
+								{/if}
+								<p class="text-xs" class:text-warning={!!periodError && !!periodForm.startDate && !!periodForm.endDate} class:text-muted-foreground={!periodError || !periodForm.startDate || !periodForm.endDate}>
+									{periodError || 'Ready to create.'}
+								</p>
+								<Button class="btn-soothe h-10 w-full gap-2" disabled={!!periodError || creatingPeriod} onclick={createPeriod}>
+									{#if creatingPeriod}<Loader2 class="h-4 w-4 animate-spin" />{:else}<Plus class="h-4 w-4" />{/if}
+									Create period
 								</Button>
 							</div>
-						{/if}
-					</div>
-				</section>
+						</section>
+					{/if}
+				</div>
 			</div>
 		{:else}
 			<div class="space-y-6">
@@ -2598,5 +2736,71 @@
 		font-size: 0.6875rem;
 		font-weight: 500;
 		color: hsl(var(--muted-foreground));
+	}
+	/* Accounting periods */
+	.pd-icon {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		flex: none;
+		border-radius: var(--radius-md);
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.1);
+	}
+	.pd-ok {
+		color: hsl(var(--success));
+		background: hsl(var(--success) / 0.12);
+	}
+	.pd-warn {
+		color: hsl(var(--warning));
+		background: hsl(var(--warning) / 0.13);
+	}
+	.pd-row {
+		display: flex;
+		align-items: center;
+		gap: 0.875rem;
+		padding: 0.875rem 1.25rem;
+		border-bottom: 1px solid hsl(var(--border) / 0.55);
+	}
+	.pd-row:last-child {
+		border-bottom: none;
+	}
+	.pd-row-current {
+		background: hsl(var(--primary) / 0.04);
+		box-shadow: inset 3px 0 0 hsl(var(--primary));
+	}
+	.pd-chip {
+		height: 1.875rem;
+		padding: 0 0.75rem;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: hsl(var(--foreground));
+		box-shadow: inset 0 0 0 1px hsl(var(--border));
+		transition: background-color 150ms ease-out, box-shadow 150ms ease-out;
+	}
+	.pd-chip:hover {
+		background: hsl(var(--muted));
+	}
+	.pd-chip-on {
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.08);
+		box-shadow: inset 0 0 0 1.5px hsl(var(--primary) / 0.55);
+	}
+	.pd-preview {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.625rem 0.75rem;
+		border-radius: var(--radius-md);
+		font-size: 0.8125rem;
+		color: hsl(var(--foreground));
+		background: hsl(var(--primary) / 0.05);
+	}
+	@media (max-width: 640px) {
+		.pd-row {
+			flex-wrap: wrap;
+		}
 	}
 </style>

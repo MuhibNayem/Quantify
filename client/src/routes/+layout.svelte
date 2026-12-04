@@ -32,6 +32,7 @@
 	let onboardingOpen = $state(false);
 	let onboardingRef = $state<Onboarding | null>(null);
 	const isPublicRoute = $derived(publicRoutes.includes($page.url.pathname));
+	const isPosRoute = $derived($page.url.pathname === '/pos');
 	const authState = $derived($auth);
 
 	const extraTitles: Record<string, string> = {
@@ -65,15 +66,19 @@
 	}
 
 	function handleGlobalKeydown(e: KeyboardEvent) {
-		if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
 			paletteOpen = !paletteOpen;
+			return;
 		}
-		if (e.key === '/' && !isTyping(e.target)) {
+		if (e.key === '/' && !isTyping(e.target) && !isPosRoute && !paletteOpen) {
 			e.preventDefault();
-			document.querySelector<HTMLElement>('[data-search-input]')?.focus();
+			paletteOpen = true;
+			return;
 		}
-		if (e.key === 'Escape') paletteOpen = false;
+		if (e.key === 'Escape' && paletteOpen) {
+			paletteOpen = false;
+		}
 	}
 
 	let sessionVerified = false;
@@ -122,16 +127,19 @@
 			></div>
 		{/if}
 
-		<!-- Main Section (scrolls independently) -->
+		<!-- Main Section (scrolls independently; gutters match Topbar px-4 sm:px-6 lg:px-8) -->
 		<div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
 			<Topbar
 				user={authState.user ?? data?.user}
 				onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+				onOpenSearch={() => (paletteOpen = true)}
 			/>
 
 			<main
 				id="main-content"
-				class="custom-scrollbar flex-1 overflow-y-auto scroll-smooth px-3 pt-4 pb-16 sm:px-6 sm:pt-6 lg:px-8 xl:px-12"
+				class="custom-scrollbar flex-1 overflow-y-auto scroll-smooth px-4 sm:px-6 lg:px-8 {isPosRoute
+					? 'py-3'
+					: 'pt-5 pb-12'}"
 			>
 				{@render children?.()}
 			</main>
@@ -184,30 +192,5 @@
 	}
 	main::-webkit-scrollbar-thumb:hover {
 		background: hsl(var(--muted-foreground) / 0.4);
-	}
-
-	/* Responsive adjustments */
-	@media (max-width: 1024px) {
-		main {
-			padding-left: 1.5rem !important;
-			padding-right: 1.5rem !important;
-		}
-	}
-
-	@media (max-width: 768px) {
-		main {
-			padding: 1rem !important;
-			padding-bottom: 4rem;
-		}
-		.flex.h-screen {
-			flex-direction: column;
-			height: 100vh;
-		}
-	}
-
-	@media (max-width: 480px) {
-		main {
-			padding: 0.75rem !important;
-		}
 	}
 </style>

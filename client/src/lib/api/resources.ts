@@ -63,8 +63,32 @@ async function cachedGet<T>(key: string, url: string, config?: AxiosRequestConfi
 	return response.data;
 }
 
+export interface GlobalSearchHit {
+	entity_type: string;
+	entity_id: number;
+	title: string;
+	subtitle?: string;
+	badge?: string;
+	meta?: string;
+	route: string;
+	content?: string;
+	entity?: Record<string, unknown>;
+}
+
 export const searchApi = {
-	query: async (q: string) => (await api.get('/search', { params: { q } })).data
+	query: async (
+		q: string,
+		opts?: { types?: string[]; limit?: number; signal?: AbortSignal }
+	): Promise<GlobalSearchHit[]> => {
+		const params: Record<string, string | number> = { q };
+		if (opts?.types && opts.types.length > 0) {
+			params.types = opts.types.join(',');
+		}
+		if (opts?.limit) {
+			params.limit = opts.limit;
+		}
+		return (await api.get<GlobalSearchHit[]>('/search', { params, signal: opts?.signal })).data;
+	}
 };
 
 export const dashboardApi = {
@@ -120,6 +144,8 @@ export const productsApi = {
 		id: number,
 		payload: {
 			quantity: number;
+			unitId?: number;
+			unitCost?: number;
 			batchNumber: string;
 			expiryDate?: string | null;
 			fundingSource?: 'opening_balance' | 'adjustment';
@@ -672,12 +698,93 @@ export const unitsApi = {
 		data: { name?: string; symbol?: string; dimensionId?: number; factor?: number }
 	) => api.put<Unit>(`/units/${id}`, data).then((r) => r.data),
 	remove: (id: number) => api.delete(`/units/${id}`).then((r) => r.data),
-	productUnits: (productId: number) =>
-		api.get<ProductUnit[]>(`/products/${productId}/units`).then((r) => r.data),
+	productUnits: (productId: number, opts?: { includeCompatible?: boolean }) =>
+		api
+			.get<ProductUnit[]>(`/products/${productId}/units`, {
+				params: opts?.includeCompatible ? { includeCompatible: true } : undefined
+			})
+			.then((r) => r.data),
 	saveProductUnit: (productId: number, data: Record<string, unknown>) =>
 		api.post<ProductUnit>(`/products/${productId}/units`, data).then((r) => r.data),
 	deleteProductUnit: (productId: number, unitId: number) =>
 		api.delete(`/products/${productId}/units/${unitId}`).then((r) => r.data)
+};
+
+export const pricingApi = {
+	listBooks: () => api.get<{ priceBooks: any[] }>('/pricing/books').then((r) => r.data.priceBooks || []),
+	createBook: (data: Record<string, unknown>) => api.post('/pricing/books', data).then((r) => r.data),
+	updateBook: (id: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/books/${id}`, data).then((r) => r.data),
+	deleteBook: (id: number) => api.delete(`/pricing/books/${id}`).then((r) => r.data),
+	listRules: (bookId: number) =>
+		api.get<{ rules: any[] }>(`/pricing/books/${bookId}/rules`).then((r) => r.data.rules || []),
+	createRule: (bookId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/books/${bookId}/rules`, data).then((r) => r.data),
+	updateRule: (ruleId: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/rules/${ruleId}`, data).then((r) => r.data),
+	deleteRule: (ruleId: number) => api.delete(`/pricing/rules/${ruleId}`).then((r) => r.data),
+	listBookCustomers: (bookId: number) =>
+		api
+			.get<{ assignments: any[] }>(`/pricing/books/${bookId}/customers`)
+			.then((r) => r.data.assignments || []),
+	assignCustomerBook: (customerId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/customers/${customerId}/books`, data).then((r) => r.data),
+	deleteCustomerBook: (assignmentId: number) =>
+		api.delete(`/pricing/customer-books/${assignmentId}`).then((r) => r.data),
+	listAllCustomerPrices: (customerId?: number) =>
+		api
+			.get<{ prices: any[] }>('/pricing/customer-prices', {
+				params: customerId ? { customerId } : undefined
+			})
+			.then((r) => r.data.prices || []),
+	createCustomerPrice: (customerId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/customers/${customerId}/prices`, data).then((r) => r.data),
+	updateCustomerPrice: (priceId: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/customer-prices/${priceId}`, data).then((r) => r.data),
+	deleteCustomerPrice: (priceId: number) =>
+		api.delete(`/pricing/customer-prices/${priceId}`).then((r) => r.data),
+	quote: (data: {
+		customerId?: number | null;
+		currency?: string;
+		items: Array<{ productId: number; quantity: number; unitId?: number }>;
+	}) =>
+		api
+			.post<{
+				currency: string;
+				items: Array<{
+					productId: number;
+					unitId?: number;
+					unitFactor: number;
+					quantity: number;
+					baseQuantity: number;
+					unitPrice: number;
+					catalogUnitPrice: number;
+					source: string;
+					label: string;
+					promotionId?: number;
+					promotionName?: string;
+					priceBookId?: number;
+					priceRuleId?: number;
+					customerPriceId?: number;
+				}>;
+			}>('/pricing/quote', data)
+			.then((r) => r.data),
+	approvePriceOverride: (data: {
+		productId: number;
+		unitId?: number;
+		customerId?: number;
+		approvedUnitPrice: string;
+		reason?: string;
+		ttlMinutes?: number;
+	}) =>
+		api
+			.post<{
+				ID: number;
+				Code: string;
+				ApprovedUnitPrice: number;
+				ExpiresAt: string;
+			}>('/sales/price-override/approve', data)
+			.then((r) => r.data)
 };
 
 export const cashDrawerApi = {

@@ -2,7 +2,13 @@
 import axios from 'axios';
 import { browser } from '$app/environment';
 import { auth } from './stores/auth';
-import { enqueue, syncQueue, updateCount, type QueuedMutation } from './offline-queue';
+import {
+	enqueue,
+	syncQueue,
+	updateCount,
+	type OfflineCheckoutSummary,
+	type QueuedMutation
+} from './offline-queue';
 
 // Default to the same hostname the SPA was loaded from so the session cookies
 // are same-site (SameSite=Lax) during local development.
@@ -74,6 +80,31 @@ function isOfflineReplayable(config: { method?: string; url?: string }) {
 	);
 }
 
+function extractOfflineSummary(
+	headers?: Record<string, unknown>
+): OfflineCheckoutSummary | undefined {
+	if (!headers) return undefined;
+	const raw = headers['X-Offline-Summary'] ?? headers['x-offline-summary'];
+	if (typeof raw !== 'string' || !raw) return undefined;
+	try {
+		return JSON.parse(raw) as OfflineCheckoutSummary;
+	} catch {
+		return undefined;
+	}
+}
+
+function stripInternalOfflineHeaders(
+	headers?: Record<string, unknown>
+): Record<string, string> {
+	const clean: Record<string, string> = {};
+	if (!headers) return clean;
+	for (const [k, v] of Object.entries(headers)) {
+		if (k.toLowerCase() === 'x-offline-summary') continue;
+		if (typeof v === 'string') clean[k] = v;
+	}
+	return clean;
+}
+
 api.interceptors.request.use(
 	async (config) => {
 		const isMutation = ['post', 'put', 'patch', 'delete'].includes(
@@ -88,15 +119,21 @@ api.interceptors.request.use(
 			if (!isOfflineReplayable(config)) {
 				return config;
 			}
+			const rawHeaders = config.headers as unknown as Record<string, unknown>;
 			await enqueue({
 				method: config.method!.toUpperCase() as QueuedMutation['method'],
 				url: config.url!,
 				data: typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
-				headers: config.headers as unknown as Record<string, string>
+				headers: stripInternalOfflineHeaders(rawHeaders),
+				summary: extractOfflineSummary(rawHeaders)
 			});
 			const controller = new AbortController();
 			config.signal = controller.signal;
 			controller.abort('queued-offline');
+		}
+		// Never leak internal UI summary header onto the wire when online.
+		if (config.headers && 'X-Offline-Summary' in config.headers) {
+			delete (config.headers as Record<string, unknown>)['X-Offline-Summary'];
 		}
 		return config;
 	},
@@ -149,6 +186,7 @@ api.interceptors.response.use(
 			// A transport failure may happen after the server committed the
 			// checkout. The same idempotency key makes replay safe. Do not
 			// enqueue a mutation that is already a queue replay.
+			const rawHeaders = originalRequest.headers as unknown as Record<string, unknown>;
 			await enqueue({
 				method: 'POST',
 				url: originalRequest.url!,
@@ -156,7 +194,8 @@ api.interceptors.response.use(
 					typeof originalRequest.data === 'string'
 						? JSON.parse(originalRequest.data)
 						: originalRequest.data,
-				headers: originalRequest.headers as unknown as Record<string, string>
+				headers: stripInternalOfflineHeaders(rawHeaders),
+				summary: extractOfflineSummary(rawHeaders)
 			});
 			return Promise.resolve({
 				data: { queued: true, offline: true, networkError: true },
@@ -194,7 +233,7 @@ if (browser) {
 	const replay = async () => {
 		await updateCount();
 		const result = await syncQueue(api);
-		if (result.synced > 0) {
+		if (result.synced > 0 || result.conflicts > 0 || result.reconciled > 0) {
 			window.dispatchEvent(new CustomEvent('offline-sync', { detail: result }));
 		}
 	};

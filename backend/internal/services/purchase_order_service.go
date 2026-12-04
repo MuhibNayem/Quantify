@@ -150,7 +150,7 @@ func (s *purchaseOrderService) SendPurchaseOrder(poID string) (*domain.PurchaseO
 	}
 
 	// Reload PO with Supplier and Items for email
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").First(&po, poID)
 
 	go func() {
 		if err := s.emailService.SendPurchaseOrderEmail(po); err != nil {
@@ -190,7 +190,7 @@ func (s *purchaseOrderService) ApprovePurchaseOrder(poID string, userID uint) (*
 
 func (s *purchaseOrderService) GetPurchaseOrder(poID string) (*domain.PurchaseOrder, error) {
 	var po domain.PurchaseOrder
-	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID).Error; err != nil {
+	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").First(&po, poID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, appErrors.NewAppError("Purchase Order not found", http.StatusNotFound, err)
 		}
@@ -291,7 +291,7 @@ func (s *purchaseOrderService) UpdatePurchaseOrder(poID string, updates map[stri
 		return nil, err
 	}
 
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, poID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").First(&po, poID)
 	return &po, nil
 }
 
@@ -540,7 +540,7 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 		return nil, err
 	}
 
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").First(&po, poID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").First(&po, poID)
 	return &po, nil
 }
 
@@ -586,7 +586,7 @@ func (s *purchaseOrderService) CreatePurchaseOrder(po domain.PurchaseOrder) (*do
 		return nil, err
 	}
 
-	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").First(&po, po.ID)
+	s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").First(&po, po.ID)
 	return &po, nil
 }
 
@@ -596,17 +596,21 @@ func (s *purchaseOrderService) preparePurchaseOrderItem(tx *gorm.DB, item *domai
 		if !s.uomEnabled {
 			return appErrors.NewAppError("Unit-aware purchasing is disabled", http.StatusBadRequest, nil)
 		}
-		var productUnit domain.ProductUnit
-		if err := tx.Where("product_id = ? AND unit_id = ? AND is_active = ?", item.ProductID, *item.UnitID, true).First(&productUnit).Error; err != nil {
+		var product domain.Product
+		if err := tx.First(&product, item.ProductID).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
-				return appErrors.NewAppError("Purchase unit is not configured for this product", http.StatusBadRequest, err)
+				return appErrors.NewAppError("Product not found", http.StatusNotFound, err)
 			}
-			return appErrors.NewAppError("Failed to resolve purchase unit", http.StatusInternalServerError, err)
+			return appErrors.NewAppError("Failed to fetch product", http.StatusInternalServerError, err)
 		}
-		if productUnit.Factor <= 0 {
+		resolved, err := ResolveProductUnit(tx, product, *item.UnitID)
+		if err != nil {
+			return appErrors.NewAppError(err.Error(), http.StatusBadRequest, err)
+		}
+		if resolved.Factor <= 0 {
 			return appErrors.NewAppError("Purchase unit has an invalid conversion factor", http.StatusBadRequest, nil)
 		}
-		factor = productUnit.Factor
+		factor = resolved.Factor
 	}
 	factorDec := units.Dec(factor)
 	item.UnitFactor = factorDec.InexactFloat64()
@@ -726,7 +730,7 @@ func (s *purchaseOrderService) QueryPurchaseOrders(filter PurchaseOrderFilter) (
 
 	var pos []domain.PurchaseOrder
 	if err := q.Preload("Supplier").
-		Preload("PurchaseOrderItems.Product").
+		Preload("PurchaseOrderItems.Product.BaseUnit").
 		Preload("PurchaseOrderItems.Unit").
 		Order(orderCol + " " + orderDir + ", purchase_orders.id " + orderDir).
 		Limit(limit).
@@ -739,7 +743,7 @@ func (s *purchaseOrderService) QueryPurchaseOrders(filter PurchaseOrderFilter) (
 
 func (s *purchaseOrderService) ListPurchaseOrders() ([]domain.PurchaseOrder, error) {
 	var pos []domain.PurchaseOrder
-	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product").Preload("PurchaseOrderItems.Unit").Order("created_at desc").Limit(200).Find(&pos).Error; err != nil {
+	if err := s.db.Preload("Supplier").Preload("PurchaseOrderItems.Product.BaseUnit").Preload("PurchaseOrderItems.Unit").Order("created_at desc").Limit(200).Find(&pos).Error; err != nil {
 		return nil, appErrors.NewAppError("Failed to fetch purchase orders", http.StatusInternalServerError, err)
 	}
 	return pos, nil

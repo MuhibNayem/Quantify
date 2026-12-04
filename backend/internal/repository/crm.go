@@ -138,20 +138,41 @@ func (r *crmRepository) ListCustomers(page, limit int, search string) ([]domain.
 		Where("roles.name = ?", "Customer")
 
 	if search != "" {
-		pattern := "%" + search + "%"
+		trimmed := strings.TrimSpace(search)
+		pattern := "%" + trimmed + "%"
 		if pii.Enabled() {
-			emailIndex, err := pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(search)))
-			if err != nil {
+			// Load customers with role=Customer and match across plaintext name/username
+			// PLUS decrypted email/phone so POS type-ahead finds "Rafiqul", "Islam",
+			// partial phone numbers, and emails accurately.
+			var all []domain.User
+			if err := query.Preload("Role").Preload("LoyaltyAccount").Order("created_at DESC").Find(&all).Error; err != nil {
 				return nil, 0, err
 			}
-			phoneIndex, err := pii.EncryptDeterministic(strings.TrimSpace(search))
-			if err != nil {
-				return nil, 0, err
+			needle := strings.ToLower(trimmed)
+			matched := make([]domain.User, 0, len(all))
+			for _, u := range all {
+				fullName := strings.TrimSpace(u.FirstName + " " + u.LastName)
+				if strings.Contains(strings.ToLower(fullName), needle) ||
+					strings.Contains(strings.ToLower(u.Username), needle) ||
+					strings.Contains(strings.ToLower(u.Email), needle) ||
+					strings.Contains(strings.ToLower(u.PhoneNumber), needle) {
+					matched = append(matched, u)
+				}
 			}
-			query = query.Where("(users.username ILIKE ? OR users.email = ? OR users.phone_number = ?)", pattern, emailIndex, phoneIndex)
-		} else {
-			query = query.Where("username ILIKE ? OR email ILIKE ? OR phone_number ILIKE ? OR first_name ILIKE ? OR last_name ILIKE ?", pattern, pattern, pattern, pattern, pattern)
+			total = int64(len(matched))
+			if offset >= len(matched) {
+				return []domain.User{}, total, nil
+			}
+			end := offset + limit
+			if end > len(matched) {
+				end = len(matched)
+			}
+			return matched[offset:end], total, nil
 		}
+		query = query.Where(
+			"username ILIKE ? OR email ILIKE ? OR phone_number ILIKE ? OR first_name ILIKE ? OR last_name ILIKE ? OR (first_name || ' ' || last_name) ILIKE ?",
+			pattern, pattern, pattern, pattern, pattern, pattern,
+		)
 	}
 
 	if err := query.Count(&total).Error; err != nil {

@@ -76,6 +76,8 @@
 	let newBarcode = $state('');
 	let newIsActive = $state(true);
 	let savingUnit = $state(false);
+	let editingUnitId = $state<number | null>(null);
+	let applyingPreset = $state(false);
 
 	let showCustomUnitForm = $state(false);
 	let customUnitCode = $state('');
@@ -265,6 +267,52 @@
 		newPurchasePrice = undefined;
 		newBarcode = '';
 		newIsActive = true;
+		editingUnitId = null;
+	};
+
+	const editSellingUnit = (pu: ProductUnit) => {
+		editingUnitId = pu.UnitID;
+		newUnitId = String(pu.UnitID);
+		newFactor = pu.Factor;
+		newPrice = pu.Price > 0 ? pu.Price : undefined;
+		newPurchasePrice = pu.PurchasePrice > 0 ? pu.PurchasePrice : undefined;
+		newBarcode = pu.Barcode || '';
+		newIsActive = pu.IsActive !== false;
+	};
+
+	const applyDimensionPreset = async (codes: Array<{ code: string; factor?: number }>) => {
+		if (!editing || !baseUnit || applyingPreset) return;
+		applyingPreset = true;
+		let added = 0;
+		try {
+			for (const spec of codes) {
+				const target = units.find((u) => u.Code === spec.code);
+				if (!target || target.ID === baseUnit.ID) continue;
+				if (productUnits.some((pu) => pu.UnitID === target.ID)) continue;
+				const factor =
+					spec.factor ??
+					(baseUnit.Factor > 0 ? Math.round((target.Factor / baseUnit.Factor) * 1000000) / 1000000 : 1);
+				if (!(factor > 0)) continue;
+				await unitsApi.saveProductUnit(editing.ID, {
+					unitId: target.ID,
+					factor,
+					price: 0,
+					purchasePrice: 0,
+					barcode: '',
+					isActive: true
+				});
+				added++;
+			}
+			await loadProductUnits(editing.ID);
+			if (added > 0) toast.success(`Added ${added} dynamic unit${added === 1 ? '' : 's'}`);
+			else toast.info('Preset units are already configured');
+		} catch (error: unknown) {
+			toast.error('Failed to add preset units', {
+				description: apiErrorMessage(error, 'Unable to apply unit preset')
+			});
+		} finally {
+			applyingPreset = false;
+		}
 	};
 
 	const onNewUnitSelect = (unitIdStr: string) => {
@@ -776,12 +824,73 @@
 			</fieldset>
 		</form>
 
-		<!-- Selling Units Section (when editing existing product) -->
+		<!-- Selling & Purchasing Units Section (when editing existing product) -->
 		{#if editing}
 			<fieldset class="form-section space-y-4">
-				<legend class="form-legend">Selling Units ({productUnits.length})</legend>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<legend class="form-legend mb-0">Dynamic Selling & Purchasing Units ({productUnits.length})</legend>
+					{#if baseUnit?.Dimension?.Code === 'length'}
+						<div class="flex flex-wrap items-center gap-1.5">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="h-7 px-2 text-[11px]"
+								disabled={applyingPreset}
+								onclick={() =>
+									applyDimensionPreset([
+										{ code: 'millimeter' },
+										{ code: 'centimeter' },
+										{ code: 'foot' }
+									])}
+							>
+								+ mm / cm / ft
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="h-7 px-2 text-[11px]"
+								disabled={applyingPreset}
+								onclick={() =>
+									applyDimensionPreset([
+										{ code: 'coil', factor: 100 },
+										{ code: 'roll', factor: 50 }
+									])}
+							>
+								+ Coil (100) & Roll (50)
+							</Button>
+						</div>
+					{:else if baseUnit?.Dimension?.Code === 'mass'}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 px-2 text-[11px]"
+							disabled={applyingPreset}
+							onclick={() =>
+								applyDimensionPreset([{ code: 'gram' }, { code: 'pound' }])}
+						>
+							+ g / lb
+						</Button>
+					{:else if baseUnit?.Dimension?.Code === 'volume'}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 px-2 text-[11px]"
+							disabled={applyingPreset}
+							onclick={() => applyDimensionPreset([{ code: 'milliliter' }])}
+						>
+							+ mL
+						</Button>
+					{/if}
+				</div>
 				<p class="text-xs text-muted-foreground">
-					Sell alternate pack sizes (e.g. 1 coil = 100 {baseUnit?.Symbol ?? 'ft'}).
+					Configure packaging (e.g. 1 coil = 100 {baseUnit?.Symbol ?? 'm'}), custom unit prices, or barcodes.
+					{#if baseUnit?.Dimension?.Code && ['length', 'mass', 'volume', 'area'].includes(baseUnit.Dimension.Code)}
+						Physical units in <strong>{baseUnit.Dimension.Name}</strong> also auto-convert across POS, POs & stock ops.
+					{/if}
 				</p>
 
 				{#if productUnits.length > 0}
@@ -791,10 +900,10 @@
 								<tr>
 									<th>Unit</th>
 									<th class="text-right">Factor</th>
-									<th class="text-right">Price</th>
-									<th class="text-right">Purchase</th>
+									<th class="text-right">Sell Price</th>
+									<th class="text-right">Cost Price</th>
 									<th>Barcode</th>
-									<th class="w-16"></th>
+									<th class="w-24 text-right">Actions</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -804,21 +913,53 @@
 											<span class="text-sm font-medium text-foreground">{pu.Unit?.Name ?? '—'}</span>
 											<span class="text-xs text-muted-foreground"> ({pu.Unit?.Symbol ?? ''})</span>
 										</td>
-										<td class="col-num">{pu.Factor}</td>
-										<td class="col-num">{formatCurrency(pu.Price)}</td>
-										<td class="col-num">{formatCurrency(pu.PurchasePrice)}</td>
+										<td class="col-num">
+											{pu.Factor}
+											{#if baseUnit?.Symbol}
+												<span class="text-[11px] text-muted-foreground">{baseUnit.Symbol}</span>
+											{/if}
+										</td>
+										<td class="col-num">
+											{#if pu.Price > 0}
+												{formatCurrency(pu.Price)}
+											{:else}
+												<span class="text-xs text-muted-foreground">
+													Auto ({formatCurrency((Number($form.sellingPrice) || 0) * pu.Factor)})
+												</span>
+											{/if}
+										</td>
+										<td class="col-num">
+											{#if pu.PurchasePrice > 0}
+												{formatCurrency(pu.PurchasePrice)}
+											{:else}
+												<span class="text-xs text-muted-foreground">
+													Auto ({formatCurrency((Number($form.purchasePrice) || 0) * pu.Factor)})
+												</span>
+											{/if}
+										</td>
 										<td class="num-mono text-xs text-muted-foreground">{pu.Barcode || '—'}</td>
 										<td class="text-right">
-											<Button
-												type="button"
-												size="sm"
-												variant="ghost"
-												class="h-8 w-8 p-0 text-danger hover:bg-danger/10"
-												aria-label="Delete selling unit"
-												onclick={() => deleteSellingUnit(pu.UnitID)}
-											>
-												<Trash2 class="h-3.5 w-3.5" />
-											</Button>
+											<div class="inline-flex items-center gap-1">
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													class="h-7 px-2 text-xs text-primary hover:bg-primary/10"
+													onclick={() => editSellingUnit(pu)}
+												>
+													Edit
+												</Button>
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													class="h-7 w-7 p-0 text-danger hover:bg-danger/10"
+													aria-label="Delete selling unit"
+													onclick={() => deleteSellingUnit(pu.UnitID)}
+												>
+													<Trash2 class="h-3.5 w-3.5" />
+												</Button>
+											</div>
 										</td>
 									</tr>
 								{/each}
@@ -829,14 +970,27 @@
 
 				<div class="space-y-3 rounded-xl border border-border/70 bg-background/45 p-3.5">
 					<div class="flex items-center justify-between gap-2">
-						<span class="text-xs font-semibold text-foreground">Add Selling Unit</span>
-						<button
-							type="button"
-							class="text-xs font-semibold text-primary hover:underline"
-							onclick={() => (showCustomUnitForm = !showCustomUnitForm)}
-						>
-							{showCustomUnitForm ? 'Hide custom unit' : '+ Create custom unit'}
-						</button>
+						<span class="text-xs font-semibold text-foreground">
+							{editingUnitId ? 'Edit Unit Configuration' : 'Add Selling / Purchase Unit'}
+						</span>
+						<div class="flex items-center gap-3">
+							{#if editingUnitId}
+								<button
+									type="button"
+									class="text-xs font-medium text-muted-foreground hover:text-foreground"
+									onclick={resetNewUnit}
+								>
+									Cancel edit
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="text-xs font-semibold text-primary hover:underline"
+								onclick={() => (showCustomUnitForm = !showCustomUnitForm)}
+							>
+								{showCustomUnitForm ? 'Hide custom unit' : '+ Create custom unit'}
+							</button>
+						</div>
 					</div>
 
 					{#if showCustomUnitForm}
@@ -954,6 +1108,15 @@
 						</div>
 					</div>
 
+					{#if newUnitId && newFactor && newFactor > 0}
+						{@const selU = units.find((u) => String(u.ID) === newUnitId)}
+						<p class="rounded-lg bg-sky-500/8 px-3 py-1.5 font-mono text-[11px] text-sky-800">
+							1 {selU?.Symbol || selU?.Name || 'unit'} = {newFactor} {baseUnit?.Symbol ?? 'base'} ·
+							Derived sell: {formatCurrency((Number($form.sellingPrice) || 0) * newFactor)} ·
+							Derived cost: {formatCurrency((Number($form.purchasePrice) || 0) * newFactor)}
+						</p>
+					{/if}
+
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
 							<Switch id="new-unit-active" bind:checked={newIsActive} />
@@ -970,7 +1133,7 @@
 							onclick={saveSellingUnit}
 						>
 							<Plus class="h-3.5 w-3.5" />
-							{savingUnit ? 'Saving...' : 'Add Selling Unit'}
+							{savingUnit ? 'Saving...' : editingUnitId ? 'Update Unit' : 'Save Unit'}
 						</Button>
 					</div>
 				</div>

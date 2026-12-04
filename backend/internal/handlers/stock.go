@@ -58,7 +58,7 @@ func CreateBatch(c *gin.Context) {
 	}
 
 	var product domain.Product
-	if err := repository.DB().First(&product, productID).Error; err != nil {
+	if err := repository.DB().Preload("BaseUnit").First(&product, productID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, err))
 			return
@@ -77,11 +77,50 @@ func CreateBatch(c *gin.Context) {
 		}
 	}
 
+	factorDec := decimal.NewFromInt(1)
+	unitCostBaseDec := units.RoundPrice(units.Dec(product.PurchasePrice))
+	unitNote := ""
+	if req.UnitID != nil && *req.UnitID > 0 {
+		pu, uerr := services.ResolveProductUnit(repository.DB(), product, *req.UnitID)
+		if uerr != nil {
+			c.Error(appErrors.NewAppError(uerr.Error(), http.StatusBadRequest, uerr))
+			return
+		}
+		factorDec = units.Dec(pu.Factor)
+		if pu.PurchasePrice > 0 {
+			unitCostBaseDec = units.RoundPrice(units.Dec(pu.PurchasePrice).Div(factorDec))
+		}
+		sym := pu.Unit.Symbol
+		if sym == "" {
+			sym = pu.Unit.Name
+		}
+		baseSym := product.BaseUnit.Symbol
+		unitNote = fmt.Sprintf(" (%s %s = %s %s)",
+			units.RoundQtyDec(units.Dec(req.Quantity)).String(),
+			sym,
+			units.StockDeductionDec(units.Dec(req.Quantity), factorDec).String(),
+			baseSym,
+		)
+	}
+	if req.UnitCost != nil {
+		if *req.UnitCost < 0 {
+			c.Error(appErrors.NewAppError("unitCost must be non-negative", http.StatusBadRequest, nil))
+			return
+		}
+		unitCostBaseDec = units.RoundPrice(units.Dec(*req.UnitCost).Div(factorDec))
+	}
+
+	reqQtyDec := units.StockDeductionDec(units.Dec(req.Quantity), factorDec)
+	if !reqQtyDec.IsPositive() {
+		c.Error(appErrors.NewAppError("Converted base quantity must be positive", http.StatusBadRequest, nil))
+		return
+	}
+
 	batch := domain.Batch{
 		ProductID:   uint(productID),
 		BatchNumber: req.BatchNumber,
-		Quantity:    req.Quantity,
-		UnitCost:    product.PurchasePrice,
+		Quantity:    reqQtyDec.InexactFloat64(),
+		UnitCost:    unitCostBaseDec.InexactFloat64(),
 		ExpiryDate:  req.ExpiryDate,
 		LocationID:  product.LocationID, // Inherit from product's default location
 	}
@@ -101,11 +140,9 @@ func CreateBatch(c *gin.Context) {
 		for _, b := range existingBatches {
 			currentQtyDec = units.AddQtyDec(currentQtyDec, units.Dec(b.Quantity))
 		}
-		reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
-		unitCostDec := units.RoundPrice(units.Dec(product.PurchasePrice))
-		batchValDec := unitCostDec.Mul(reqQtyDec).Round(4)
+		batchValDec := unitCostBaseDec.Mul(reqQtyDec).Round(4)
 		batch.Quantity = reqQtyDec.InexactFloat64()
-		batch.UnitCost = unitCostDec.InexactFloat64()
+		batch.UnitCost = unitCostBaseDec.InexactFloat64()
 		batch.RemainingValue = &batchValDec
 
 		if err := tx.Create(&batch).Error; err != nil {
@@ -122,9 +159,9 @@ func CreateBatch(c *gin.Context) {
 			LocationID:       product.LocationID,
 			Type:             "STOCK_IN",
 			Quantity:         reqQtyDec.InexactFloat64(),
-			UnitCost:         unitCostDec.InexactFloat64(),
+			UnitCost:         unitCostBaseDec.InexactFloat64(),
 			ReasonCode:       reasonCode,
-			Notes:            fmt.Sprintf("Batch %s", req.BatchNumber),
+			Notes:            fmt.Sprintf("Batch %s%s", req.BatchNumber, unitNote),
 			AdjustedBy:       userID,
 			AdjustedAt:       time.Now(),
 			PreviousQuantity: currentQtyDec.InexactFloat64(),
@@ -245,7 +282,7 @@ func CreateStockAdjustment(c *gin.Context) {
 	}
 
 	var product domain.Product
-	if err := repository.DB().First(&product, productID).Error; err != nil {
+	if err := repository.DB().Preload("BaseUnit").First(&product, productID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, err))
 			return
@@ -260,9 +297,36 @@ func CreateStockAdjustment(c *gin.Context) {
 		}
 	}
 
+	factorDec := decimal.NewFromInt(1)
+	notesText := req.Notes
+	if req.UnitID != nil && *req.UnitID > 0 {
+		pu, uerr := services.ResolveProductUnit(repository.DB(), product, *req.UnitID)
+		if uerr != nil {
+			c.Error(appErrors.NewAppError(uerr.Error(), http.StatusBadRequest, uerr))
+			return
+		}
+		factorDec = units.Dec(pu.Factor)
+		sym := pu.Unit.Symbol
+		if sym == "" {
+			sym = pu.Unit.Name
+		}
+		baseSym := product.BaseUnit.Symbol
+		convNote := fmt.Sprintf("[%s %s = %s %s]",
+			units.RoundQtyDec(units.Dec(req.Quantity)).String(),
+			sym,
+			units.StockDeductionDec(units.Dec(req.Quantity), factorDec).String(),
+			baseSym,
+		)
+		if notesText != "" {
+			notesText = notesText + " " + convNote
+		} else {
+			notesText = convNote
+		}
+	}
+
 	var adjustment domain.StockAdjustment
 	adjustmentCostDec := decimal.Zero
-	reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
+	reqQtyDec := units.StockDeductionDec(units.Dec(req.Quantity), factorDec)
 	if !reqQtyDec.IsPositive() {
 		c.Error(appErrors.NewAppError("Adjustment quantity must be greater than zero", http.StatusBadRequest, nil))
 		return
@@ -297,7 +361,7 @@ func CreateStockAdjustment(c *gin.Context) {
 			Type:             req.Type,
 			Quantity:         reqQtyDec.InexactFloat64(),
 			ReasonCode:       req.ReasonCode,
-			Notes:            req.Notes,
+			Notes:            notesText,
 			AdjustedBy:       userID,
 			AdjustedAt:       time.Now(),
 			PreviousQuantity: currentQtyDec.InexactFloat64(),
@@ -388,7 +452,7 @@ func CreateStockAdjustment(c *gin.Context) {
 	// Publish StockAdjustedEvent
 	payload := StockAdjustedEventPayload{
 		ProductID: uint(productID),
-		Quantity:  req.Quantity,
+		Quantity:  reqQtyDec.InexactFloat64(),
 		Type:      req.Type,
 		Reason:    req.ReasonCode,
 	}

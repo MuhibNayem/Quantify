@@ -6,6 +6,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,17 @@ type PromotionHandler struct {
 
 func NewPromotionHandler(db *gorm.DB) *PromotionHandler {
 	return &PromotionHandler{DB: db}
+}
+
+// promotionID parses the :id path parameter. GORM treats a string primary-key
+// argument as a raw SQL condition, so the ID must be an integer before use.
+func promotionID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.Error(appErrors.NewAppError("Invalid promotion ID", http.StatusBadRequest, err))
+		return 0, false
+	}
+	return uint(id), true
 }
 
 // CreatePromotion godoc
@@ -114,7 +126,10 @@ func (h *PromotionHandler) ListPromotions(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /promotions/{id} [put]
 func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
 	var req requests.PromotionUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
@@ -122,7 +137,7 @@ func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
 	}
 
 	var promotion domain.Promotion
-	if err := h.DB.First(&promotion, id).Error; err != nil {
+	if err := h.DB.First(&promotion, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Promotion not found", http.StatusNotFound, err))
 			return
@@ -202,8 +217,12 @@ func (h *PromotionHandler) RestorePromotion(c *gin.Context) {
 }
 
 func (h *PromotionHandler) setArchived(c *gin.Context, archive bool) {
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
 	var promotion domain.Promotion
-	if err := h.DB.First(&promotion, c.Param("id")).Error; err != nil {
+	if err := h.DB.First(&promotion, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Promotion not found", http.StatusNotFound, err))
 			return
@@ -247,8 +266,11 @@ func (h *PromotionHandler) setArchived(c *gin.Context, archive bool) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /promotions/{id} [delete]
 func (h *PromotionHandler) DeletePromotion(c *gin.Context) {
-	id := c.Param("id")
-	if err := h.DB.Delete(&domain.Promotion{}, id).Error; err != nil {
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
+	if err := h.DB.Delete(&domain.Promotion{}, "id = ?", id).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to delete promotion", http.StatusInternalServerError, err))
 		return
 	}

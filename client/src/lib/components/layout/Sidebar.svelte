@@ -174,22 +174,22 @@
 <!-- Sidebar -->
 <aside
 	class={cn(
-		'glass-chrome fixed inset-y-0 left-0 z-50 flex h-screen w-72 flex-col border-r transition-transform duration-300 ease-out',
+		'glass-chrome fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-border/70 transition-transform duration-300 ease-out xl:w-[264px]',
 		open ? 'translate-x-0' : '-translate-x-full',
 		'lg:static lg:z-auto lg:translate-x-0'
 	)}
 >
-	<!-- Brand -->
-	<div class="flex h-20 flex-shrink-0 items-center gap-3 border-b border-border/70 px-6">
-		<BrandMark size={40} class="rounded-[11px] shadow-sm hover:scale-[1.03]" />
+	<!-- Brand (exact h-16 match with Topbar for a continuous flush hairline) -->
+	<div class="flex h-16 flex-shrink-0 items-center gap-3 border-b border-border/70 px-5">
+		<BrandMark size={34} class="rounded-[10px] shadow-sm transition-transform hover:scale-[1.03]" />
 		<div class="flex min-w-0 flex-col leading-none">
-			<span class="truncate font-display text-[17px] font-semibold tracking-tight text-foreground">
+			<span class="truncate font-display text-[15.5px] font-semibold tracking-tight text-foreground">
 				{$settings.business_name && $settings.business_name !== 'Quantify Business'
 					? $settings.business_name
 					: 'Quantify'}
 			</span>
 			<span
-				class="mt-1.5 text-[0.625rem] font-semibold tracking-[0.16em] text-muted-foreground uppercase"
+				class="mt-1 text-[0.6rem] font-semibold tracking-[0.16em] text-muted-foreground uppercase"
 			>
 				Commerce OS
 			</span>

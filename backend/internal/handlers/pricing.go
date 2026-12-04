@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"inventory/backend/internal/domain"
@@ -88,14 +89,29 @@ type pricingQuoteRequest struct {
 type pricingQuoteLine struct {
 	ProductID        uint    `json:"productId"`
 	UnitID           *uint   `json:"unitId,omitempty"`
+	UnitFactor       float64 `json:"unitFactor"`
 	Quantity         float64 `json:"quantity"`
+	BaseQuantity     float64 `json:"baseQuantity"`
 	UnitPrice        float64 `json:"unitPrice"`
 	CatalogUnitPrice float64 `json:"catalogUnitPrice"`
 	Source           string  `json:"source"`
 	Label            string  `json:"label"`
+	PromotionID      *uint   `json:"promotionId,omitempty"`
+	PromotionName    string  `json:"promotionName,omitempty"`
 	PriceBookID      *uint   `json:"priceBookId,omitempty"`
 	PriceRuleID      *uint   `json:"priceRuleId,omitempty"`
 	CustomerPriceID  *uint   `json:"customerPriceId,omitempty"`
+}
+
+func (h *PricingHandler) defaultCurrency() string {
+	if h.Settings != nil {
+		if v, err := h.Settings.GetSetting("currency_code"); err == nil {
+			if code := strings.ToUpper(strings.TrimSpace(v)); len(code) == 3 {
+				return code
+			}
+		}
+	}
+	return "USD"
 }
 
 func (h *PricingHandler) ListPriceBooks(c *gin.Context) {
@@ -113,7 +129,7 @@ func (h *PricingHandler) CreatePriceBook(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Invalid price book", http.StatusBadRequest, err))
 		return
 	}
-	book, err := buildPriceBook(req)
+	book, err := buildPriceBook(req, h.defaultCurrency())
 	if err != nil {
 		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))
 		return
@@ -142,9 +158,14 @@ func (h *PricingHandler) UpdatePriceBook(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Invalid price book", http.StatusBadRequest, err))
 		return
 	}
-	updated, err := buildPriceBook(req)
+	updated, err := buildPriceBook(req, h.defaultCurrency())
 	if err != nil {
 		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))
+		return
+	}
+	var dup domain.PriceBook
+	if err := h.DB.Where("code = ? AND id <> ?", updated.Code, book.ID).First(&dup).Error; err == nil {
+		c.Error(appErrors.NewAppError("A price book with this code already exists", http.StatusConflict, nil))
 		return
 	}
 	book.Code = updated.Code
@@ -300,6 +321,11 @@ func (h *PricingHandler) AssignCustomerBook(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Price book not found", http.StatusNotFound, err))
 		return
 	}
+	var existingAssign domain.CustomerPriceBook
+	if err := h.DB.Where("customer_id = ? AND price_book_id = ?", customerID, req.PriceBookID).First(&existingAssign).Error; err == nil {
+		c.Error(appErrors.NewAppError("This price book is already assigned to the customer", http.StatusConflict, nil))
+		return
+	}
 	assignment := &domain.CustomerPriceBook{
 		CustomerID:  customerID,
 		PriceBookID: req.PriceBookID,
@@ -370,6 +396,10 @@ func (h *PricingHandler) CreateCustomerPrice(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, nil))
 		return
 	}
+	if req.UnitID != nil && !h.unitExists(*req.UnitID) {
+		c.Error(appErrors.NewAppError("Unit not found", http.StatusNotFound, nil))
+		return
+	}
 	price, err := buildCustomerPrice(customerID, req)
 	if err != nil {
 		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))
@@ -401,6 +431,10 @@ func (h *PricingHandler) UpdateCustomerPrice(c *gin.Context) {
 	}
 	if !h.productExists(req.ProductID) {
 		c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, nil))
+		return
+	}
+	if req.UnitID != nil && !h.unitExists(*req.UnitID) {
+		c.Error(appErrors.NewAppError("Unit not found", http.StatusNotFound, nil))
 		return
 	}
 	updated, err := buildCustomerPrice(price.CustomerID, req)
@@ -443,6 +477,135 @@ func (h *PricingHandler) DeleteCustomerPrice(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// ListBookCustomers returns all customer assignments for a specific price book.
+func (h *PricingHandler) ListBookCustomers(c *gin.Context) {
+	book, ok := h.loadPriceBook(c)
+	if !ok {
+		return
+	}
+	var assignments []domain.CustomerPriceBook
+	if err := h.DB.Preload("Customer").
+		Where("price_book_id = ?", book.ID).
+		Order("priority DESC, id DESC").
+		Find(&assignments).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to list assigned customers", http.StatusInternalServerError, err))
+		return
+	}
+	type bookCustomerDTO struct {
+		ID               uint       `json:"ID"`
+		CustomerID       uint       `json:"CustomerID"`
+		PriceBookID      uint       `json:"PriceBookID"`
+		Priority         int        `json:"Priority"`
+		IsActive         bool       `json:"IsActive"`
+		ValidFrom        *time.Time `json:"ValidFrom"`
+		ValidTo          *time.Time `json:"ValidTo"`
+		CustomerName     string     `json:"CustomerName"`
+		CustomerUsername string     `json:"CustomerUsername"`
+		CustomerPhone    string     `json:"CustomerPhone"`
+		CustomerEmail    string     `json:"CustomerEmail"`
+	}
+	out := make([]bookCustomerDTO, 0, len(assignments))
+	for _, a := range assignments {
+		fullName := strings.TrimSpace(a.Customer.FirstName + " " + a.Customer.LastName)
+		if fullName == "" {
+			fullName = a.Customer.Username
+		}
+		out = append(out, bookCustomerDTO{
+			ID:               a.ID,
+			CustomerID:       a.CustomerID,
+			PriceBookID:      a.PriceBookID,
+			Priority:         a.Priority,
+			IsActive:         a.IsActive,
+			ValidFrom:        a.ValidFrom,
+			ValidTo:          a.ValidTo,
+			CustomerName:     fullName,
+			CustomerUsername: a.Customer.Username,
+			CustomerPhone:    a.Customer.PhoneNumber,
+			CustomerEmail:    a.Customer.Email,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"assignments": out})
+}
+
+// ListAllCustomerPrices returns direct negotiated customer prices across all
+// customers (or filtered by ?customerId=), enriched with safe display metadata.
+func (h *PricingHandler) ListAllCustomerPrices(c *gin.Context) {
+	q := h.DB.Preload("Customer").Preload("Product.BaseUnit").Preload("Unit").
+		Order("updated_at DESC, id DESC")
+	if rawCust := strings.TrimSpace(c.Query("customerId")); rawCust != "" {
+		cid, err := strconv.ParseUint(rawCust, 10, 64)
+		if err != nil || cid == 0 {
+			c.Error(appErrors.NewAppError("Invalid customerId", http.StatusBadRequest, nil))
+			return
+		}
+		q = q.Where("customer_id = ?", cid)
+	}
+	var prices []domain.CustomerPrice
+	if err := q.Find(&prices).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to list customer prices", http.StatusInternalServerError, err))
+		return
+	}
+	type customerPriceDTO struct {
+		ID               uint       `json:"ID"`
+		CustomerID       uint       `json:"CustomerID"`
+		CustomerName     string     `json:"CustomerName"`
+		CustomerPhone    string     `json:"CustomerPhone"`
+		ProductID        uint       `json:"ProductID"`
+		ProductName      string     `json:"ProductName"`
+		ProductSKU       string     `json:"ProductSKU"`
+		CatalogPrice     float64    `json:"CatalogPrice"`
+		BaseUnitSymbol   string     `json:"BaseUnitSymbol"`
+		UnitID           *uint      `json:"UnitID"`
+		UnitName         string     `json:"UnitName"`
+		UnitSymbol       string     `json:"UnitSymbol"`
+		MinQuantity      float64    `json:"MinQuantity"`
+		MaxQuantity      *float64   `json:"MaxQuantity"`
+		Price            float64    `json:"Price"`
+		Priority         int        `json:"Priority"`
+		IsActive         bool       `json:"IsActive"`
+		ValidFrom        *time.Time `json:"ValidFrom"`
+		ValidTo          *time.Time `json:"ValidTo"`
+		UpdatedAt        time.Time  `json:"UpdatedAt"`
+	}
+	out := make([]customerPriceDTO, 0, len(prices))
+	for _, p := range prices {
+		fullName := strings.TrimSpace(p.Customer.FirstName + " " + p.Customer.LastName)
+		if fullName == "" {
+			fullName = p.Customer.Username
+		}
+		baseSym := p.Product.BaseUnit.Symbol
+		unitName := ""
+		unitSym := ""
+		if p.Unit != nil {
+			unitName = p.Unit.Name
+			unitSym = p.Unit.Symbol
+		}
+		out = append(out, customerPriceDTO{
+			ID:             p.ID,
+			CustomerID:     p.CustomerID,
+			CustomerName:   fullName,
+			CustomerPhone:  p.Customer.PhoneNumber,
+			ProductID:      p.ProductID,
+			ProductName:    p.Product.Name,
+			ProductSKU:     p.Product.SKU,
+			CatalogPrice:   p.Product.SellingPrice,
+			BaseUnitSymbol: baseSym,
+			UnitID:         p.UnitID,
+			UnitName:       unitName,
+			UnitSymbol:     unitSym,
+			MinQuantity:    p.MinQuantity,
+			MaxQuantity:    p.MaxQuantity,
+			Price:          p.Price,
+			Priority:       p.Priority,
+			IsActive:       p.IsActive,
+			ValidFrom:      p.ValidFrom,
+			ValidTo:        p.ValidTo,
+			UpdatedAt:      p.UpdatedAt,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"prices": out})
+}
+
 // Quote returns effective commercial prices without creating an order.
 // @Summary Quote customer pricing
 // @Tags pricing
@@ -461,13 +624,15 @@ func (h *PricingHandler) Quote(c *gin.Context) {
 		return
 	}
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
-	if currency == "" && h.Settings != nil {
-		if v, err := h.Settings.GetSetting("currency_code"); err == nil {
-			currency = strings.ToUpper(strings.TrimSpace(v))
-		}
-	}
 	if currency == "" {
-		currency = "USD"
+		currency = h.defaultCurrency()
+	}
+
+	var activePromos []domain.Promotion
+	if h.DB.Migrator().HasTable(&domain.Promotion{}) {
+		now := time.Now()
+		_ = h.DB.Where("is_active = ? AND archived_at IS NULL AND start_date <= ? AND end_date >= ?", true, now, now).
+			Find(&activePromos).Error
 	}
 
 	quotes := make([]pricingQuoteLine, 0, len(req.Items))
@@ -480,13 +645,13 @@ func (h *PricingHandler) Quote(c *gin.Context) {
 		factor := 1.0
 		catalog := product.SellingPrice
 		if item.UnitID != nil {
-			var productUnit domain.ProductUnit
-			if err := h.DB.Where("product_id = ? AND unit_id = ?", product.ID, *item.UnitID).First(&productUnit).Error; err != nil {
-				c.Error(appErrors.NewAppError("Selling unit not found", http.StatusBadRequest, err))
+			pu, uerr := services.ResolveProductUnit(h.DB, product, *item.UnitID)
+			if uerr != nil {
+				c.Error(appErrors.NewAppError(uerr.Error(), http.StatusBadRequest, uerr))
 				return
 			}
-			factor = productUnit.Factor
-			catalog = units.EffectivePrice(productUnit.Price, product.SellingPrice, factor)
+			factor = pu.Factor
+			catalog = units.EffectivePrice(pu.Price, product.SellingPrice, factor)
 		}
 		resolved, err := h.Pricing.Resolve(c.Request.Context(), services.PriceQuery{
 			CustomerID:       req.CustomerID,
@@ -501,14 +666,58 @@ func (h *PricingHandler) Quote(c *gin.Context) {
 			c.Error(appErrors.NewAppError("Failed to resolve price", http.StatusInternalServerError, err))
 			return
 		}
+
+		unitPrice := resolved.UnitPrice
+		source := resolved.Source
+		label := resolved.Label
+		var promoID *uint
+		var promoName string
+		if source == domain.PriceSourceCatalog && len(activePromos) > 0 {
+			var subCatID uint
+			if product.SubCategoryID != nil {
+				subCatID = *product.SubCategoryID
+			}
+			if bestPromo := services.ResolvePromotion(activePromos, product.ID, subCatID, product.CategoryID); bestPromo != nil {
+				baseDec := units.Dec(resolved.UnitPrice)
+				promoVal := units.Dec(bestPromo.DiscountValue)
+				factorDec := units.Dec(factor)
+				if !factorDec.IsPositive() {
+					factorDec = decimal.NewFromInt(1)
+				}
+				var promoPrice decimal.Decimal
+				if bestPromo.DiscountType == "PERCENTAGE" {
+					promoPrice = baseDec.Sub(baseDec.Mul(promoVal.Div(decimal.NewFromInt(100))))
+				} else {
+					promoPrice = baseDec.Sub(promoVal.Mul(factorDec))
+				}
+				if promoPrice.IsNegative() {
+					promoPrice = decimal.Zero
+				}
+				promoPrice = units.RoundPrice(promoPrice)
+				if promoPrice.LessThan(baseDec) {
+					unitPrice = promoPrice.InexactFloat64()
+					source = domain.PriceSourcePromotion
+					label = bestPromo.Name
+					pid := bestPromo.ID
+					promoID = &pid
+					promoName = bestPromo.Name
+				}
+			}
+		}
+
+		baseQty := units.StockDeductionDec(units.Dec(item.Quantity), units.Dec(factor)).InexactFloat64()
 		quotes = append(quotes, pricingQuoteLine{
 			ProductID:        product.ID,
 			UnitID:           item.UnitID,
+			UnitFactor:       factor,
 			Quantity:         item.Quantity,
-			UnitPrice:        resolved.UnitPrice,
+			BaseQuantity:     baseQty,
+			UnitPrice:        unitPrice,
 			CatalogUnitPrice: resolved.CatalogUnitPrice,
-			Source:           resolved.Source,
-			Label:            resolved.Label,
+			Source:           source,
+			Label:            label,
+			PromotionID:      promoID,
+			PromotionName:    promoName,
 			PriceBookID:      resolved.PriceBookID,
 			PriceRuleID:      resolved.PriceRuleID,
 			CustomerPriceID:  resolved.CustomerPriceID,
@@ -517,13 +726,16 @@ func (h *PricingHandler) Quote(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"currency": currency, "items": quotes})
 }
 
-func buildPriceBook(req priceBookRequest) (*domain.PriceBook, error) {
+func buildPriceBook(req priceBookRequest, defaultCurrency string) (*domain.PriceBook, error) {
 	code := strings.TrimSpace(req.Code)
 	name := strings.TrimSpace(req.Name)
 	if code == "" || name == "" {
 		return nil, appErrors.NewAppError("Code and name are required", http.StatusBadRequest, nil)
 	}
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
+	if currency == "" {
+		currency = strings.ToUpper(strings.TrimSpace(defaultCurrency))
+	}
 	if currency == "" {
 		currency = "USD"
 	}
@@ -562,10 +774,10 @@ func buildPriceRule(bookID uint, req priceRuleRequest) (*domain.PriceRule, error
 	if req.Price < 0 {
 		return nil, appErrors.NewAppError("Price must be non-negative", http.StatusBadRequest, nil)
 	}
-	min := req.MinQuantity
-	if min <= 0 {
-		min = 1
+	if req.MinQuantity < 0 {
+		return nil, appErrors.NewAppError("Min quantity must be non-negative", http.StatusBadRequest, nil)
 	}
+	min := req.MinQuantity
 	if req.MaxQuantity != nil && *req.MaxQuantity < min {
 		return nil, appErrors.NewAppError("Max quantity must be at least min quantity", http.StatusBadRequest, nil)
 	}
@@ -595,10 +807,10 @@ func buildCustomerPrice(customerID uint, req customerPriceRequest) (*domain.Cust
 	if req.Price < 0 {
 		return nil, appErrors.NewAppError("Price must be non-negative", http.StatusBadRequest, nil)
 	}
-	min := req.MinQuantity
-	if min <= 0 {
-		min = 1
+	if req.MinQuantity < 0 {
+		return nil, appErrors.NewAppError("Min quantity must be non-negative", http.StatusBadRequest, nil)
 	}
+	min := req.MinQuantity
 	if req.MaxQuantity != nil && *req.MaxQuantity < min {
 		return nil, appErrors.NewAppError("Max quantity must be at least min quantity", http.StatusBadRequest, nil)
 	}
@@ -676,6 +888,11 @@ func (h *PricingHandler) userExists(id uint) bool {
 func (h *PricingHandler) productExists(id uint) bool {
 	var count int64
 	return h.DB.Model(&domain.Product{}).Where("id = ?", id).Count(&count).Error == nil && count > 0
+}
+
+func (h *PricingHandler) unitExists(id uint) bool {
+	var count int64
+	return h.DB.Model(&domain.Unit{}).Where("id = ?", id).Count(&count).Error == nil && count > 0
 }
 
 func (h *PricingHandler) validateRuleTarget(req priceRuleRequest) error {

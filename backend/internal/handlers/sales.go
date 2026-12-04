@@ -128,6 +128,9 @@ func (h *SalesHandler) Checkout(c *gin.Context) {
 	// Offline replay deduplicates by a client-generated key. It is opt-in so
 	// existing integrations that omit the header are unchanged.
 	idempotencyKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Offline-Replay")), "true") {
+		req.OfflineReplay = true
+	}
 	if h.OfflineIdempotency && idempotencyKey != "" {
 		if len(idempotencyKey) < 8 || len(idempotencyKey) > 128 {
 			c.Error(appErrors.NewAppError("Idempotency-Key must be between 8 and 128 characters", http.StatusBadRequest, nil))
@@ -144,11 +147,23 @@ func (h *SalesHandler) Checkout(c *gin.Context) {
 		}
 		if replayed {
 			c.Header("Idempotent-Replayed", "true")
-			c.JSON(http.StatusOK, gin.H{"message": "Checkout already completed", "replayed": true, "order": order})
+			c.JSON(http.StatusOK, gin.H{
+				"message":             "Checkout already completed",
+				"replayed":            true,
+				"oversold":            order.StockOversold,
+				"reconciliationNotes": order.ReconciliationNotes,
+				"order":               order,
+			})
 			return
 		}
 		c.Header("Idempotency-Key", idempotencyKey)
-		c.JSON(http.StatusCreated, gin.H{"message": "Checkout successful", "replayed": false, "order": order})
+		c.JSON(http.StatusCreated, gin.H{
+			"message":             "Checkout successful",
+			"replayed":            false,
+			"oversold":            order.StockOversold,
+			"reconciliationNotes": order.ReconciliationNotes,
+			"order":               order,
+		})
 		return
 	}
 

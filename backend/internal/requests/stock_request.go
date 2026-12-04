@@ -9,6 +9,8 @@ import (
 // StockInBatchRequest represents the request body for adding new stock with batch information.
 type StockInBatchRequest struct {
 	Quantity      float64    `json:"quantity" binding:"required,gt=0"`
+	UnitID        *uint      `json:"unitId,omitempty"`
+	UnitCost      *float64   `json:"unitCost,omitempty"` // optional cost per entered unit (defaults to ProductUnit.PurchasePrice or Product.PurchasePrice * factor)
 	BatchNumber   string     `json:"batchNumber" binding:"required"`
 	ExpiryDate    *time.Time `json:"expiryDate"` // Optional for non-perishable
 	FundingSource string     `json:"fundingSource" binding:"omitempty,oneof=opening_balance adjustment"`
@@ -18,6 +20,7 @@ type StockInBatchRequest struct {
 type StockAdjustmentRequest struct {
 	Type       string  `json:"type" binding:"required,oneof=STOCK_IN STOCK_OUT"` // "STOCK_IN" or "STOCK_OUT"
 	Quantity   float64 `json:"quantity" binding:"required,gt=0"`
+	UnitID     *uint   `json:"unitId,omitempty"`
 	ReasonCode string  `json:"reasonCode" binding:"required"`
 	Notes      string  `json:"notes"`
 }
@@ -25,7 +28,7 @@ type StockAdjustmentRequest struct {
 // CheckoutPayment represents a single tender leg in a split or single-method POS checkout.
 type CheckoutPayment struct {
 	Method    string          `json:"method" binding:"required,oneof=cash card bkash bank credit advance"`
-	Amount    decimal.Decimal `json:"amount" binding:"required"`
+	Amount    decimal.Decimal `json:"amount"`
 	Reference string          `json:"reference"`
 }
 
@@ -51,4 +54,9 @@ type CheckoutRequest struct {
 	ManualDiscountType   string  `json:"manualDiscountType" binding:"omitempty,oneof=percent fixed"` // "" | "percent" | "fixed"
 	ManualDiscountValue  float64 `json:"manualDiscountValue" binding:"omitempty,gte=0"`
 	ManualDiscountReason string  `json:"manualDiscountReason"`
+	// Offline POS reconciliation metadata (populated on offline-queued replays).
+	OfflineReplay     bool       `json:"offlineReplay,omitempty"`
+	OfflineTerminalID string     `json:"offlineTerminalId,omitempty" binding:"omitempty,max=64"`
+	OfflineOrderRef   string     `json:"offlineOrderRef,omitempty" binding:"omitempty,max=80"`
+	OfflineOccurredAt *time.Time `json:"offlineOccurredAt,omitempty"`
 }

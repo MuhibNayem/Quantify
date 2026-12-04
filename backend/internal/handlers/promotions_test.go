@@ -112,3 +112,27 @@ func TestUpdatePromotionRetargets(t *testing.T) {
 	assert.Nil(t, reloaded.CategoryID, "retargeting clears the previous target")
 	assert.Equal(t, 3, reloaded.Priority)
 }
+
+func TestPromotionEndpointsRejectNonNumericID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupPromotionHandlerTestDB(t)
+	h := NewPromotionHandler(db)
+	now := time.Now()
+	require.NoError(t, db.Create(&domain.Promotion{Name: "Keep me", DiscountType: "PERCENTAGE", DiscountValue: 5,
+		StartDate: now, EndDate: now.Add(time.Hour), IsActive: true}).Error)
+
+	for name, fn := range map[string]func(*gin.Context){
+		"archive": h.ArchivePromotion, "restore": h.RestorePromotion, "update": h.UpdatePromotion, "delete": h.DeletePromotion,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Params = gin.Params{{Key: "id", Value: "1 OR 1=1"}}
+		c.Request = httptest.NewRequest("POST", "/promotions", strings.NewReader(`{"priority":0}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		fn(c)
+		assert.NotEmpty(t, c.Errors, "%s must reject a non-numeric id", name)
+	}
+	var count int64
+	require.NoError(t, db.Model(&domain.Promotion{}).Count(&count).Error)
+	assert.Equal(t, int64(1), count, "nothing was deleted")
+}

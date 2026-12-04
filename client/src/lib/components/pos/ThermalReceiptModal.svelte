@@ -37,10 +37,34 @@
 		open: boolean;
 		order: ReceiptOrder | null;
 		paperWidth?: '58mm' | '80mm';
+		onClose?: () => void;
 	};
 
-	let { open = $bindable(false), order, paperWidth = $bindable<'58mm' | '80mm'>('80mm') }: Props =
-		$props();
+	let {
+		open = $bindable(false),
+		order,
+		paperWidth = $bindable<'58mm' | '80mm'>('80mm'),
+		onClose
+	}: Props = $props();
+
+	let wasOpen = false;
+	$effect(() => {
+		if (wasOpen && !open) {
+			onClose?.();
+		}
+		wasOpen = open;
+	});
+
+	function handleReceiptKeydown(e: KeyboardEvent) {
+		if (!open || !order) return;
+		if (e.key === 'p' || e.key === 'P' || e.key === 'Enter') {
+			e.preventDefault();
+			triggerPrint();
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			open = false;
+		}
+	}
 
 	function paymentLabel(method: string): string {
 		switch (method?.toLowerCase()) {
@@ -73,6 +97,8 @@
 		window.print();
 	}
 </script>
+
+<svelte:window onkeydown={handleReceiptKeydown} />
 
 <Dialog.Root bind:open>
 	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-[460px]">
@@ -111,6 +137,7 @@
 				<Button onclick={triggerPrint} size="sm" class="btn-soothe h-8 gap-1.5 text-xs">
 					<Printer class="h-3.5 w-3.5" />
 					Print Receipt
+					<kbd class="rounded bg-primary-foreground/20 px-1 py-0 text-[9px] font-mono">P</kbd>
 				</Button>
 			</div>
 
@@ -214,7 +241,9 @@
 		{/if}
 
 		<Dialog.Footer class="no-print">
-			<Button variant="outline" onclick={() => (open = false)}>Close</Button>
+			<Button variant="outline" onclick={() => (open = false)}>
+				Close <kbd class="ml-1.5 rounded bg-muted px-1 py-0 text-[9px] font-mono">Esc</kbd>
+			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

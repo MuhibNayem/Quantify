@@ -17,6 +17,8 @@
 		productName: string;
 		sku: string;
 		unitSymbol: string;
+		baseUnitSymbol: string;
+		unitFactor: number;
 		remainingQty: number;
 		receivedQuantity: number;
 		batchNumber: string;
@@ -43,12 +45,17 @@
 			lines = (po.PurchaseOrderItems || [])
 				.map((item, idx) => {
 					const rem = Math.max(0, (item.OrderedQuantity || 0) - (item.ReceivedQuantity || 0));
+					const prodAny = item.Product as { BaseUnit?: { Symbol?: string }; BaseUnitSymbol?: string } | undefined;
+					const baseSym = prodAny?.BaseUnit?.Symbol || prodAny?.BaseUnitSymbol || 'base';
+					const factor = Number((item as { UnitFactor?: number }).UnitFactor || 1) || 1;
 					return {
 						purchaseOrderItemId: item.ID,
 						productId: item.ProductID,
 						productName: item.Product?.Name || `Product #${item.ProductID}`,
 						sku: item.Product?.SKU || '',
-						unitSymbol: item.Unit?.Symbol || 'pc',
+						unitSymbol: item.Unit?.Symbol || baseSym,
+						baseUnitSymbol: baseSym,
+						unitFactor: factor,
 						remainingQty: rem,
 						receivedQuantity: rem,
 						batchNumber: `PO-${po.ID}-${idx + 1}`,
@@ -174,12 +181,17 @@
 										{/if}
 									</td>
 									<td class="col-num num-mono text-xs">
-										{line.remainingQty} {line.unitSymbol}
+										<div>{line.remainingQty} {line.unitSymbol}</div>
+										{#if line.unitFactor !== 1}
+											<div class="text-[10px] text-sky-700">
+												+{Math.round((Number(line.receivedQuantity) || 0) * line.unitFactor * 10000) / 10000} {line.baseUnitSymbol}
+											</div>
+										{/if}
 									</td>
 									<td class="w-28">
 										<Input
 											type="number"
-											step="0.01"
+											step="any"
 											min="0"
 											max={line.remainingQty}
 											bind:value={line.receivedQuantity}

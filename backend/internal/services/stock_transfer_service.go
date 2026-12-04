@@ -18,6 +18,7 @@ type StockTransferRequest struct {
 	SourceLocationID uint
 	DestLocationID   uint
 	Quantity         float64
+	UnitID           *uint
 	Reason           string
 	UserID           uint
 }
@@ -53,6 +54,16 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 		}
 
 		reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
+		if req.UnitID != nil && *req.UnitID > 0 {
+			pu, uerr := ResolveProductUnit(tx, product, *req.UnitID)
+			if uerr != nil {
+				return uerr
+			}
+			reqQtyDec = units.StockDeductionDec(units.Dec(req.Quantity), units.Dec(pu.Factor))
+			if !reqQtyDec.IsPositive() {
+				return errors.New("converted transfer quantity must be positive")
+			}
+		}
 		remainingDec := reqQtyDec
 		transferCostDec := decimal.Zero
 		fallbackCost := units.RoundPrice(units.Dec(product.PurchasePrice))

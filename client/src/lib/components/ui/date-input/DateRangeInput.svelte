@@ -65,7 +65,8 @@
 		const b = to ? formatDisplay(to) : 'Today';
 		return `${a} – ${b}`;
 	});
-	const sizeClass = { sm: 'h-8 text-xs', md: 'h-10 text-sm', lg: 'h-11 text-sm' };
+	// lg matches the shared <Input> default height (h-12).
+	const sizeClass = { sm: 'h-8 text-xs', md: 'h-10 text-sm', lg: 'h-12 text-sm' };
 </script>
 
 <Popover.Root bind:open>

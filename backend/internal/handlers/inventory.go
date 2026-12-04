@@ -46,6 +46,7 @@ func CreateStockTransfer(c *gin.Context) {
 		SourceLocationID: req.SourceLocationID,
 		DestLocationID:   req.DestLocationID,
 		Quantity:         req.Quantity,
+		UnitID:           req.UnitID,
 		UserID:           userIDValue,
 	})
 	if err != nil {

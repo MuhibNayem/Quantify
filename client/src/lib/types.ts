@@ -584,6 +584,7 @@ export interface ProductUnit extends BaseEntity {
 	PurchasePrice: number;
 	Barcode: string;
 	IsActive: boolean;
+	Derived?: boolean;
 }
 
 // ── General ledger / finance ──

@@ -5,26 +5,30 @@
 	min-width: 0;
 }
 .di-wrap .di-trigger {
+	/* Matches the shared <Input>: 1px input border, shadow-xs, rounded-md, 1rem padding. */
 	display: flex;
 	width: 100%;
 	min-width: 0;
 	align-items: center;
 	gap: 0.5rem;
-	padding: 0 2rem 0 0.75rem;
+	padding: 0 2rem 0 0.875rem;
+	border: 1px solid hsl(var(--input));
 	border-radius: var(--radius-md);
 	background: hsl(var(--card));
 	color: hsl(var(--foreground));
-	box-shadow: inset 0 0 0 1px hsl(var(--input));
+	box-shadow: var(--shadow-xs);
 	font-variant-numeric: tabular-nums;
-	transition: box-shadow 150ms ease-out;
+	text-align: left;
+	transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
 .di-wrap .di-trigger:hover:not(:disabled) {
-	box-shadow: inset 0 0 0 1px hsl(var(--ring) / 0.6);
+	border-color: hsl(var(--ring) / 0.55);
 }
 .di-wrap .di-trigger[data-state='open'],
 .di-wrap .di-trigger:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px hsl(var(--ring)), 0 0 0 3px hsl(var(--ring) / 0.15);
+	border-color: hsl(var(--ring));
+	box-shadow: 0 0 0 3px hsl(var(--ring) / 0.3);
 }
 .di-wrap .di-trigger:disabled {
 	opacity: 0.55;

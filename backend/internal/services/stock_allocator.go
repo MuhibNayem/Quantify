@@ -2,6 +2,8 @@ package services
 
 import (
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -149,20 +151,47 @@ func (s *SalesService) allocateStock(
 	customerID *uint,
 	userID uint,
 ) (decimal.Decimal, decimal.Decimal, error) {
+	avail, cost, _, err := s.allocateStockWithPolicy(tx, product, batches, locationID, quantity, customerID, userID, false, "", "")
+	return avail, cost, err
+}
+
+// allocateStockWithPolicy deducts FEFO batch stock. When allowOfflineOversell is
+// true (an idempotent offline POS replay where the customer already walked out
+// with the physical goods), any stock shortfall is accepted under the
+// "Allow & Flag" enterprise reconciliation policy: remaining batches drain to 0,
+// COGS uses product PurchasePrice for the shortfall, a negative-stock
+// OFFLINE_OVERSELL_SALE adjustment is recorded, and an ACTIVE OFFLINE_OVERSELL
+// Alert is created for manager cycle-count reconciliation.
+func (s *SalesService) allocateStockWithPolicy(
+	tx *gorm.DB,
+	product domain.Product,
+	batches []*domain.Batch,
+	locationID uint,
+	quantity decimal.Decimal,
+	customerID *uint,
+	userID uint,
+	allowOfflineOversell bool,
+	offlineTerminalID string,
+	offlineOrderRef string,
+) (decimal.Decimal, decimal.Decimal, decimal.Decimal, error) {
 	availableStock := decimal.Zero
 	for _, b := range batches {
 		availableStock = units.AddQtyDec(availableStock, units.Dec(b.Quantity))
 	}
 
+	shortfall := decimal.Zero
 	if availableStock.LessThan(quantity) {
-		locLabel := "any location"
-		if locationID != 0 {
-			locLabel = fmt.Sprintf("location %d", locationID)
+		if !allowOfflineOversell {
+			locLabel := "any location"
+			if locationID != 0 {
+				locLabel = fmt.Sprintf("location %d", locationID)
+			}
+			return decimal.Zero, decimal.Zero, decimal.Zero, fmt.Errorf(
+				"insufficient stock for product '%s' at %s (Available: %s, Requested: %s)",
+				product.Name, locLabel, availableStock.String(), quantity.String(),
+			)
 		}
-		return decimal.Zero, decimal.Zero, fmt.Errorf(
-			"insufficient stock for product '%s' at %s (Available: %s, Requested: %s)",
-			product.Name, locLabel, availableStock.String(), quantity.String(),
-		)
+		shortfall = units.SubQtyDec(quantity, availableStock)
 	}
 
 	qtyToReduce := quantity
@@ -174,6 +203,9 @@ func (s *SalesService) allocateStock(
 			break
 		}
 		batchQty := units.Dec(batch.Quantity)
+		if !batchQty.IsPositive() {
+			continue
+		}
 		consumed := batchQty
 		if consumed.GreaterThan(qtyToReduce) {
 			consumed = qtyToReduce
@@ -188,8 +220,14 @@ func (s *SalesService) allocateStock(
 			batch.Quantity = 0
 		}
 		if err := tx.Save(batch).Error; err != nil {
-			return decimal.Zero, decimal.Zero, fmt.Errorf("failed to update batch %s: %w", batch.BatchNumber, err)
+			return decimal.Zero, decimal.Zero, decimal.Zero, fmt.Errorf("failed to update batch %s: %w", batch.BatchNumber, err)
 		}
+	}
+
+	// Price any remaining offline shortfall at fallback PurchasePrice so COGS
+	// and inventory accounting remain balanced.
+	if qtyToReduce.IsPositive() && allowOfflineOversell {
+		cost = cost.Add(qtyToReduce.Mul(fallbackCost).Round(4))
 	}
 
 	cost = cost.Round(4)
@@ -203,22 +241,80 @@ func (s *SalesService) allocateStock(
 	} else {
 		custLabel = "walk-in"
 	}
+
+	reasonCode := "SALE"
+	notes := fmt.Sprintf("Sale to customer ID: %s", custLabel)
+	newQty := units.SubQtyDec(availableStock, quantity)
+	if shortfall.IsPositive() {
+		reasonCode = "OFFLINE_OVERSELL_SALE"
+		termLabel := strings.TrimSpace(offlineTerminalID)
+		if termLabel == "" {
+			termLabel = "unknown-terminal"
+		}
+		refLabel := strings.TrimSpace(offlineOrderRef)
+		if refLabel == "" {
+			refLabel = "offline-replay"
+		}
+		notes = fmt.Sprintf(
+			"Offline replay Allow & Flag oversell (terminal=%s, ref=%s, customer=%s, available=%s, requested=%s, shortfall=%s)",
+			termLabel, refLabel, custLabel, availableStock.String(), quantity.String(), shortfall.String(),
+		)
+	}
+
 	adjustment := domain.StockAdjustment{
 		ProductID:        product.ID,
 		LocationID:       locationID,
 		Type:             "STOCK_OUT",
 		Quantity:         quantity.InexactFloat64(),
 		UnitCost:         unitCost.InexactFloat64(),
-		ReasonCode:       "SALE",
-		Notes:            fmt.Sprintf("Sale to customer ID: %s", custLabel),
+		ReasonCode:       reasonCode,
+		Notes:            notes,
 		AdjustedBy:       userID,
 		AdjustedAt:       time.Now(),
 		PreviousQuantity: availableStock.InexactFloat64(),
-		NewQuantity:      units.SubQtyDec(availableStock, quantity).InexactFloat64(),
+		NewQuantity:      newQty.InexactFloat64(),
 	}
 	if err := tx.Create(&adjustment).Error; err != nil {
-		return decimal.Zero, decimal.Zero, fmt.Errorf("failed to create stock adjustment: %w", err)
+		return decimal.Zero, decimal.Zero, decimal.Zero, fmt.Errorf("failed to create stock adjustment: %w", err)
 	}
 
-	return availableStock, cost, nil
+	if shortfall.IsPositive() {
+		termLabel := strings.TrimSpace(offlineTerminalID)
+		if termLabel == "" {
+			termLabel = "POS"
+		}
+		refLabel := strings.TrimSpace(offlineOrderRef)
+		if refLabel == "" {
+			refLabel = "offline replay"
+		}
+		alertMsg := fmt.Sprintf(
+			"Offline oversell on %s (%s): requested %s, available %s (shortfall %s) from %s (%s). Verify shelf stock and run cycle count.",
+			product.Name, product.SKU, quantity.String(), availableStock.String(), shortfall.String(), termLabel, refLabel,
+		)
+		if tx.Migrator().HasTable(&domain.Alert{}) {
+			alert := domain.Alert{
+				ProductID:   product.ID,
+				Type:        "OFFLINE_OVERSELL",
+				Message:     alertMsg,
+				TriggeredAt: time.Now(),
+				Status:      "ACTIVE",
+			}
+			if err := tx.Create(&alert).Error; err != nil {
+				return decimal.Zero, decimal.Zero, decimal.Zero, fmt.Errorf("failed to create offline oversell alert: %w", err)
+			}
+		}
+		slog.Warn(
+			"offline_checkout_oversell_flagged",
+			"product_id", product.ID,
+			"sku", product.SKU,
+			"requested", quantity.String(),
+			"available", availableStock.String(),
+			"shortfall", shortfall.String(),
+			"terminal_id", termLabel,
+			"offline_ref", refLabel,
+			"user_id", userID,
+		)
+	}
+
+	return availableStock, cost, shortfall, nil
 }

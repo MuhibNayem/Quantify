@@ -118,6 +118,9 @@ func NewSalesService(db *gorm.DB, settings SettingsService, reportingService *Re
 var ErrIdempotencyConflict = errors.New("idempotency key was reused for a different checkout")
 
 func checkoutRequestHash(req requests.CheckoutRequest) string {
+	// Normalize transport-replay flag so an online checkout that committed
+	// before a dropped connection replays cleanly under the same Idempotency-Key.
+	req.OfflineReplay = false
 	encoded, _ := json.Marshal(req)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
@@ -236,8 +239,9 @@ func (s *SalesService) processCheckout(req requests.CheckoutRequest, userID uint
 			return err
 		}
 
-		subtotalDec, promoDiscountDec, cogsDec, orderItems, overrideAudits, customerPriceUpserts, approvalsUsed, err :=
-			s.processItems(tx, req, policy, products, activePromotions, userID)
+		allowOfflineOversell := req.OfflineReplay && idempotencyKey != ""
+		subtotalDec, promoDiscountDec, cogsDec, orderItems, overrideAudits, customerPriceUpserts, approvalsUsed, oversellNotes, err :=
+			s.processItems(tx, req, policy, products, activePromotions, userID, allowOfflineOversell)
 		if err != nil {
 			return err
 		}
@@ -248,6 +252,22 @@ func (s *SalesService) processCheckout(req requests.CheckoutRequest, userID uint
 		manualDiscountDec, err := s.computeManualDiscount(subtotalDec, req, policy)
 		if err != nil {
 			return err
+		}
+
+		// Prevent stacking a cart-level manual discount onto already-bargained
+		// lines to push them below landed cost when below-cost sales are disabled.
+		if manualDiscountDec.IsPositive() && subtotalDec.IsPositive() && !policy.priceOverrideAllowBelow {
+			for _, oi := range orderItems {
+				if oi.PriceSource != domain.PriceSourceManualOverride || oi.LineCost == nil || !oi.LineCost.IsPositive() {
+					continue
+				}
+				lineAmt := units.RoundMoney(units.Dec(oi.TotalPrice))
+				lineShareDisc := units.RoundMoney(manualDiscountDec.Mul(lineAmt).Div(subtotalDec))
+				netLine := lineAmt.Sub(lineShareDisc)
+				if netLine.LessThan(oi.LineCost.Round(2)) {
+					return fmt.Errorf("cart discount combined with line price override pushes an item below landed cost (below-cost sales are disabled by policy)")
+				}
+			}
 		}
 
 		discountedSubtotalDec, taxAmountDec, postTaxTotalDec := s.computeOrderTaxes(
@@ -268,7 +288,7 @@ func (s *SalesService) processCheckout(req requests.CheckoutRequest, userID uint
 			loyaltyDiscountDec, promoDiscountDec, manualDiscountDec,
 			pointsRedeemed, cogsDec, orderItems,
 			overrideAudits, customerPriceUpserts, approvalsUsed,
-			idempotencyKey, requestHash,
+			idempotencyKey, requestHash, oversellNotes,
 		)
 		if err != nil {
 			return err
@@ -413,6 +433,7 @@ func (s *SalesService) processItems(
 	productMap map[uint]domain.Product,
 	activePromotions []domain.Promotion,
 	userID uint,
+	allowOfflineOversell bool,
 ) (
 	decimal.Decimal,
 	decimal.Decimal,
@@ -421,6 +442,7 @@ func (s *SalesService) processItems(
 	[]priceOverrideAuditEvent,
 	[]customerPriceUpsert,
 	[]pendingApprovalUse,
+	[]string,
 	error,
 ) {
 	totalAmount := decimal.Zero
@@ -430,20 +452,21 @@ func (s *SalesService) processItems(
 	var overrideAudits []priceOverrideAuditEvent
 	var customerUpserts []customerPriceUpsert
 	var approvalsUsed []pendingApprovalUse
+	var oversellNotes []string
 	claimedApprovals := make(map[uint]struct{})
 
 	for _, item := range req.Items {
 		product, ok := productMap[item.ProductID]
 		if !ok {
-			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("product %d not found", item.ProductID)
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("product %d not found", item.ProductID)
 		}
 
 		qtyDec := units.Dec(item.Quantity)
 		if !qtyDec.IsPositive() {
-			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("quantity for product %q must be positive", product.Name)
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("quantity for product %q must be positive", product.Name)
 		}
 		if !product.AllowFractional && !qtyDec.Equal(qtyDec.Truncate(0)) {
-			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("product %q cannot be sold in fractional quantities", product.Name)
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("product %q cannot be sold in fractional quantities", product.Name)
 		}
 
 		// Resolve selling unit + conversion factor (default: base unit, factor 1).
@@ -453,7 +476,7 @@ func (s *SalesService) processItems(
 		if item.UnitID != nil {
 			pu, err := s.resolveProductUnit(tx, product, *item.UnitID)
 			if err != nil {
-				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, err
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
 			}
 			sellingFactorDec = units.Dec(pu.Factor)
 			unitID = item.UnitID
@@ -463,7 +486,7 @@ func (s *SalesService) processItems(
 		// Convert selling quantity → base stock quantity, deduct stock in BASE units.
 		baseQtyDec := units.StockDeductionDec(qtyDec, sellingFactorDec)
 		if !baseQtyDec.IsPositive() {
-			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("calculated base stock quantity for product %q is zero", product.Name)
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("calculated base stock quantity for product %q is zero", product.Name)
 		}
 
 		deductionLocationID := resolveDeductionLocation(product, req.RegisterLocationID)
@@ -474,21 +497,30 @@ func (s *SalesService) processItems(
 		if deductionLocationID != 0 {
 			local, err := s.fetchBatchesForLocation(tx, product.ID, deductionLocationID)
 			if err != nil {
-				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, err
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
 			}
 			batches = local
 		}
 		if len(batches) == 0 {
 			allForProd, err := s.fetchBatchesForProduct(tx, product.ID)
 			if err != nil {
-				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, err
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
 			}
 			batches = allForProd
 		}
 
-		_, lineCostDec, err := s.allocateStock(tx, product, batches, deductionLocationID, baseQtyDec, req.CustomerID, userID)
+		availDec, lineCostDec, shortfallDec, err := s.allocateStockWithPolicy(
+			tx, product, batches, deductionLocationID, baseQtyDec, req.CustomerID, userID,
+			allowOfflineOversell, req.OfflineTerminalID, req.OfflineOrderRef,
+		)
 		if err != nil {
-			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, err
+			return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
+		}
+		if shortfallDec.IsPositive() {
+			oversellNotes = append(oversellNotes, fmt.Sprintf(
+				"%s (%s): requested %s, available %s, shortfall %s",
+				product.Name, product.SKU, baseQtyDec.String(), availDec.String(), shortfallDec.String(),
+			))
 		}
 
 		// COGS comes from the batches actually consumed (their landed cost).
@@ -517,7 +549,7 @@ func (s *SalesService) processItems(
 				Currency:         policy.currency,
 			})
 			if err != nil {
-				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("failed to resolve commercial price: %w", err)
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("failed to resolve commercial price: %w", err)
 			}
 			baseUnitPriceDec = units.RoundPrice(units.Dec(resolved.UnitPrice))
 			priceSource = resolved.Source
@@ -548,7 +580,7 @@ func (s *SalesService) processItems(
 				tx, userID, req.CustomerID, product, item, overrideDec, resolvedBeforeOverride, unitCostSellingDec, policy, claimedApprovals,
 			)
 			if err != nil {
-				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, err
+				return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, err
 			}
 
 			unitPriceDec = overrideDec
@@ -569,7 +601,7 @@ func (s *SalesService) processItems(
 
 			if item.SaveAsCustomerPrice {
 				if req.CustomerID == nil || *req.CustomerID == 0 {
-					return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, fmt.Errorf("a customer must be selected to save a negotiated customer price")
+					return decimal.Zero, decimal.Zero, decimal.Zero, nil, nil, nil, nil, nil, fmt.Errorf("a customer must be selected to save a negotiated customer price")
 				}
 				customerUpserts = append(customerUpserts, customerPriceUpsert{
 					CustomerID: *req.CustomerID,
@@ -619,7 +651,7 @@ func (s *SalesService) processItems(
 		})
 	}
 
-	return totalAmount, totalDiscountFromPromotions, totalCOGS.Round(4), orderItems, overrideAudits, customerUpserts, approvalsUsed, nil
+	return totalAmount, totalDiscountFromPromotions, totalCOGS.Round(4), orderItems, overrideAudits, customerUpserts, approvalsUsed, oversellNotes, nil
 }
 
 func approvalUnitMatches(approvalUnitID, itemUnitID, productBaseUnitID *uint) bool {
@@ -964,6 +996,7 @@ func (s *SalesService) createOrderAndTransaction(
 	approvalsUsed []pendingApprovalUse,
 	idempotencyKey string,
 	idempotencyHash string,
+	oversellNotes []string,
 ) (*domain.Order, error) {
 	orderNumber := fmt.Sprintf("ORD-%d-%d", time.Now().UnixNano(), userID)
 	finalTotalDec := units.RoundMoney(discountedSubtotalDec.Add(taxAmountDec).Sub(loyaltyDiscountDec))
@@ -1003,18 +1036,26 @@ func (s *SalesService) createOrderAndTransaction(
 	if idempotencyKey != "" {
 		idempotency = &idempotencyKey
 	}
+	orderDate := time.Now()
+	if req.OfflineOccurredAt != nil && !req.OfflineOccurredAt.IsZero() && req.OfflineOccurredAt.Before(orderDate.Add(5*time.Minute)) {
+		orderDate = *req.OfflineOccurredAt
+	}
 	order := domain.Order{
 		OrderNumber:          orderNumber,
 		UserID:               userID,
 		IdempotencyKey:       idempotency,
 		IdempotencyHash:      idempotencyHash,
+		OfflineTerminalID:    strings.TrimSpace(req.OfflineTerminalID),
+		OfflineOrderRef:      strings.TrimSpace(req.OfflineOrderRef),
+		StockOversold:        len(oversellNotes) > 0,
+		ReconciliationNotes:  strings.Join(oversellNotes, "; "),
 		CustomerID:           req.CustomerID,
 		Subtotal:             discountedSubtotalDec.InexactFloat64(),
 		TaxAmount:            taxAmountDec.InexactFloat64(),
 		TotalAmount:          finalTotalDec.InexactFloat64(),
 		Status:               status,
 		PaymentMethod:        tenders.OrderPaymentMethod,
-		OrderDate:            time.Now(),
+		OrderDate:            orderDate,
 		PointsRedeemed:       pointsRedeemed,
 		DiscountAmount:       totalDiscountAllDec.InexactFloat64(),
 		ManualDiscountType:   req.ManualDiscountType,
@@ -1182,7 +1223,7 @@ func (s *SalesService) createOrderAndTransaction(
 func (s *SalesService) saveNegotiatedCustomerPrice(tx *gorm.DB, up customerPriceUpsert, userID uint, orderNumber string) error {
 	// Use MinQuantity=0 so negotiated customer rates apply to fractional
 	// quantities (< 1, e.g. 0.5 m of wire) as well as whole quantities.
-	q := tx.Where("customer_id = ? AND product_id = ? AND min_quantity IN ? AND is_active = ?", up.CustomerID, up.ProductID, []float64{0, 1}, true)
+	q := tx.Where("customer_id = ? AND product_id = ? AND min_quantity IN ? AND max_quantity IS NULL AND is_active = ?", up.CustomerID, up.ProductID, []float64{0, 1}, true)
 	if up.UnitID == nil {
 		q = q.Where("unit_id IS NULL")
 	} else {
@@ -1193,6 +1234,7 @@ func (s *SalesService) saveNegotiatedCustomerPrice(tx *gorm.DB, up customerPrice
 	if err == nil {
 		if err := tx.Model(&existing).Updates(map[string]interface{}{
 			"min_quantity": 0,
+			"max_quantity": nil,
 			"price":        up.Price.InexactFloat64(),
 			"created_by":   userID,
 		}).Error; err != nil {

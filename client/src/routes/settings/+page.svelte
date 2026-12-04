@@ -67,7 +67,15 @@
 		loyalty_tier_silver: '500',
 		loyalty_tier_gold: '2500',
 		loyalty_tier_platinum: '10000',
-		tax_rate_percentage: '0'
+		tax_rate_percentage: '0',
+		price_override_enabled: 'true',
+		price_override_require_reason: 'true',
+		price_override_allow_below_cost: 'false',
+		price_override_max_discount_percent: '25',
+		price_override_min_margin_percent: '0',
+		manual_discount_enabled: 'true',
+		manual_discount_require_reason: 'true',
+		manual_discount_max_percent: '10'
 	});
 	let activeTab = $state('general');
 
@@ -626,6 +634,176 @@
 							<p class="text-xs text-muted-foreground">
 								{$t('settings.business.default_tax_rate_hint')}
 							</p>
+						</div>
+					</div>
+				</section>
+
+				<!-- POS Bargaining & Price Override Policy -->
+				<section class="panel overflow-hidden">
+					<div class="panel-header items-start">
+						<div class="flex items-start gap-3.5">
+							<span
+								class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
+							>
+								<Shield size={18} />
+							</span>
+							<div class="space-y-0.5">
+								<h2 class="section-title">POS Bargaining & Price Override Guardrails</h2>
+								<p class="text-sm text-muted-foreground">
+									Control cashier per-line price bargaining caps, minimum margin floors, below-cost
+									policy, and order-level manual discounts.
+								</p>
+							</div>
+						</div>
+					</div>
+
+					<div class="panel-body space-y-5">
+						<div class="grid gap-3 md:grid-cols-3">
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-enabled" class="cursor-pointer text-sm font-medium text-foreground">
+										Per-Line Bargaining
+									</label>
+									<p class="text-xs text-muted-foreground">Allow POS line price overrides</p>
+								</div>
+								<Switch
+									id="set-override-enabled"
+									checked={settings['price_override_enabled'] !== 'false'}
+									onCheckedChange={(v) => {
+										settings['price_override_enabled'] = v ? 'true' : 'false';
+										void saveSetting('price_override_enabled', settings['price_override_enabled']);
+									}}
+								/>
+							</div>
+
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-reason" class="cursor-pointer text-sm font-medium text-foreground">
+										Require Override Reason
+									</label>
+									<p class="text-xs text-muted-foreground">Audit note required on every bargain</p>
+								</div>
+								<Switch
+									id="set-override-reason"
+									checked={settings['price_override_require_reason'] !== 'false'}
+									onCheckedChange={(v) => {
+										settings['price_override_require_reason'] = v ? 'true' : 'false';
+										void saveSetting(
+											'price_override_require_reason',
+											settings['price_override_require_reason']
+										);
+									}}
+								/>
+							</div>
+
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-below" class="cursor-pointer text-sm font-medium text-foreground">
+										Allow Below-Cost (Manager)
+									</label>
+									<p class="text-xs text-muted-foreground">Requires manager role or OVR code</p>
+								</div>
+								<Switch
+									id="set-override-below"
+									checked={settings['price_override_allow_below_cost'] === 'true'}
+									onCheckedChange={(v) => {
+										settings['price_override_allow_below_cost'] = v ? 'true' : 'false';
+										void saveSetting(
+											'price_override_allow_below_cost',
+											settings['price_override_allow_below_cost']
+										);
+									}}
+								/>
+							</div>
+						</div>
+
+						<div class="grid gap-4 md:grid-cols-3">
+							<div class="space-y-1.5">
+								<Label class="ml-1">Cashier Max Line Discount (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="100"
+										step="1"
+										class="{inputClass} num-mono"
+										bind:value={settings['price_override_max_discount_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save max line discount"
+										onclick={() =>
+											saveSetting(
+												'price_override_max_discount_percent',
+												String(settings['price_override_max_discount_percent'] ?? '25')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Discounts beyond this require manager approval or an OVR code.
+								</p>
+							</div>
+
+							<div class="space-y-1.5">
+								<Label class="ml-1">Minimum Margin Floor (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="99"
+										step="0.5"
+										class="{inputClass} num-mono"
+										bind:value={settings['price_override_min_margin_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save minimum margin floor"
+										onclick={() =>
+											saveSetting(
+												'price_override_min_margin_percent',
+												String(settings['price_override_min_margin_percent'] ?? '0')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Enforces minimum gross margin over FEFO batch landed cost.
+								</p>
+							</div>
+
+							<div class="space-y-1.5">
+								<Label class="ml-1">Max Order Manual Discount (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="100"
+										step="1"
+										class="{inputClass} num-mono"
+										bind:value={settings['manual_discount_max_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save max order discount"
+										onclick={() =>
+											saveSetting(
+												'manual_discount_max_percent',
+												String(settings['manual_discount_max_percent'] ?? '10')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Applies to POS F4 cart-level manual discounts.
+								</p>
+							</div>
 						</div>
 					</div>
 				</section>

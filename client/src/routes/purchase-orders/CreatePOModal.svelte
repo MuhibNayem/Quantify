@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { DateInput } from '$lib/components/ui/date-input';
 	import { replenishmentApi, suppliersApi, productsApi, unitsApi } from '$lib/api/resources';
-	import type { Supplier, Product, PurchaseOrder, Unit } from '$lib/types';
+	import type { Supplier, Product, PurchaseOrder, ProductUnit } from '$lib/types';
 	import { formatCurrency } from '$lib/utils';
 	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -28,7 +28,7 @@
 
 	let suppliers = $state<Supplier[]>([]);
 	let products = $state<Product[]>([]);
-	let units = $state<Unit[]>([]);
+	let productUnitsByProduct = $state<Record<number, ProductUnit[]>>({});
 	let loadingCatalog = $state(false);
 	let submitting = $state(false);
 
@@ -39,6 +39,19 @@
 
 	const formId = 'create-po-drawer-form';
 	const todayDateInput = () => new Date().toISOString().slice(0, 10);
+
+	async function ensureUnitsForProduct(productIdNum: number) {
+		if (!productIdNum || productUnitsByProduct[productIdNum]) return;
+		try {
+			const list = await unitsApi.productUnits(productIdNum, { includeCompatible: true });
+			productUnitsByProduct = {
+				...productUnitsByProduct,
+				[productIdNum]: Array.isArray(list) ? list.filter((u) => u.IsActive !== false) : []
+			};
+		} catch {
+			productUnitsByProduct = { ...productUnitsByProduct, [productIdNum]: [] };
+		}
+	}
 
 	function resetForm() {
 		supplierId = suppliers[0] ? String(suppliers[0].ID) : '';
@@ -53,6 +66,7 @@
 				unitId: ''
 			}
 		];
+		if (defaultProduct) void ensureUnitsForProduct(defaultProduct.ID);
 	}
 
 	async function loadCatalogRefs() {
@@ -62,14 +76,12 @@
 		}
 		loadingCatalog = true;
 		try {
-			const [supRes, prodRes, unitRes] = await Promise.all([
+			const [supRes, prodRes] = await Promise.all([
 				suppliersApi.list().catch(() => []),
-				productsApi.list(1, 200).catch(() => ({ products: [] })),
-				unitsApi.list().catch(() => [])
+				productsApi.list(1, 200).catch(() => ({ products: [] }))
 			]);
 			suppliers = Array.isArray(supRes) ? supRes : [];
 			products = Array.isArray(prodRes?.products) ? prodRes.products : [];
-			units = Array.isArray(unitRes) ? unitRes : [];
 			resetForm();
 		} finally {
 			loadingCatalog = false;
@@ -93,17 +105,75 @@
 		}))
 	);
 
-	const unitOptions = $derived([
-		{ value: '', label: 'Base unit' },
-		...units.map((u) => ({ value: String(u.ID), label: `${u.Name} (${u.Symbol})` }))
-	]);
+	function formatFactor(v: number): string {
+		if (!Number.isFinite(v)) return '1';
+		return Number(v.toFixed(6)).toString();
+	}
+
+	function getBaseSymbol(product: Product | undefined): string {
+		if (!product) return 'base';
+		const withUnit = product as Product & { BaseUnit?: { Symbol?: string }; BaseUnitSymbol?: string };
+		return withUnit.BaseUnit?.Symbol || withUnit.BaseUnitSymbol || 'base';
+	}
+
+	function getUnitOptionsForProduct(productIdStr: string) {
+		const prod = products.find((p) => String(p.ID) === productIdStr);
+		const baseSym = getBaseSymbol(prod);
+		const list = productUnitsByProduct[Number(productIdStr)] || [];
+		return [
+			{ value: '', label: `Base (${baseSym})` },
+			...list.map((pu) => ({
+				value: String(pu.UnitID),
+				label: `${pu.Unit?.Name ?? pu.Unit?.Symbol ?? `Unit #${pu.UnitID}`} · ${formatFactor(pu.Factor)} ${baseSym}${pu.Derived ? ' (auto)' : ''}`
+			}))
+		];
+	}
+
+	function getLineFactor(item: POItemDraft): { factor: number; symbol: string; baseSym: string } {
+		const prod = products.find((p) => String(p.ID) === item.productId);
+		const baseSym = getBaseSymbol(prod);
+		if (!item.unitId) return { factor: 1, symbol: baseSym, baseSym };
+		const list = productUnitsByProduct[Number(item.productId)] || [];
+		const match = list.find((pu) => String(pu.UnitID) === item.unitId);
+		if (!match) return { factor: 1, symbol: baseSym, baseSym };
+		return {
+			factor: match.Factor > 0 ? match.Factor : 1,
+			symbol: match.Unit?.Symbol || match.Unit?.Name || baseSym,
+			baseSym
+		};
+	}
 
 	function handleProductChange(index: number, nextProductId: string) {
 		const matched = products.find((p) => String(p.ID) === nextProductId);
 		items[index] = {
 			...items[index],
 			productId: nextProductId,
+			unitId: '',
 			unitPrice: matched ? Number(matched.PurchasePrice || 0) : items[index].unitPrice
+		};
+		items = [...items];
+		if (matched) void ensureUnitsForProduct(matched.ID);
+	}
+
+	function handleUnitChange(index: number, nextUnitId: string) {
+		const line = items[index];
+		const prod = products.find((p) => String(p.ID) === line.productId);
+		const baseCost = Number(prod?.PurchasePrice || 0);
+		let nextCost = baseCost;
+		if (nextUnitId) {
+			const list = productUnitsByProduct[Number(line.productId)] || [];
+			const pu = list.find((u) => String(u.UnitID) === nextUnitId);
+			if (pu) {
+				nextCost =
+					pu.PurchasePrice > 0
+						? pu.PurchasePrice
+						: Math.round(baseCost * (pu.Factor > 0 ? pu.Factor : 1) * 100) / 100;
+			}
+		}
+		items[index] = {
+			...line,
+			unitId: nextUnitId,
+			unitPrice: nextCost
 		};
 		items = [...items];
 	}
@@ -119,6 +189,7 @@
 				unitId: ''
 			}
 		];
+		if (fallback) void ensureUnitsForProduct(fallback.ID);
 	}
 
 	function removeLine(index: number) {
@@ -184,7 +255,7 @@
 	size="xl"
 	overline="Procurement · Purchase Order"
 	title="New Purchase Order"
-	subtitle="Select a supplier and build line items for a draft replenishment order."
+	subtitle="Order in coils, cartons, meters, cm, or base stock units — costs & stock convert automatically on receipt."
 	icon={ShoppingBag}
 >
 	{#if loadingCatalog}
@@ -240,6 +311,11 @@
 					{#each items as item, idx (idx)}
 						{@const lineSubtotal =
 							(Number(item.orderedQuantity) || 0) * (Number(item.unitPrice) || 0)}
+						{@const unitInfo = getLineFactor(item)}
+						{@const baseQty =
+							Math.round((Number(item.orderedQuantity) || 0) * unitInfo.factor * 1000000) / 1000000}
+						{@const unitBaseCost =
+							unitInfo.factor > 0 ? (Number(item.unitPrice) || 0) / unitInfo.factor : 0}
 						<div class="space-y-3 rounded-xl border border-border/70 bg-background/45 p-3.5">
 							<div class="flex items-start justify-between gap-2">
 								<div class="min-w-0 flex-1">
@@ -272,7 +348,7 @@
 										id={`po-qty-${idx}`}
 										type="number"
 										inputmode="decimal"
-										min="0.01"
+										min="0.0001"
 										step="any"
 										bind:value={item.orderedQuantity}
 										class="glass-input num-mono h-10 px-2.5 text-sm"
@@ -281,32 +357,44 @@
 								</div>
 								<div>
 									<label class="field-label" for={`po-cost-${idx}`}>
-										Unit Cost ({$settings.currency_symbol})
+										Cost / {unitInfo.symbol} ({$settings.currency_symbol})
 									</label>
 									<Input
 										id={`po-cost-${idx}`}
 										type="number"
 										inputmode="decimal"
 										min="0"
-										step="0.01"
+										step="any"
 										bind:value={item.unitPrice}
 										class="glass-input num-mono h-10 px-2.5 text-sm"
 										required
 									/>
 								</div>
 								<div class="col-span-2 sm:col-span-1">
-									<label class="field-label">Unit</label>
+									<label class="field-label">Purchase Unit</label>
 									<Select
-										bind:value={item.unitId}
-										options={unitOptions}
-										placeholder="Base"
+										value={item.unitId}
+										options={getUnitOptionsForProduct(item.productId)}
+										placeholder="Base unit"
 										style="h-10"
+										onchange={(val) => handleUnitChange(idx, val)}
 									/>
 								</div>
 							</div>
 
-							<div class="flex items-center justify-between border-t border-border/50 pt-2 text-xs">
-								<span class="text-muted-foreground">Line subtotal</span>
+							<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 text-xs">
+								<span class="text-muted-foreground">
+									{#if item.unitId && unitInfo.factor !== 1}
+										<span class="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700">
+											{item.orderedQuantity || 0} {unitInfo.symbol} = {baseQty} {unitInfo.baseSym}
+										</span>
+										<span class="ml-1.5 num-mono text-[11px]">
+											({formatCurrency(unitBaseCost)}/{unitInfo.baseSym})
+										</span>
+									{:else}
+										Line subtotal
+									{/if}
+								</span>
 								<span class="num-mono font-semibold text-foreground">
 									{formatCurrency(lineSubtotal)}
 								</span>

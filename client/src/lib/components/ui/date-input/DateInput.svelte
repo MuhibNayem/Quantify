@@ -62,7 +62,8 @@
 		commit(toIso(d));
 		open = false;
 	}
-	const sizeClass = { sm: 'h-8 text-xs', md: 'h-10 text-sm', lg: 'h-11 text-sm' };
+	// lg matches the shared <Input> default height (h-12).
+	const sizeClass = { sm: 'h-8 text-xs', md: 'h-10 text-sm', lg: 'h-12 text-sm' };
 	const hint = $derived(relativeHint(value));
 </script>
 

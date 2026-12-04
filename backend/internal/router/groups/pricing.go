@@ -20,6 +20,7 @@ func RegisterPricing(rg *gin.RouterGroup, c *app.Container, roleRepo repository.
 
 		pricing.GET("/books/:id/rules", middleware.RequirePermission(roleRepo, "pricing.read"), handler.ListPriceRules)
 		pricing.POST("/books/:id/rules", middleware.RequirePermission(roleRepo, "pricing.write"), handler.CreatePriceRule)
+		pricing.GET("/books/:id/customers", middleware.RequirePermission(roleRepo, "pricing.read"), handler.ListBookCustomers)
 		pricing.PUT("/rules/:id", middleware.RequirePermission(roleRepo, "pricing.write"), handler.UpdatePriceRule)
 		pricing.DELETE("/rules/:id", middleware.RequirePermission(roleRepo, "pricing.write"), handler.DeletePriceRule)
 
@@ -27,6 +28,7 @@ func RegisterPricing(rg *gin.RouterGroup, c *app.Container, roleRepo repository.
 		pricing.POST("/customers/:customerId/books", middleware.RequirePermission(roleRepo, "pricing.write"), handler.AssignCustomerBook)
 		pricing.DELETE("/customer-books/:id", middleware.RequirePermission(roleRepo, "pricing.write"), handler.DeleteCustomerBook)
 
+		pricing.GET("/customer-prices", middleware.RequirePermission(roleRepo, "pricing.read"), handler.ListAllCustomerPrices)
 		pricing.GET("/customers/:customerId/prices", middleware.RequirePermission(roleRepo, "pricing.read"), handler.ListCustomerPrices)
 		pricing.POST("/customers/:customerId/prices", middleware.RequirePermission(roleRepo, "pricing.write"), handler.CreateCustomerPrice)
 		pricing.PUT("/customer-prices/:id", middleware.RequirePermission(roleRepo, "pricing.write"), handler.UpdateCustomerPrice)

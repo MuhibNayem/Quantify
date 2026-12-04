@@ -4,7 +4,7 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import api from '$lib/api';
-	import { productsApi, inventoryApi, barcodeApi, locationsApi } from '$lib/api/resources';
+	import { productsApi, inventoryApi, barcodeApi, locationsApi, unitsApi } from '$lib/api/resources';
 	import { invalidateCache } from '$lib/cache';
 	import { auth } from '$lib/stores/auth';
 	import { cn } from '$lib/utils';
@@ -28,7 +28,7 @@
 		type MovementRow,
 		type OperationTaskId
 	} from './components/types';
-	import type { Batch, Location, Product } from '$lib/types';
+	import type { Batch, Location, Product, ProductUnit } from '$lib/types';
 	import { t } from '$lib/i18n';
 	import {
 		Activity,
@@ -189,12 +189,34 @@
 	let lensLocationId = $state('');
 	let stockLoading = $state(false);
 	let stock = $state<{ currentQuantity: number; batches: Batch[] } | null>(null);
+	let productUnits = $state<ProductUnit[]>([]);
 	let productMovements = $state<MovementRow[]>([]);
 	let sidePanelTab = $state<'batches' | 'history'>('batches');
 
 	const unitSymbol = $derived(
-		(product as (Product & { BaseUnitSymbol?: string }) | null)?.BaseUnitSymbol || 'units'
+		(product as (Product & { BaseUnit?: { Symbol?: string }; BaseUnitSymbol?: string }) | null)
+			?.BaseUnit?.Symbol ||
+			(product as (Product & { BaseUnitSymbol?: string }) | null)?.BaseUnitSymbol ||
+			'units'
 	);
+
+	const productUnitOptions = $derived([
+		{ value: '', label: `Base (${unitSymbol})` },
+		...productUnits.map((pu) => ({
+			value: String(pu.UnitID),
+			label: `${pu.Unit?.Name ?? pu.Unit?.Symbol ?? `Unit #${pu.UnitID}`} · ${Number(pu.Factor.toFixed(6))} ${unitSymbol}`
+		}))
+	]);
+
+	function resolveSelectedUnit(unitIdStr: string): { factor: number; symbol: string } {
+		if (!unitIdStr) return { factor: 1, symbol: unitSymbol };
+		const match = productUnits.find((pu) => String(pu.UnitID) === unitIdStr);
+		if (!match) return { factor: 1, symbol: unitSymbol };
+		return {
+			factor: match.Factor > 0 ? match.Factor : 1,
+			symbol: match.Unit?.Symbol || match.Unit?.Name || unitSymbol
+		};
+	}
 	const onHand = $derived(stock?.currentQuantity ?? 0);
 	const sortedBatches = $derived(
 		[...(stock?.batches ?? [])].sort(
@@ -227,7 +249,7 @@
 		stockLoading = true;
 		try {
 			invalidateCache(`products:stock:${productId}`);
-			const [st, mv] = await Promise.all([
+			const [st, mv, pus] = await Promise.all([
 				productsApi.stock(Number(productId), {
 					locationId: lensLocationId || undefined
 				}),
@@ -237,10 +259,14 @@
 						locationId: lensLocationId ? Number(lensLocationId) : undefined,
 						limit: 20
 					})
-					.catch(() => ({ movements: [], total: 0 }))
+					.catch(() => ({ movements: [], total: 0 })),
+				unitsApi
+					.productUnits(Number(productId), { includeCompatible: true })
+					.catch(() => [] as ProductUnit[])
 			]);
 			stock = st;
 			productMovements = mv.movements || [];
+			productUnits = Array.isArray(pus) ? pus.filter((u) => u.IsActive !== false) : [];
 			if (!silent) toast.success('Stock snapshot refreshed');
 		} catch (error) {
 			stock = null;
@@ -256,6 +282,9 @@
 		product = next;
 		productId = String(next.ID);
 		split.batchId = '';
+		adjust.unitId = '';
+		receive.unitId = '';
+		transfer.unitId = '';
 		void loadProductContext();
 	}
 
@@ -312,6 +341,7 @@
 	const adjust = $state({
 		type: 'STOCK_IN' as 'STOCK_IN' | 'STOCK_OUT',
 		quantity: '',
+		unitId: '',
 		reasonCode: 'MANUAL',
 		notes: ''
 	});
@@ -320,14 +350,20 @@
 		if (!adjustReasons.some((r) => r.value === adjust.reasonCode)) adjust.reasonCode = 'MANUAL';
 	});
 	const adjustQty = $derived(Number(adjust.quantity));
-	const adjustAfter = $derived(adjust.type === 'STOCK_IN' ? onHand + adjustQty : onHand - adjustQty);
+	const adjustUnit = $derived(resolveSelectedUnit(adjust.unitId));
+	const adjustBaseQty = $derived(
+		adjustQty > 0 ? Math.round(adjustQty * adjustUnit.factor * 1000000) / 1000000 : 0
+	);
+	const adjustAfter = $derived(
+		adjust.type === 'STOCK_IN' ? onHand + adjustBaseQty : onHand - adjustBaseQty
+	);
 	const adjustError = $derived(
 		!product
 			? 'Select a product above first'
 			: !(adjustQty > 0)
 				? 'Enter a quantity above zero'
-				: adjust.type === 'STOCK_OUT' && adjustQty > onHand
-					? `Only ${fmtQty(onHand)} ${unitSymbol} on hand`
+				: adjust.type === 'STOCK_OUT' && adjustBaseQty > onHand + 1e-9
+					? `Only ${fmtQty(onHand)} ${unitSymbol} on hand (need ${fmtQty(adjustBaseQty)} ${unitSymbol})`
 					: ''
 	);
 	let adjustBusy = $state(false);
@@ -339,6 +375,7 @@
 			await productsApi.adjustStock(Number(productId), {
 				type: adjust.type,
 				quantity: adjustQty,
+				...(adjust.unitId ? { unitId: Number(adjust.unitId) } : {}),
 				reasonCode: adjust.reasonCode,
 				notes: adjust.notes
 			});
@@ -363,11 +400,16 @@
 		`B-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 	const receive = $state({
 		quantity: '',
+		unitId: '',
 		batchNumber: suggestBatchNumber(),
 		fundingSource: 'adjustment' as 'adjustment' | 'opening_balance',
 		expiryDate: ''
 	});
 	const receiveQty = $derived(Number(receive.quantity));
+	const receiveUnit = $derived(resolveSelectedUnit(receive.unitId));
+	const receiveBaseQty = $derived(
+		receiveQty > 0 ? Math.round(receiveQty * receiveUnit.factor * 1000000) / 1000000 : 0
+	);
 	const receiveError = $derived(
 		!product
 			? 'Select a product above first'
@@ -387,6 +429,7 @@
 		try {
 			await productsApi.createBatch(Number(productId), {
 				quantity: receiveQty,
+				...(receive.unitId ? { unitId: Number(receive.unitId) } : {}),
 				batchNumber: batchNo,
 				fundingSource: receive.fundingSource,
 				...(receive.expiryDate ? { expiryDate: new Date(receive.expiryDate).toISOString() } : {})
@@ -394,7 +437,7 @@
 			invalidateCache('dashboard:');
 			lastReceivedBatch = batchNo;
 			toast.success('Batch received & posted to ledger', {
-				description: `${fmtQty(receiveQty)} ${unitSymbol} added as batch ${batchNo}`
+				description: `${fmtQty(receiveQty)} ${receiveUnit.symbol} (${fmtQty(receiveBaseQty)} ${unitSymbol}) added as batch ${batchNo}`
 			});
 			receive.quantity = '';
 			receive.expiryDate = '';
@@ -408,8 +451,12 @@
 	}
 
 	// ── Stock Transfers ────────────────────────────────────────────────────
-	const transfer = $state({ sourceLocationId: '', destLocationId: '', quantity: '' });
+	const transfer = $state({ sourceLocationId: '', destLocationId: '', quantity: '', unitId: '' });
 	const transferQty = $derived(Number(transfer.quantity));
+	const transferUnit = $derived(resolveSelectedUnit(transfer.unitId));
+	const transferBaseQty = $derived(
+		transferQty > 0 ? Math.round(transferQty * transferUnit.factor * 1000000) / 1000000 : 0
+	);
 	const sourceLocQty = $derived(
 		transfer.sourceLocationId && !lensLocationId
 			? (stockByLocation.get(transfer.sourceLocationId) ?? 0)
@@ -429,8 +476,8 @@
 					? 'Source and destination locations must differ'
 					: !(transferQty > 0)
 						? 'Enter a quantity above zero'
-						: sourceLocQty !== null && transferQty > sourceLocQty
-							? `Only ${fmtQty(sourceLocQty)} ${unitSymbol} available at ${locationName(transfer.sourceLocationId)}`
+						: sourceLocQty !== null && transferBaseQty > sourceLocQty + 1e-9
+							? `Only ${fmtQty(sourceLocQty)} ${unitSymbol} available at ${locationName(transfer.sourceLocationId)} (need ${fmtQty(transferBaseQty)} ${unitSymbol})`
 							: ''
 	);
 	let transferBusy = $state(false);
@@ -450,10 +497,11 @@
 				productId: Number(productId),
 				sourceLocationId: Number(transfer.sourceLocationId),
 				destLocationId: Number(transfer.destLocationId),
-				quantity: transferQty
+				quantity: transferQty,
+				...(transfer.unitId ? { unitId: Number(transfer.unitId) } : {})
 			});
 			toast.success('Stock transfer completed', {
-				description: `${fmtQty(transferQty)} ${unitSymbol} moved ${locationName(transfer.sourceLocationId)} → ${locationName(transfer.destLocationId)}`
+				description: `${fmtQty(transferQty)} ${transferUnit.symbol} (${fmtQty(transferBaseQty)} ${unitSymbol}) moved ${locationName(transfer.sourceLocationId)} → ${locationName(transfer.destLocationId)}`
 			});
 			transfer.quantity = '';
 			await loadProductContext();
@@ -568,7 +616,8 @@
 	id: string,
 	label: string,
 	bind: { get: () => string; set: (v: string) => void },
-	hint?: string
+	hint?: string,
+	displayUnit?: string
 )}
 	<div>
 		<Label for={id} class="field-label">{label}</Label>
@@ -592,7 +641,7 @@
 				value={bind.get()}
 				oninput={(e) => bind.set((e.target as HTMLInputElement).value)}
 			/>
-			<span class="qty-unit">{unitSymbol}</span>
+			<span class="qty-unit">{displayUnit || unitSymbol}</span>
 			<button
 				type="button"
 				class="qty-step"
@@ -912,11 +961,30 @@
 						</fieldset>
 
 						<div class="grid gap-4 sm:grid-cols-2">
-							{@render qtyField('adj-qty', 'Quantity', {
-								get: () => adjust.quantity,
-								set: (v) => (adjust.quantity = v)
-							})}
-							<div>
+							{@render qtyField(
+								'adj-qty',
+								'Quantity',
+								{
+									get: () => adjust.quantity,
+									set: (v) => (adjust.quantity = v)
+								},
+								adjust.unitId && adjustQty > 0
+									? `Converts to ${fmtQty(adjustBaseQty)} ${unitSymbol} in stock`
+									: undefined,
+								adjustUnit.symbol
+							)}
+							{#if productUnits.length > 0}
+								<div>
+									<Label class="field-label">Unit</Label>
+									<Select
+										bind:value={adjust.unitId}
+										options={productUnitOptions}
+										placeholder={`Base (${unitSymbol})`}
+										style="h-11"
+									/>
+								</div>
+							{/if}
+							<div class={productUnits.length > 0 ? 'sm:col-span-2' : ''}>
 								<Label for="adj-notes" class="field-label">
 									Note <span class="font-normal text-muted-foreground">(optional)</span>
 								</Label>
@@ -929,10 +997,10 @@
 							</div>
 						</div>
 
-						{@render impactPreview(onHand, adjustAfter, adjustQty > 0)}
+						{@render impactPreview(onHand, adjustAfter, adjustBaseQty > 0)}
 						{@render submitRow(
 							adjustQty > 0
-								? `${adjust.type === 'STOCK_IN' ? 'Add' : 'Remove'} ${fmtQty(adjustQty)} ${unitSymbol}`
+								? `${adjust.type === 'STOCK_IN' ? 'Add' : 'Remove'} ${fmtQty(adjustQty)} ${adjustUnit.symbol}`
 								: 'Apply Adjustment',
 							adjustError,
 							adjustBusy,
@@ -941,11 +1009,30 @@
 						)}
 					{:else if activeTask === 'receive'}
 						<div class="grid gap-4 sm:grid-cols-2">
-							{@render qtyField('rcv-qty', 'Quantity Received', {
-								get: () => receive.quantity,
-								set: (v) => (receive.quantity = v)
-							})}
-							<div>
+							{@render qtyField(
+								'rcv-qty',
+								'Quantity Received',
+								{
+									get: () => receive.quantity,
+									set: (v) => (receive.quantity = v)
+								},
+								receive.unitId && receiveQty > 0
+									? `Adds ${fmtQty(receiveBaseQty)} ${unitSymbol} to inventory`
+									: undefined,
+								receiveUnit.symbol
+							)}
+							{#if productUnits.length > 0}
+								<div>
+									<Label class="field-label">Receiving Unit</Label>
+									<Select
+										bind:value={receive.unitId}
+										options={productUnitOptions}
+										placeholder={`Base (${unitSymbol})`}
+										style="h-11"
+									/>
+								</div>
+							{/if}
+							<div class={productUnits.length > 0 ? 'sm:col-span-2' : ''}>
 								<Label for="rcv-batch" class="field-label">Batch Number</Label>
 								<div class="flex gap-2">
 									<Input id="rcv-batch" bind:value={receive.batchNumber} class="num-mono h-11 flex-1" />
@@ -1003,9 +1090,9 @@
 							/>
 						</div>
 
-						{@render impactPreview(onHand, onHand + receiveQty, receiveQty > 0)}
+						{@render impactPreview(onHand, onHand + receiveBaseQty, receiveBaseQty > 0)}
 						{@render submitRow(
-							receiveQty > 0 ? `Receive ${fmtQty(receiveQty)} ${unitSymbol}` : 'Receive Batch',
+							receiveQty > 0 ? `Receive ${fmtQty(receiveQty)} ${receiveUnit.symbol}` : 'Receive Batch',
 							receiveError,
 							receiveBusy,
 							submitReceive
@@ -1093,11 +1180,30 @@
 								</div>
 							</div>
 
-							<div class="sm:max-w-sm">
-								{@render qtyField('trf-qty', 'Quantity to Move', {
-									get: () => transfer.quantity,
-									set: (v) => (transfer.quantity = v)
-								})}
+							<div class="grid gap-4 sm:grid-cols-2">
+								{@render qtyField(
+									'trf-qty',
+									'Quantity to Move',
+									{
+										get: () => transfer.quantity,
+										set: (v) => (transfer.quantity = v)
+									},
+									transfer.unitId && transferQty > 0
+										? `Moves ${fmtQty(transferBaseQty)} ${unitSymbol}`
+										: undefined,
+									transferUnit.symbol
+								)}
+								{#if productUnits.length > 0}
+									<div>
+										<Label class="field-label">Transfer Unit</Label>
+										<Select
+											bind:value={transfer.unitId}
+											options={productUnitOptions}
+											placeholder={`Base (${unitSymbol})`}
+											style="h-11"
+										/>
+									</div>
+								{/if}
 							</div>
 
 							{#if !transferError}
@@ -1111,13 +1217,18 @@
 										{locationName(transfer.destLocationId)}
 									</span>
 									<span class="ml-auto num-mono font-semibold text-primary">
-										{fmtQty(transferQty)} {unitSymbol}
+										{fmtQty(transferQty)} {transferUnit.symbol}
+										{#if transfer.unitId && transferUnit.factor !== 1}
+											<span class="text-xs font-normal text-muted-foreground">
+												({fmtQty(transferBaseQty)} {unitSymbol})
+											</span>
+										{/if}
 									</span>
 								</div>
 							{/if}
 
 							{@render submitRow(
-								transferQty > 0 ? `Transfer ${fmtQty(transferQty)} ${unitSymbol}` : 'Create Transfer',
+								transferQty > 0 ? `Transfer ${fmtQty(transferQty)} ${transferUnit.symbol}` : 'Create Transfer',
 								transferError,
 								transferBusy,
 								submitTransfer

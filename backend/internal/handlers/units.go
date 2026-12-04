@@ -11,6 +11,7 @@ import (
 
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/repository"
+	"inventory/backend/internal/services"
 )
 
 // UnitsHandler exposes the unit-of-measure catalog and per-product selling units.
@@ -278,14 +279,34 @@ func (h *UnitsHandler) DeleteUnit(c *gin.Context) {
 }
 
 // ListProductUnits returns the selling units configured for a product.
+// When ?includeCompatible=true is set, auto-convertible physical units in the
+// product's base dimension (e.g. mm, cm, ft for a meter wire) are appended.
 func (h *UnitsHandler) ListProductUnits(c *gin.Context) {
 	productID, err := strconv.ParseUint(c.Param("productId"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid product id"})
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(c.Query("includeCompatible")), "true") || c.Query("includeCompatible") == "1" {
+		var product domain.Product
+		if err := h.DB.First(&product, productID).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		pus, err := services.ListCompatibleProductUnits(h.DB, product)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, pus)
+		return
+	}
 	var pus []domain.ProductUnit
-	if err := h.DB.Preload("Unit.Dimension").Where("product_id = ?", productID).Find(&pus).Error; err != nil {
+	if err := h.DB.Preload("Unit.Dimension").Where("product_id = ?", productID).Order("factor DESC, id ASC").Find(&pus).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

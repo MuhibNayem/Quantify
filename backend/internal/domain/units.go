@@ -63,4 +63,5 @@ type ProductUnit struct {
 	PurchasePrice float64 `gorm:"default:0" json:"PurchasePrice"`   // purchase price per this unit (0 → derive)
 	Barcode       string  `gorm:"index" json:"Barcode"`             // unit-specific barcode (a coil ≠ a foot)
 	IsActive      bool    `gorm:"default:true" json:"IsActive"`
+	Derived       bool    `gorm:"-" json:"Derived,omitempty"` // true for auto-converted same-dimension physical units
 }

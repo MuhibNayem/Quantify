@@ -14,8 +14,12 @@ type Order struct {
 	UserID      uint   `gorm:"index"` // Staff ID (logged in user)
 	// IdempotencyKey deduplicates offline checkout replays. The SQL migration
 	// owns the unique index; tests and dev AutoMigrate treat it as a normal column.
-	IdempotencyKey  *string `gorm:"index" json:"IdempotencyKey,omitempty"`
-	IdempotencyHash string  `gorm:"type:text" json:"-"`
+	IdempotencyKey      *string `gorm:"index" json:"IdempotencyKey,omitempty"`
+	IdempotencyHash     string  `gorm:"type:text" json:"-"`
+	OfflineTerminalID   string  `gorm:"size:64;index;default:''" json:"OfflineTerminalID,omitempty"`
+	OfflineOrderRef     string  `gorm:"size:80;index;default:''" json:"OfflineOrderRef,omitempty"`
+	StockOversold       bool    `gorm:"default:false;index" json:"StockOversold"`
+	ReconciliationNotes string  `gorm:"type:text;default:''" json:"ReconciliationNotes,omitempty"`
 	User            User
 	CustomerID      *uint     `gorm:"index"` // Customer ID (nullable)
 	Customer        *User     `gorm:"foreignKey:CustomerID"`
