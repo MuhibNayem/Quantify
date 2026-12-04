@@ -7,6 +7,7 @@
 	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
 	import ProductSelector from '$lib/components/ui/product-selector.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import api from '$lib/api';
 	import { crmApi, productsApi } from '$lib/api/resources';
 	import type { Product, UserSummary } from '$lib/types';
@@ -385,44 +386,61 @@
 					onAction={openRuleDrawer}
 				/>
 			{:else}
-				<div class="overflow-x-auto">
-					<table class="ledger-table">
-						<thead>
-							<tr>
-								<th>Product / Target</th>
-								<th class="text-right">Min Qty</th>
-								<th class="text-right">Max Qty</th>
-								<th class="text-right">Contract Price</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each rules as tier (tier.ID)}
-								{@const prod = tier.ProductID ? productMap.get(tier.ProductID) : undefined}
-								<tr>
-									<td>
-										{#if prod}
-											<div class="font-medium text-foreground">{prod.Name}</div>
-											<div class="num-mono text-xs text-muted-foreground">{prod.SKU}</div>
-										{:else}
-											<span class="num-mono text-sm">
-												{tier.ProductID
-													? `Product #${tier.ProductID}`
-													: tier.CategoryID
-														? `Category #${tier.CategoryID}`
-														: `Sub-Category #${tier.SubCategoryID}`}
-											</span>
-										{/if}
-									</td>
-									<td class="col-num">{tier.MinQuantity}</td>
-									<td class="col-num">{tier.MaxQuantity ?? '∞'}</td>
-									<td class="col-num font-semibold text-primary">
-										{formatCurrency(Number(tier.Price) || 0)}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				<DataGrid
+					caption="Price Book Rules"
+					rows={rules}
+					columns={[
+						{
+							key: 'target',
+							label: 'Product / Target',
+							type: 'text',
+							hideable: false,
+							accessor: (tier: any) => {
+								const p = tier.ProductID ? productMap.get(tier.ProductID) : undefined;
+								if (p) return `${p.Name} ${p.SKU}`;
+								return tier.ProductID
+									? `Product #${tier.ProductID}`
+									: tier.CategoryID
+										? `Category #${tier.CategoryID}`
+										: `Sub-Category #${tier.SubCategoryID}`;
+							}
+						},
+						{ key: 'minQty', label: 'Min Qty', type: 'number', filterType: 'number', accessor: (t: any) => t.MinQuantity },
+						{ key: 'maxQty', label: 'Max Qty', type: 'number', filterType: 'number', accessor: (t: any) => t.MaxQuantity ?? Number.POSITIVE_INFINITY },
+						{ key: 'price', label: 'Contract Price', type: 'currency', filterType: 'number', accessor: (t: any) => Number(t.Price) || 0 }
+					]}
+					getRowKey={(tier: any) => tier.ID}
+					pageSize={10}
+					searchPlaceholder="Search product or SKU…"
+					exportFilename="price-book-rules"
+					itemLabel="rules"
+				>
+					{#snippet cell({ row: tier, column })}
+						{@const prod = tier.ProductID ? productMap.get(tier.ProductID) : undefined}
+						{#if column.key === 'target'}
+							{#if prod}
+								<div class="font-medium text-foreground">{prod.Name}</div>
+								<div class="num-mono text-xs text-muted-foreground">{prod.SKU}</div>
+							{:else}
+								<span class="num-mono text-sm">
+									{tier.ProductID
+										? `Product #${tier.ProductID}`
+										: tier.CategoryID
+											? `Category #${tier.CategoryID}`
+											: `Sub-Category #${tier.SubCategoryID}`}
+								</span>
+							{/if}
+						{:else if column.key === 'minQty'}
+							<span>{tier.MinQuantity}</span>
+						{:else if column.key === 'maxQty'}
+							<span>{tier.MaxQuantity ?? '∞'}</span>
+						{:else if column.key === 'price'}
+							<span class="font-semibold text-primary">
+								{formatCurrency(Number(tier.Price) || 0)}
+							</span>
+						{/if}
+					{/snippet}
+				</DataGrid>
 			{/if}
 		</section>
 	</div>

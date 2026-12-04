@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateInput } from '$lib/components/ui/date-input';
 	import { onMount } from 'svelte';
 	import { financeApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
@@ -11,6 +12,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { toast } from 'svelte-sonner';
 	import { Plus, Receipt, Ban, Loader2 } from 'lucide-svelte';
@@ -67,6 +69,46 @@
 		{ value: '', label: 'Auto-map from category' },
 		...expenseAccounts.map((acc) => ({ value: String(acc.ID), label: `${acc.Code} · ${acc.Name}` }))
 	]);
+
+	const expenseColumns: DataGridColumn<Expense>[] = [
+		{ key: 'date', label: 'Date', type: 'date', accessor: (e) => e.Date },
+		{ key: 'reference', label: 'Ref', type: 'text', accessor: (e) => e.Reference },
+		{
+			key: 'category',
+			label: 'Category / Account',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: categories,
+			accessor: (e) => e.Category
+		},
+		{ key: 'vendor', label: 'Vendor', type: 'text', accessor: (e) => e.VendorName || '—' },
+		{
+			key: 'method',
+			label: 'Method',
+			type: 'text',
+			filterType: 'select',
+			accessor: (e) => (e.PaymentMethod || '').toUpperCase()
+		},
+		{
+			key: 'amount',
+			label: 'Amount',
+			type: 'currency',
+			filterType: 'number',
+			accessor: (e) => parseFloat(e.Amount) || 0
+		},
+		{
+			key: 'status',
+			label: 'Status',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: [
+				{ label: 'POSTED', value: 'POSTED' },
+				{ label: 'VOIDED', value: 'VOIDED' }
+			],
+			accessor: (e) => e.Status
+		},
+		{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+	];
 
 	function errMsg(err: unknown, fallback: string): string {
 		const e = err as { response?: { data?: { error?: string; message?: string } } };
@@ -161,44 +203,100 @@
 	});
 </script>
 
-<div class="space-y-6">
-	<section class="panel overflow-hidden">
-		<div class="panel-header flex flex-wrap items-center justify-between gap-3">
-			<div>
-				<p class="overline">Expense Ledger</p>
-				<h2 class="section-title">Recorded Shop Expenses</h2>
+<div class="space-y-4">
+	<div class="flex flex-wrap items-center justify-between gap-3 px-1">
+		<div>
+			<p class="overline">Expense Ledger</p>
+			<h2 class="section-title">Recorded Shop Expenses</h2>
+		</div>
+	</div>
+
+	<DataGrid
+		caption="Recorded Shop Expenses"
+		rows={expenses}
+		columns={expenseColumns}
+		getRowKey={(e) => e.ID}
+		{loading}
+		defaultSort={{ key: 'date', direction: 'descending' }}
+		searchPlaceholder="Search ref, vendor, category, notes…"
+		exportFilename="shop-expenses"
+		itemLabel="expenses"
+		onRefresh={() => void loadExpenses()}
+	>
+		{#snippet toolbarLeft()}
+			<div class="w-44">
+				<Select
+					bind:value={categoryFilter}
+					options={categoryFilterOptions}
+					placeholder="All Categories"
+					style="h-8.5 text-xs"
+					onchange={() => void loadExpenses()}
+				/>
 			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<div class="w-44">
-					<Select
-						bind:value={categoryFilter}
-						options={categoryFilterOptions}
-						placeholder="All Categories"
-						style="h-9 text-xs"
-						onchange={() => void loadExpenses()}
-					/>
-				</div>
-				<div class="w-36">
-					<Select
-						bind:value={statusFilter}
-						options={statusFilterOptions}
-						placeholder="All Statuses"
-						style="h-9 text-xs"
-						onchange={() => void loadExpenses()}
-					/>
-				</div>
-				{#if auth.hasPermission('expenses.write')}
-					<Button class="btn-soothe h-9 gap-1.5 px-3.5 text-xs font-semibold" onclick={openExpenseDrawer}>
-						<Plus class="h-3.5 w-3.5" />
-						Record Expense
+			<div class="w-36">
+				<Select
+					bind:value={statusFilter}
+					options={statusFilterOptions}
+					placeholder="All Statuses"
+					style="h-8.5 text-xs"
+					onchange={() => void loadExpenses()}
+				/>
+			</div>
+		{/snippet}
+
+		{#snippet toolbarRight()}
+			{#if auth.hasPermission('expenses.write')}
+				<Button
+					class="btn-soothe h-8.5 gap-1.5 px-3 text-xs font-semibold"
+					onclick={openExpenseDrawer}
+				>
+					<Plus class="h-3.5 w-3.5" />
+					Record Expense
+				</Button>
+			{/if}
+		{/snippet}
+
+		{#snippet cell({ row: exp, column })}
+			{#if column.key === 'date'}
+				<span class="num-mono text-xs">{formatDate(exp.Date)}</span>
+			{:else if column.key === 'reference'}
+				<span class="num-mono text-xs text-muted-foreground">{exp.Reference}</span>
+			{:else if column.key === 'category'}
+				<div class="font-medium capitalize">{exp.Category}</div>
+				{#if exp.Account}
+					<div class="text-xs text-muted-foreground">
+						{exp.Account.Code} · {exp.Account.Name}
+					</div>
+				{/if}
+			{:else if column.key === 'vendor'}
+				<span>{exp.VendorName || '—'}</span>
+			{:else if column.key === 'method'}
+				<span class="text-xs uppercase">{exp.PaymentMethod}</span>
+			{:else if column.key === 'amount'}
+				<span class="font-semibold">{formatCurrency(parseFloat(exp.Amount) || 0)}</span>
+			{:else if column.key === 'status'}
+				<span class={exp.Status === 'POSTED' ? 'badge-success' : 'badge-neutral'}>
+					{exp.Status}
+				</span>
+			{:else if column.key === 'actions'}
+				{#if exp.Status === 'POSTED' && auth.hasPermission('expenses.write')}
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => {
+							voidTarget = exp;
+							voidReason = '';
+						}}
+						class="h-7 gap-1 text-xs text-danger"
+					>
+						<Ban class="h-3 w-3" />
+						Void
 					</Button>
 				{/if}
-			</div>
-		</div>
+			{/if}
+		{/snippet}
 
-		{#if loading}
-			<div class="p-6 text-sm text-muted-foreground">Loading expenses...</div>
-		{:else if expenses.length === 0}
+		{#snippet empty()}
 			<EmptyState
 				icon={Receipt}
 				title="No expenses recorded"
@@ -206,65 +304,8 @@
 				actionLabel={auth.hasPermission('expenses.write') ? 'Record Expense' : ''}
 				onAction={openExpenseDrawer}
 			/>
-		{:else}
-			<div class="overflow-x-auto">
-				<table class="ledger-table min-w-[52rem]">
-					<thead>
-						<tr>
-							<th>Date</th>
-							<th>Ref</th>
-							<th>Category / Account</th>
-							<th>Vendor</th>
-							<th>Method</th>
-							<th class="text-right">Amount</th>
-							<th>Status</th>
-							<th class="text-right">Action</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each expenses as exp (exp.ID)}
-							<tr>
-								<td class="num-mono text-xs">{formatDate(exp.Date)}</td>
-								<td class="num-mono text-xs text-muted-foreground">{exp.Reference}</td>
-								<td>
-									<div class="font-medium capitalize">{exp.Category}</div>
-									{#if exp.Account}
-										<div class="text-xs text-muted-foreground">
-											{exp.Account.Code} · {exp.Account.Name}
-										</div>
-									{/if}
-								</td>
-								<td>{exp.VendorName || '—'}</td>
-								<td class="text-xs uppercase">{exp.PaymentMethod}</td>
-								<td class="col-num font-semibold">{formatCurrency(parseFloat(exp.Amount) || 0)}</td>
-								<td>
-									<span class={exp.Status === 'POSTED' ? 'badge-success' : 'badge-neutral'}>
-										{exp.Status}
-									</span>
-								</td>
-								<td class="text-right">
-									{#if exp.Status === 'POSTED' && auth.hasPermission('expenses.write')}
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={() => {
-												voidTarget = exp;
-												voidReason = '';
-											}}
-											class="h-8 gap-1 text-xs text-danger"
-										>
-											<Ban class="h-3 w-3" />
-											Void
-										</Button>
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{/if}
-	</section>
+		{/snippet}
+	</DataGrid>
 </div>
 
 <FormDrawer
@@ -349,12 +390,7 @@
 				</div>
 				<div>
 					<label for="exp-date" class="field-label">Date (Optional)</label>
-					<Input
-						id="exp-date"
-						type="date"
-						bind:value={formDate}
-						class="glass-input num-mono h-10"
-					/>
+					<DateInput id="exp-date" bind:value={formDate} placeholder="Today" />
 				</div>
 			</div>
 

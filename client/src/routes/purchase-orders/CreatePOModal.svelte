@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateInput } from '$lib/components/ui/date-input';
 	import { replenishmentApi, suppliersApi, productsApi, unitsApi } from '$lib/api/resources';
 	import type { Supplier, Product, PurchaseOrder, Unit } from '$lib/types';
 	import { formatCurrency } from '$lib/utils';
@@ -211,21 +212,16 @@
 						<label for="po-order-date" class="field-label">
 							Order Date <span class="text-danger" aria-hidden="true">*</span>
 						</label>
-						<Input
-							id="po-order-date"
-							type="date"
-							bind:value={orderDate}
-							class="glass-input num-mono h-10"
-							required
-						/>
+						<DateInput id="po-order-date" bind:value={orderDate} clearable={false} />
 					</div>
 					<div>
 						<label for="po-expected-date" class="field-label">Expected Delivery</label>
-						<Input
+						<DateInput
 							id="po-expected-date"
-							type="date"
 							bind:value={expectedDeliveryDate}
-							class="glass-input num-mono h-10"
+							min={orderDate}
+							placeholder="Not set"
+							presets={[{ label: '+3 days', days: 3 }, { label: '+1 week', days: 7 }, { label: '+2 weeks', days: 14 }]}
 						/>
 					</div>
 				</div>

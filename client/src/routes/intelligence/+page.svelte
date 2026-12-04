@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateRangeInput } from '$lib/components/ui/date-input';
 	import { t } from '$lib/i18n';
 	import { formatCurrency } from '$lib/utils';
 	import { settings } from '$lib/stores/settings';
@@ -8,6 +9,7 @@
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import HelpTip from '$lib/components/ui/help-tip.svelte';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import { replenishmentApi, reportsApi } from '$lib/api/resources';
 	import type { ReorderSuggestion } from '$lib/types';
 	import { BarChart3 } from 'lucide-svelte';
@@ -362,10 +364,12 @@
 			</div>
 		</div>
 		<div class="panel-body space-y-4">
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-				<Input type="date" bind:value={reportRange.startDate} class="{inputClass} num-mono" />
-				<Input type="date" bind:value={reportRange.endDate} class="{inputClass} num-mono" />
-			</div>
+			<DateRangeInput
+				bind:from={reportRange.startDate}
+				bind:to={reportRange.endDate}
+				ariaLabel="Report period"
+				class="w-full"
+			/>
 
 			<!-- Responsive 3-button group -->
 			<div class="flex flex-col gap-3 sm:flex-row">
@@ -481,68 +485,78 @@
 				{$t('intelligence.reorder_suggestions.refresh_btn')}
 			</Button>
 		</div>
-		<div class="overflow-x-auto">
-			<table class="ledger-table">
-				<thead>
-					<tr>
-						<th>{$t('intelligence.reorder_suggestions.table.product')}</th>
-						<th>{$t('intelligence.reorder_suggestions.table.supplier')}</th>
-						<th class="text-right">
-							<span class="inline-flex items-center gap-1">
-								{$t('intelligence.reorder_suggestions.table.suggested_qty')}
-								<HelpTip
-									text="Recommended reorder quantity based on recent sales velocity and lead time."
-								/>
-							</span>
-						</th>
-						<th>{$t('intelligence.reorder_suggestions.table.status')}</th>
-						<th class="text-right">{$t('intelligence.reorder_suggestions.table.actions')}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#if suggestionsLoading}
-						{#each Array(4) as _, i}
-							<tr>
-								<td colspan={5} class="p-3"><Skeleton class="h-6 w-full bg-muted" /></td>
-							</tr>
-						{/each}
-					{:else if suggestions.length === 0}
-						<tr>
-							<td colspan={5} class="py-6 text-center text-sm text-muted-foreground"
-								>{$t('intelligence.reorder_suggestions.table.empty')}</td
-							>
-						</tr>
-					{:else}
-						{#each suggestions as suggestion}
-							<tr>
-								<td class="text-sm font-medium text-foreground"
-									>{suggestion.Product?.Name ?? `Product ${suggestion.ProductID}`}</td
-								>
-								<td class="text-sm text-muted-foreground"
-									>{suggestion.Supplier?.Name ?? String(suggestion.SupplierID)}</td
-								>
-								<td class="col-num">{suggestion.SuggestedOrderQuantity}</td>
-								<td>
-									<span class="badge-warning capitalize">
-										{suggestion.Status}
-									</span>
-								</td>
-								<td class="text-right">
-									<!-- Responsive action: single button stays compact -->
-									<Button
-										variant="outline"
-										class="{btnSecondary} h-8 gap-1.5 px-2.5 text-xs font-semibold"
-										onclick={() => createPO(suggestion.ID)}
-									>
-										{$t('intelligence.reorder_suggestions.table.create_po')}
-									</Button>
-								</td>
-							</tr>
-						{/each}
-					{/if}
-				</tbody>
-			</table>
-		</div>
+		<DataGrid
+			caption="Reorder Suggestions"
+			rows={suggestions}
+			columns={[
+				{
+					key: 'product',
+					label: $t('intelligence.reorder_suggestions.table.product'),
+					type: 'text',
+					hideable: false,
+					accessor: (s: ReorderSuggestion) => s.Product?.Name ?? `Product ${s.ProductID}`
+				},
+				{
+					key: 'supplier',
+					label: $t('intelligence.reorder_suggestions.table.supplier'),
+					type: 'text',
+					accessor: (s: ReorderSuggestion) => s.Supplier?.Name ?? String(s.SupplierID)
+				},
+				{
+					key: 'suggestedQty',
+					label: $t('intelligence.reorder_suggestions.table.suggested_qty'),
+					type: 'number',
+					filterType: 'number',
+					accessor: (s: ReorderSuggestion) => s.SuggestedOrderQuantity
+				},
+				{
+					key: 'status',
+					label: $t('intelligence.reorder_suggestions.table.status'),
+					type: 'text',
+					filterType: 'select',
+					accessor: (s: ReorderSuggestion) => s.Status
+				},
+				{
+					key: 'actions',
+					label: $t('intelligence.reorder_suggestions.table.actions'),
+					align: 'right',
+					sortable: false,
+					filterable: false,
+					hideable: false
+				}
+			]}
+			getRowKey={(s: ReorderSuggestion) => s.ID}
+			loading={suggestionsLoading}
+			pageSize={10}
+			searchPlaceholder="Search product or supplier…"
+			exportFilename="reorder-suggestions"
+			itemLabel="suggestions"
+			emptyTitle={$t('intelligence.reorder_suggestions.table.empty')}
+		>
+			{#snippet cell({ row: suggestion, column })}
+				{#if column.key === 'product'}
+					<span class="text-sm font-medium text-foreground">
+						{suggestion.Product?.Name ?? `Product ${suggestion.ProductID}`}
+					</span>
+				{:else if column.key === 'supplier'}
+					<span class="text-sm text-muted-foreground">
+						{suggestion.Supplier?.Name ?? String(suggestion.SupplierID)}
+					</span>
+				{:else if column.key === 'suggestedQty'}
+					<span>{suggestion.SuggestedOrderQuantity}</span>
+				{:else if column.key === 'status'}
+					<span class="badge-warning capitalize">{suggestion.Status}</span>
+				{:else if column.key === 'actions'}
+					<Button
+						variant="outline"
+						class="{btnSecondary} h-8 gap-1.5 px-2.5 text-xs font-semibold"
+						onclick={() => createPO(suggestion.ID)}
+					>
+						{$t('intelligence.reorder_suggestions.table.create_po')}
+					</Button>
+				{/if}
+			{/snippet}
+		</DataGrid>
 	</div>
 
 	<!-- Reports payloads -->

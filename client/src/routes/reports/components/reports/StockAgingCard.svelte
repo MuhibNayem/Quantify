@@ -3,16 +3,48 @@
 	import { Package, HelpCircle } from 'lucide-svelte';
 	import { formatCurrency } from '$lib/utils';
 	import { t } from '$lib/i18n';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 
 	type Props = {
 		stockAgingFlat: any[];
 	};
 
 	let { stockAgingFlat }: Props = $props();
+
+	const columns = $derived<DataGridColumn<any>[]>([
+		{
+			key: 'product',
+			label: $t('reports.stock_aging.headers.product'),
+			type: 'text',
+			hideable: false,
+			accessor: (item) => `${item.ProductName} ${item.SKU ?? ''}`
+		},
+		{
+			key: 'age',
+			label: $t('reports.stock_aging.headers.age'),
+			type: 'number',
+			filterType: 'number',
+			accessor: (item) => item.AgeDays
+		},
+		{
+			key: 'quantity',
+			label: $t('reports.stock_aging.headers.quantity'),
+			type: 'number',
+			filterType: 'number',
+			accessor: (item) => item.Quantity
+		},
+		{
+			key: 'value',
+			label: $t('reports.stock_aging.headers.value'),
+			type: 'currency',
+			filterType: 'number',
+			accessor: (item) => item.Value
+		}
+	]);
 </script>
 
-<div class="panel col-span-2 overflow-hidden">
-	<div class="panel-header">
+<div class="col-span-2 space-y-2">
+	<div class="flex items-center justify-between px-1">
 		<div class="flex items-start gap-3">
 			<span
 				class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[calc(var(--radius)_-_4px)] border border-border bg-warning/10 text-warning"
@@ -43,37 +75,30 @@
 		<span class="badge-neutral num-mono">{stockAgingFlat.length}</span>
 	</div>
 
-	<div class="custom-scrollbar max-h-[480px] overflow-y-auto">
-		<table class="ledger-table">
-			<thead>
-				<tr>
-					<th>{$t('reports.stock_aging.headers.product')}</th>
-					<th class="text-right">{$t('reports.stock_aging.headers.age')}</th>
-					<th class="text-right">{$t('reports.stock_aging.headers.quantity')}</th>
-					<th class="text-right">{$t('reports.stock_aging.headers.value')}</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each stockAgingFlat as item}
-					<tr>
-						<td>
-							<div class="text-sm font-medium text-foreground">
-								{item.ProductName}
-							</div>
-							<div class="badge-neutral num-mono mt-1">
-								{item.SKU}
-							</div>
-						</td>
-						<td class="text-right">
-							<span class="badge-warning num-mono">
-								{item.AgeDays}{$t('reports.stock_aging.days_suffix')}
-							</span>
-						</td>
-						<td class="col-num">{item.Quantity}</td>
-						<td class="col-num">{formatCurrency(item.Value)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
+	<DataGrid
+		caption="Stock Aging Report"
+		rows={stockAgingFlat}
+		{columns}
+		getRowKey={(item, i) => `${item.SKU ?? item.ProductName}-${i}`}
+		defaultSort={{ key: 'age', direction: 'descending' }}
+		pageSize={10}
+		searchPlaceholder="Search product or SKU…"
+		exportFilename="stock-aging"
+		itemLabel="items"
+	>
+		{#snippet cell({ row: item, column })}
+			{#if column.key === 'product'}
+				<div class="text-sm font-medium text-foreground">{item.ProductName}</div>
+				<div class="badge-neutral num-mono mt-1">{item.SKU}</div>
+			{:else if column.key === 'age'}
+				<span class="badge-warning num-mono">
+					{item.AgeDays}{$t('reports.stock_aging.days_suffix')}
+				</span>
+			{:else if column.key === 'quantity'}
+				<span>{item.Quantity}</span>
+			{:else if column.key === 'value'}
+				<span>{formatCurrency(item.Value)}</span>
+			{/if}
+		{/snippet}
+	</DataGrid>
 </div>

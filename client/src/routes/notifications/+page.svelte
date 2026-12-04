@@ -16,6 +16,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
 	import TimeAgo from '$lib/components/ui/time-ago.svelte';
+	import { Pagination } from '$lib/components/ui/data-grid';
 	import {
 		AlertTriangle,
 		ArrowUpRight,
@@ -767,63 +768,24 @@
 			</div>
 		{/if}
 
-		<!-- Pagination Footer -->
+		<!-- Modern Enterprise Pagination Footer -->
 		{#if total > 0}
-			<div
-				class="flex flex-col gap-3 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6"
-			>
-				<p class="num">
-					Showing <span class="font-semibold text-foreground">{rangeStart}–{rangeEnd}</span> of
-					<span class="font-semibold text-foreground">{total}</span> notifications
-				</p>
-
-				<div class="flex flex-wrap items-center gap-3">
-					<div class="w-36">
-						<Select
-							value={String(pageSize)}
-							options={pageSizeOptions}
-							style="h-9 text-xs"
-							onchange={(val) => {
-								pageSize = Number(val) || 20;
-								currentPage = 1;
-								loadInbox({ silent: true });
-							}}
-						/>
-					</div>
-
-					<div class="flex items-center gap-1.5">
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-9 px-2.5"
-							disabled={currentPage <= 1 || loading}
-							onclick={() => {
-								currentPage = Math.max(1, currentPage - 1);
-								loadInbox({ silent: true });
-							}}
-							aria-label="Previous page"
-						>
-							<ChevronLeft class="h-4 w-4" />
-						</Button>
-						<span class="num px-2 font-medium text-foreground">
-							Page {currentPage} of {totalPages}
-						</span>
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-9 px-2.5"
-							disabled={currentPage >= totalPages || loading}
-							onclick={() => {
-								currentPage = Math.min(totalPages, currentPage + 1);
-								loadInbox({ silent: true });
-							}}
-							aria-label="Next page"
-						>
-							<ChevronRight class="h-4 w-4" />
-						</Button>
-					</div>
-				</div>
-			</div>
+			<Pagination
+				page={currentPage}
+				{pageSize}
+				totalItems={total}
+				{loading}
+				itemLabel="notifications"
+				onPageChange={(p) => {
+					currentPage = p;
+					loadInbox({ silent: true });
+				}}
+				onPageSizeChange={(size) => {
+					pageSize = size;
+					currentPage = 1;
+					loadInbox({ silent: true });
+				}}
+			/>
 		{/if}
 	</section>
 </div>

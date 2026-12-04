@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack, type ComponentProps } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import { resolve } from '$app/paths';
 	import { financeApi, crmApi, purchaseOrdersApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
@@ -12,6 +13,9 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
 	import GlassTabs from '$lib/components/ui/glass-tabs.svelte';
+	import WorkspaceHeader from '$lib/components/layout/WorkspaceHeader.svelte';
+	import { DateInput, DateRangeInput } from '$lib/components/ui/date-input';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { toast } from 'svelte-sonner';
 	import { fly } from 'svelte/transition';
@@ -78,7 +82,46 @@
 		{ value: 'bank', label: 'Bank', icon: Landmark }
 	];
 
-	let activeTab = $state('statements');
+	// Finance sections live in the sidebar sub-menu as /finance?view=…
+	const FINANCE_VIEWS = {
+		statements: {
+			label: 'Financial Statements',
+			description: 'Income statement, balance sheet and trial balance for any period.'
+		},
+		journals: {
+			label: 'Journal Entries',
+			description: 'Every posting in the double-entry ledger, with manual entries and reversals.'
+		},
+		receivables: {
+			label: 'Receivables',
+			description: 'Customer credit sales, ageing and collections.'
+		},
+		payables: {
+			label: 'Payables',
+			description: 'Supplier bills from purchase orders, ageing and payments.'
+		},
+		expenses: {
+			label: 'Expenses',
+			description: 'Shop operating expenses posted to their expense accounts.'
+		},
+		periods: {
+			label: 'Accounting Periods',
+			description: 'Open and close periods so posted books stay locked.'
+		},
+		setup: {
+			label: 'Accounting Setup',
+			description: 'Chart of accounts, tax classes and opening balances.'
+		}
+	} as const;
+	type FinanceView = keyof typeof FINANCE_VIEWS;
+	const activeTab = $derived.by<FinanceView>(() => {
+		const v = $page.url.searchParams.get('view') as FinanceView | null;
+		return v && v in FINANCE_VIEWS ? v : 'statements';
+	});
+	const viewMeta = $derived(FINANCE_VIEWS[activeTab]);
+	function setView(view: FinanceView) {
+		void goto(`/finance?view=${view}`, { keepFocus: true, noScroll: true });
+	}
 
 	// Always-on executive financial position (all-time un-filtered GL snapshot + open PO pipeline)
 	let summaryLoading = $state(true);
@@ -884,18 +927,14 @@
 
 <div class="w-full py-2">
 	<div class="mx-auto max-w-7xl space-y-6">
-		<header class="page-header" data-animate="fade-up">
-			<div class="min-w-0">
-				<p class="flex items-center gap-2 overline">
-					<span class="inline-flex rounded-md bg-primary/10 p-1 text-primary">
-						<Landmark class="h-3.5 w-3.5" />
-					</span>
-					Control · Double-Entry Ledger
-				</p>
-				<h1 class="page-title mt-2">Finance</h1>
-				<p class="page-sub">Live financial position, P&L statements, receivables & payables</p>
-			</div>
-			<div class="flex flex-wrap items-center gap-2">
+		<WorkspaceHeader
+			workspace="Finance"
+			workspaceHref="/finance"
+			section={viewMeta.label}
+			description={viewMeta.description}
+			icon={Landmark}
+		>
+			{#snippet actions()}
 				<Button
 					variant="outline"
 					size="sm"
@@ -914,14 +953,8 @@
 						<Plus class="h-4 w-4" />
 						Record Supplier Payment
 					</Button>
-				{:else if activeTab === 'journals' && auth.hasPermission('finance.manage')}
-					<Button
-						onclick={() => void openJournalModal()}
-						class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold"
-					>
-						<Plus class="h-4 w-4" />
-						New Journal Entry
-					</Button>
+				{:else if activeTab === 'journals'}
+					<!-- The journal panel has its own New Journal Entry action. -->
 				{:else}
 					<Button
 						onclick={() => openPayment()}
@@ -931,10 +964,11 @@
 						Record Payment
 					</Button>
 				{/if}
-			</div>
-		</header>
+			{/snippet}
+		</WorkspaceHeader>
 
-		<!-- Executive Financial Position Strip (replaces AI-generated card grids) -->
+		<!-- Executive Financial Position Strip: shown on the statements overview -->
+		{#if activeTab === 'statements'}
 		<section class="panel overflow-hidden" aria-label="Financial Position Summary" data-animate="fade-up">
 			{#if summaryLoading && !summaryIncome}
 				<div class="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
@@ -951,7 +985,7 @@
 					<button
 						type="button"
 						onclick={() => {
-							activeTab = 'statements';
+							setView('statements');
 							stmtTab = 'balance';
 						}}
 						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
@@ -968,7 +1002,7 @@
 					<button
 						type="button"
 						onclick={() => {
-							activeTab = 'statements';
+							setView('statements');
 							stmtTab = 'income';
 						}}
 						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
@@ -989,7 +1023,7 @@
 					<button
 						type="button"
 						onclick={() => {
-							activeTab = 'statements';
+							setView('statements');
 							stmtTab = 'income';
 						}}
 						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
@@ -1005,7 +1039,7 @@
 
 					<button
 						type="button"
-						onclick={() => (activeTab = 'receivables')}
+						onclick={() => setView('receivables')}
 						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
 					>
 						<p class="overline">Receivables (AR)</p>
@@ -1019,7 +1053,7 @@
 
 					<button
 						type="button"
-						onclick={() => (activeTab = 'payables')}
+						onclick={() => setView('payables')}
 						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
 					>
 						<p class="overline">Payables (AP)</p>
@@ -1040,19 +1074,7 @@
 			{/if}
 		</section>
 
-		<GlassTabs
-			bind:value={activeTab}
-			tabs={[
-				{ value: 'statements', label: 'Financial Statements' },
-				{ value: 'journals', label: 'Journal Entries' },
-				{ value: 'receivables', label: 'Receivables' },
-				{ value: 'payables', label: 'Payables' },
-				{ value: 'expenses', label: 'Expenses' },
-				{ value: 'periods', label: 'Periods' },
-				{ value: 'setup', label: 'Accounting Setup' }
-			]}
-			class="overflow-x-auto"
-		/>
+		{/if}
 
 		{#if activeTab === 'receivables'}
 			<div class="space-y-6">
@@ -1212,120 +1234,105 @@
 							onAction={() => (statusFilter = '')}
 						/>
 					{:else}
-						<div class="overflow-x-auto">
-							<table class="ledger-table min-w-[56rem]">
-								<thead>
-									<tr>
-										<th>Customer</th>
-										<th>Order #</th>
-										<th class="text-right">Amount</th>
-										<th class="text-right">Paid</th>
-										<th class="text-right">Outstanding</th>
-										<th>Status</th>
-										<th>Due Date</th>
-										<th class="text-right">Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each filteredReceivables as ar (ar.ID)}
-										{@const out = outstandingOf(ar)}
-										{@const overdue = isOverdue(ar)}
-										<tr>
-											<td>
-												<div class="flex flex-col">
-													<span class="font-semibold text-foreground">{customerName(ar)}</span>
-													{#if ar.Customer?.Email}
-														<span class="text-xs text-muted-foreground">{ar.Customer.Email}</span>
-													{/if}
-												</div>
-											</td>
-											<td class="num-mono text-muted-foreground">
-												{ar.Order?.OrderNumber || `#${ar.OrderID}`}
-											</td>
-											<td class="col-num text-foreground">{money(ar.Amount)}</td>
-											<td class="col-num text-muted-foreground">{money(ar.PaidAmount)}</td>
-											<td
-												class="col-num font-semibold {out > 0 ? 'text-foreground' : 'text-success'}"
-											>
-												{money(out)}
-											</td>
-											<td>
-												<span
-													class={cn(
-														statusBadge[ar.Status] ?? 'badge-neutral',
-														'tracking-wide uppercase'
-													)}
-												>
-													{ar.Status}
+						<DataGrid
+							caption="Accounts Receivable"
+							rows={filteredReceivables}
+							columns={[
+								{ key: 'customer', label: 'Customer', type: 'text', hideable: false, accessor: (ar: AccountsReceivable) => customerName(ar), filterValue: (ar: AccountsReceivable) => `${customerName(ar)} ${ar.Customer?.Email ?? ''}` },
+								{ key: 'order', label: 'Order #', type: 'text', accessor: (ar: AccountsReceivable) => ar.Order?.OrderNumber || `#${ar.OrderID}` },
+								{ key: 'amount', label: 'Amount', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => Number(ar.Amount) || 0 },
+								{ key: 'paid', label: 'Paid', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => Number(ar.PaidAmount) || 0 },
+								{ key: 'outstanding', label: 'Outstanding', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => outstandingOf(ar) },
+								{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (ar: AccountsReceivable) => ar.Status },
+								{ key: 'dueDate', label: 'Due Date', type: 'date', accessor: (ar: AccountsReceivable) => ar.DueDate ?? '' },
+								{ key: 'actions', label: 'Actions', align: 'right', sortable: false, filterable: false, hideable: false }
+							]}
+							getRowKey={(ar: AccountsReceivable) => ar.ID}
+							defaultSort={{ key: 'outstanding', direction: 'descending' }}
+							searchPlaceholder="Search customer, order #…"
+							exportFilename="accounts-receivable"
+							itemLabel="receivables"
+						>
+							{#snippet cell({ row: ar, column })}
+								{@const out = outstandingOf(ar)}
+								{@const overdue = isOverdue(ar)}
+								{#if column.key === 'customer'}
+									<div class="flex flex-col">
+										<span class="font-semibold text-foreground">{customerName(ar)}</span>
+										{#if ar.Customer?.Email}
+											<span class="text-xs text-muted-foreground">{ar.Customer.Email}</span>
+										{/if}
+									</div>
+								{:else if column.key === 'order'}
+									<span class="num-mono text-muted-foreground">{ar.Order?.OrderNumber || `#${ar.OrderID}`}</span>
+								{:else if column.key === 'amount'}
+									<span class="text-foreground">{money(ar.Amount)}</span>
+								{:else if column.key === 'paid'}
+									<span class="text-muted-foreground">{money(ar.PaidAmount)}</span>
+								{:else if column.key === 'outstanding'}
+									<span class="font-semibold {out > 0 ? 'text-foreground' : 'text-success'}">{money(out)}</span>
+								{:else if column.key === 'status'}
+									<span class={cn(statusBadge[ar.Status] ?? 'badge-neutral', 'tracking-wide uppercase')}>
+										{ar.Status}
+									</span>
+								{:else if column.key === 'dueDate'}
+									{#if ar.DueDate}
+										<div class="flex flex-col whitespace-nowrap">
+											<span class={cn('text-sm', overdue ? 'font-semibold text-danger' : 'text-muted-foreground')}>
+												{formatDate(ar.DueDate)}
+											</span>
+											{#if overdue}
+												<span class="flex items-center gap-1 text-xs text-danger">
+													<AlertTriangle class="h-3 w-3" />
+													Overdue
 												</span>
-											</td>
-											<td class="whitespace-nowrap">
-												{#if ar.DueDate}
-													<div class="flex flex-col">
-														<span
-															class={cn(
-																'text-sm',
-																overdue ? 'font-semibold text-danger' : 'text-muted-foreground'
-															)}
-														>
-															{formatDate(ar.DueDate)}
-														</span>
-														{#if overdue}
-															<span class="flex items-center gap-1 text-xs text-danger">
-																<AlertTriangle class="h-3 w-3" />
-																Overdue
-															</span>
-														{/if}
-													</div>
-												{:else}
-													<span class="text-muted-foreground">—</span>
-												{/if}
-											</td>
-											<td>
-												<div class="flex flex-wrap justify-end gap-1.5">
-													{#if ar.Status !== 'PAID' && ar.Status !== 'WRITTEN_OFF'}
-														<Button
-															variant="outline"
-															size="sm"
-															class="{btnSecondary} h-7 gap-1 px-2 text-xs"
-															onclick={() => openPayment(ar)}
-														>
-															<HandCoins class="h-3.5 w-3.5" />
-															Payment
-														</Button>
-														<Button
-															variant="outline"
-															size="sm"
-															class="{btnSecondary} h-7 px-2 text-xs"
-															onclick={() => void openApplyAdvance(ar)}
-														>
-															Advance
-														</Button>
-														{#if auth.hasPermission('finance.manage')}
-															<Button
-																variant="outline"
-																size="sm"
-																class="{btnSecondary} h-7 px-2 text-xs text-danger"
-																onclick={() => {
-																	writeOffTarget = ar;
-																	writeOffReason = '';
-																}}
-															>
-																Write Off
-															</Button>
-														{/if}
-													{:else if ar.Status === 'WRITTEN_OFF'}
-														<span class="badge-danger text-[0.65rem]">Written Off</span>
-													{:else}
-														<span class="text-xs text-muted-foreground">Settled</span>
-													{/if}
-												</div>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
+											{/if}
+										</div>
+									{:else}
+										<span class="text-muted-foreground">—</span>
+									{/if}
+								{:else if column.key === 'actions'}
+									<div class="flex flex-wrap justify-end gap-1.5">
+										{#if ar.Status !== 'PAID' && ar.Status !== 'WRITTEN_OFF'}
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 gap-1 px-2 text-xs"
+												onclick={() => openPayment(ar)}
+											>
+												<HandCoins class="h-3.5 w-3.5" />
+												Payment
+											</Button>
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 px-2 text-xs"
+												onclick={() => void openApplyAdvance(ar)}
+											>
+												Advance
+											</Button>
+											{#if auth.hasPermission('finance.manage')}
+												<Button
+													variant="outline"
+													size="sm"
+													class="{btnSecondary} h-7 px-2 text-xs text-danger"
+													onclick={() => {
+														writeOffTarget = ar;
+														writeOffReason = '';
+													}}
+												>
+													Write Off
+												</Button>
+											{/if}
+										{:else if ar.Status === 'WRITTEN_OFF'}
+											<span class="badge-danger text-[0.65rem]">Written Off</span>
+										{:else}
+											<span class="text-xs text-muted-foreground">Settled</span>
+										{/if}
+									</div>
+								{/if}
+							{/snippet}
+						</DataGrid>
 					{/if}
 				</div>
 			</div>
@@ -1511,99 +1518,86 @@
 							onAction={() => (apStatusFilter = '')}
 						/>
 					{:else}
-						<div class="overflow-x-auto">
-							<table class="ledger-table min-w-[56rem]">
-								<thead>
-									<tr>
-										<th>Supplier</th>
-										<th>PO #</th>
-										<th class="text-right">Amount</th>
-										<th class="text-right">Paid</th>
-										<th class="text-right">Outstanding</th>
-										<th>Status</th>
-										<th>Due Date</th>
-										<th class="text-right">Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each filteredPayables as ap (ap.ID)}
-										{@const out = outstandingOfAP(ap)}
-										{@const overdue = isOverdueAP(ap)}
-										<tr>
-											<td>
-												<div class="flex flex-col">
-													<span class="font-semibold text-foreground">{supplierName(ap)}</span>
-													{#if ap.PurchaseOrder?.OrderDate}
-														<span class="text-xs text-muted-foreground">
-															Ordered {formatDate(ap.PurchaseOrder.OrderDate)}
-														</span>
-													{/if}
-												</div>
-											</td>
-											<td class="num-mono text-muted-foreground">
-												{ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}`}
-											</td>
-											<td class="col-num text-foreground">{money(ap.Amount)}</td>
-											<td class="col-num text-muted-foreground">{money(ap.PaidAmount)}</td>
-											<td
-												class="col-num font-semibold {out > 0 ? 'text-foreground' : 'text-success'}"
-											>
-												{money(out)}
-											</td>
-											<td>
-												<span
-													class={cn(
-														statusBadge[ap.Status] ?? 'badge-neutral',
-														'tracking-wide uppercase'
-													)}
-												>
-													{ap.Status}
+						<DataGrid
+							caption="Accounts Payable"
+							rows={filteredPayables}
+							columns={[
+								{ key: 'supplier', label: 'Supplier', type: 'text', hideable: false, accessor: (ap: AccountsPayable) => supplierName(ap) },
+								{ key: 'po', label: 'PO #', type: 'text', accessor: (ap: AccountsPayable) => ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}` },
+								{ key: 'amount', label: 'Amount', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => Number(ap.Amount) || 0 },
+								{ key: 'paid', label: 'Paid', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => Number(ap.PaidAmount) || 0 },
+								{ key: 'outstanding', label: 'Outstanding', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => outstandingOfAP(ap) },
+								{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (ap: AccountsPayable) => ap.Status },
+								{ key: 'dueDate', label: 'Due Date', type: 'date', accessor: (ap: AccountsPayable) => ap.DueDate ?? '' },
+								{ key: 'actions', label: 'Actions', align: 'right', sortable: false, filterable: false, hideable: false }
+							]}
+							getRowKey={(ap: AccountsPayable) => ap.ID}
+							defaultSort={{ key: 'outstanding', direction: 'descending' }}
+							searchPlaceholder="Search supplier, PO #…"
+							exportFilename="accounts-payable"
+							itemLabel="payables"
+						>
+							{#snippet cell({ row: ap, column })}
+								{@const out = outstandingOfAP(ap)}
+								{@const overdue = isOverdueAP(ap)}
+								{#if column.key === 'supplier'}
+									<div class="flex flex-col">
+										<span class="font-semibold text-foreground">{supplierName(ap)}</span>
+										{#if ap.PurchaseOrder?.OrderDate}
+											<span class="text-xs text-muted-foreground">
+												Ordered {formatDate(ap.PurchaseOrder.OrderDate)}
+											</span>
+										{/if}
+									</div>
+								{:else if column.key === 'po'}
+									<span class="num-mono text-muted-foreground">
+										{ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}`}
+									</span>
+								{:else if column.key === 'amount'}
+									<span class="text-foreground">{money(ap.Amount)}</span>
+								{:else if column.key === 'paid'}
+									<span class="text-muted-foreground">{money(ap.PaidAmount)}</span>
+								{:else if column.key === 'outstanding'}
+									<span class="font-semibold {out > 0 ? 'text-foreground' : 'text-success'}">{money(out)}</span>
+								{:else if column.key === 'status'}
+									<span class={cn(statusBadge[ap.Status] ?? 'badge-neutral', 'tracking-wide uppercase')}>
+										{ap.Status}
+									</span>
+								{:else if column.key === 'dueDate'}
+									{#if ap.DueDate}
+										<div class="flex flex-col whitespace-nowrap">
+											<span class={cn('text-sm', overdue ? 'font-semibold text-danger' : 'text-muted-foreground')}>
+												{formatDate(ap.DueDate)}
+											</span>
+											{#if overdue}
+												<span class="flex items-center gap-1 text-xs text-danger">
+													<AlertTriangle class="h-3 w-3" />
+													Overdue
 												</span>
-											</td>
-											<td class="whitespace-nowrap">
-												{#if ap.DueDate}
-													<div class="flex flex-col">
-														<span
-															class={cn(
-																'text-sm',
-																overdue ? 'font-semibold text-danger' : 'text-muted-foreground'
-															)}
-														>
-															{formatDate(ap.DueDate)}
-														</span>
-														{#if overdue}
-															<span class="flex items-center gap-1 text-xs text-danger">
-																<AlertTriangle class="h-3 w-3" />
-																Overdue
-															</span>
-														{/if}
-													</div>
-												{:else}
-													<span class="text-muted-foreground">—</span>
-												{/if}
-											</td>
-											<td>
-												<div class="flex justify-end">
-													{#if ap.Status !== 'PAID'}
-														<Button
-															variant="outline"
-															size="sm"
-															class="{btnSecondary} h-7 gap-1 px-2 text-xs"
-															onclick={() => openSupplierPayment(ap)}
-														>
-															<HandCoins class="h-3.5 w-3.5" />
-															Payment
-														</Button>
-													{:else}
-														<span class="text-xs text-muted-foreground">Settled</span>
-													{/if}
-												</div>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
+											{/if}
+										</div>
+									{:else}
+										<span class="text-muted-foreground">—</span>
+									{/if}
+								{:else if column.key === 'actions'}
+									<div class="flex justify-end">
+										{#if ap.Status !== 'PAID'}
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 gap-1 px-2 text-xs"
+												onclick={() => openSupplierPayment(ap)}
+											>
+												<HandCoins class="h-3.5 w-3.5" />
+												Payment
+											</Button>
+										{:else}
+											<span class="text-xs text-muted-foreground">Settled</span>
+										{/if}
+									</div>
+								{/if}
+							{/snippet}
+						</DataGrid>
 					{/if}
 				</div>
 			</div>
@@ -1639,50 +1633,54 @@
 						description="Sales, PO receipts, expenses, and adjustments post here automatically."
 					/>
 				{:else}
-					<div class="overflow-x-auto">
-						<table class="ledger-table w-full">
-							<thead>
-								<tr>
-									<th class="w-28 whitespace-nowrap">Date</th>
-									<th class="w-32 whitespace-nowrap">Reference</th>
-									<th class="w-28 whitespace-nowrap">Type</th>
-									<th>Description</th>
-									<th class="w-16 text-right whitespace-nowrap">Lines</th>
-									<th class="w-24 text-right whitespace-nowrap">Action</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each journalEntries as entry (entry.ID)}
-									<tr>
-										<td class="num-mono text-xs whitespace-nowrap">{formatDate(entry.Date)}</td>
-										<td class="num-mono text-xs font-semibold whitespace-nowrap">{entry.Reference}</td>
-										<td class="whitespace-nowrap"><span class="badge-neutral text-[11px]">{entry.SourceType}</span></td>
-										<td class="max-w-xs truncate text-sm" title={entry.Description}>{entry.Description}</td>
-										<td class="col-num num-mono">{entry.Lines?.length || 0}</td>
-										<td class="text-right whitespace-nowrap">
-											{#if entry.ReversedEntryID}
-												<span class="badge-warning text-xs">
-													Reverses #{entry.ReversedEntryID}
-												</span>
-											{:else if auth.hasPermission('finance.manage')}
-												<Button
-													variant="outline"
-													size="sm"
-													class="h-7 text-xs text-danger"
-													onclick={() => {
-														reverseTarget = entry;
-														reverseReason = '';
-													}}
-												>
-													Reverse
-												</Button>
-											{/if}
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+					<DataGrid
+						caption="Journal Entries"
+						rows={journalEntries}
+						columns={[
+							{ key: 'date', label: 'Date', type: 'date', accessor: (e: JournalEntryRow) => e.Date },
+							{ key: 'reference', label: 'Reference', type: 'text', hideable: false, accessor: (e: JournalEntryRow) => e.Reference },
+							{ key: 'sourceType', label: 'Type', type: 'text', filterType: 'select', accessor: (e: JournalEntryRow) => e.SourceType },
+							{ key: 'description', label: 'Description', type: 'text', accessor: (e: JournalEntryRow) => e.Description },
+							{ key: 'lines', label: 'Lines', type: 'number', filterType: 'number', accessor: (e: JournalEntryRow) => e.Lines?.length || 0 },
+							{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+						]}
+						getRowKey={(e: JournalEntryRow) => e.ID}
+						defaultSort={{ key: 'date', direction: 'descending' }}
+						searchPlaceholder="Search reference, type, description…"
+						exportFilename="journal-entries"
+						itemLabel="entries"
+						onRefresh={() => void loadJournalEntries()}
+					>
+						{#snippet cell({ row: entry, column })}
+							{#if column.key === 'date'}
+								<span class="num-mono text-xs whitespace-nowrap">{formatDate(entry.Date)}</span>
+							{:else if column.key === 'reference'}
+								<span class="num-mono text-xs font-semibold whitespace-nowrap">{entry.Reference}</span>
+							{:else if column.key === 'sourceType'}
+								<span class="badge-neutral text-[11px]">{entry.SourceType}</span>
+							{:else if column.key === 'description'}
+								<span class="block max-w-xs truncate text-sm" title={entry.Description}>{entry.Description}</span>
+							{:else if column.key === 'lines'}
+								<span class="num-mono">{entry.Lines?.length || 0}</span>
+							{:else if column.key === 'actions'}
+								{#if entry.ReversedEntryID}
+									<span class="badge-warning text-xs">Reverses #{entry.ReversedEntryID}</span>
+								{:else if auth.hasPermission('finance.manage')}
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-7 text-xs text-danger"
+										onclick={() => {
+											reverseTarget = entry;
+											reverseReason = '';
+										}}
+									>
+										Reverse
+									</Button>
+								{/if}
+							{/if}
+						{/snippet}
+					</DataGrid>
 				{/if}
 			</section>
 		{:else if activeTab === 'periods'}
@@ -1707,59 +1705,60 @@
 								description="Create a period to establish a posting lock boundary."
 							/>
 						{:else}
-							<div class="overflow-x-auto">
-								<table class="ledger-table">
-									<thead>
-										<tr>
-											<th>Period</th>
-											<th>Start</th>
-											<th>End</th>
-											<th>Status</th>
-											<th class="text-right">Action</th>
-										</tr>
-									</thead>
-									<tbody>
-										{#each periods as period (period.ID)}
-											<tr>
-												<td class="font-medium">{period.Name}</td>
-												<td class="num-mono">{formatDate(period.StartDate)}</td>
-												<td class="num-mono">{formatDate(period.EndDate)}</td>
-												<td>
-													<span class={period.Status === 'OPEN' ? 'badge-success' : 'badge-warning'}>
-														{period.Status}
-													</span>
-												</td>
-												<td class="text-right">
-													{#if auth.hasPermission('finance.manage')}
-														<div class="flex justify-end gap-1.5">
-															<Button variant="outline" size="sm" onclick={() => togglePeriod(period)}>
-																{period.Status === 'OPEN' ? 'Close' : 'Reopen'}
-															</Button>
-															{#if period.Status === 'OPEN'}
-																<Button
-																	variant="outline"
-																	size="sm"
-																	class="text-warning"
-																	onclick={() => closeYear(period)}
-																>
-																	Close Year-End
-																</Button>
-															{/if}
-														</div>
-													{/if}
-												</td>
-											</tr>
-										{/each}
-									</tbody>
-								</table>
-							</div>
+							<DataGrid
+								caption="Accounting Periods"
+								rows={periods}
+								columns={[
+									{ key: 'name', label: 'Period', type: 'text', hideable: false, accessor: (p: any) => p.Name },
+									{ key: 'start', label: 'Start', type: 'date', accessor: (p: any) => p.StartDate },
+									{ key: 'end', label: 'End', type: 'date', accessor: (p: any) => p.EndDate },
+									{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (p: any) => p.Status },
+									{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+								]}
+								getRowKey={(p: any) => p.ID}
+								pageSize={10}
+								enableExport={false}
+								itemLabel="periods"
+							>
+								{#snippet cell({ row: period, column })}
+									{#if column.key === 'name'}
+										<span class="font-medium">{period.Name}</span>
+									{:else if column.key === 'start'}
+										<span class="num-mono text-xs">{formatDate(period.StartDate)}</span>
+									{:else if column.key === 'end'}
+										<span class="num-mono text-xs">{formatDate(period.EndDate)}</span>
+									{:else if column.key === 'status'}
+										<span class={period.Status === 'OPEN' ? 'badge-success' : 'badge-warning'}>
+											{period.Status}
+										</span>
+									{:else if column.key === 'actions'}
+										{#if auth.hasPermission('finance.manage')}
+											<div class="flex justify-end gap-1.5">
+												<Button variant="outline" size="sm" onclick={() => togglePeriod(period)}>
+													{period.Status === 'OPEN' ? 'Close' : 'Reopen'}
+												</Button>
+												{#if period.Status === 'OPEN'}
+													<Button
+														variant="outline"
+														size="sm"
+														class="text-warning"
+														onclick={() => closeYear(period)}
+													>
+														Close Year-End
+													</Button>
+												{/if}
+											</div>
+										{/if}
+									{/if}
+								{/snippet}
+							</DataGrid>
 						{/if}
 
 						{#if auth.hasPermission('finance.manage')}
 							<div class="grid gap-2 border-t border-border pt-4 sm:grid-cols-4">
 								<Input placeholder="Period name" bind:value={periodForm.name} />
-								<Input type="date" bind:value={periodForm.startDate} />
-								<Input type="date" bind:value={periodForm.endDate} />
+								<DateInput bind:value={periodForm.startDate} placeholder="Start date" ariaLabel="Period start date" />
+								<DateInput bind:value={periodForm.endDate} min={periodForm.startDate} placeholder="End date" ariaLabel="Period end date" />
 								<Button onclick={createPeriod} disabled={!periodForm.startDate || !periodForm.endDate}>
 									<Plus class="mr-2 h-4 w-4" /> Create
 								</Button>
@@ -1786,25 +1785,20 @@
 					<div class="flex flex-wrap items-center gap-2">
 						{#if stmtTab === 'balance'}
 							<span class="text-xs font-medium text-muted-foreground">As of</span>
-							<Input
-								type="date"
+							<DateInput
 								bind:value={to}
-								class="{inputClass} num-mono w-40"
-								aria-label="As of date"
+								class="w-48"
+								ariaLabel="As of date"
+								placeholder="Today"
+								onchange={() => loadStatement()}
 							/>
 						{:else}
-							<Input
-								type="date"
-								bind:value={from}
-								class="{inputClass} num-mono w-40"
-								aria-label="From date"
-							/>
-							<span class="text-sm text-muted-foreground">→</span>
-							<Input
-								type="date"
-								bind:value={to}
-								class="{inputClass} num-mono w-40"
-								aria-label="To date"
+							<DateRangeInput
+								bind:from
+								bind:to
+								class="w-64"
+								ariaLabel="Statement period"
+								onchange={() => loadStatement()}
 							/>
 						{/if}
 						<Button
@@ -2059,74 +2053,65 @@
 								</div>
 							{/if}
 						{:else if trialRows && trialRows.length > 0}
-							<div class="panel overflow-hidden">
-								<div class="overflow-x-auto">
-									<table class="ledger-table min-w-[52rem]">
-										<thead>
-											<tr>
-												<th>Code</th>
-												<th>Account</th>
-												<th>Type</th>
-												<th class="text-right">Debit</th>
-												<th class="text-right">Credit</th>
-												<th class="text-right">Balance</th>
-											</tr>
-										</thead>
-										<tbody>
-											{#each trialRows as row (row.AccountID)}
-												<tr>
-													<td class="num-mono text-muted-foreground">{row.Code}</td>
-													<td class="font-medium text-foreground">{row.Name}</td>
-													<td>
-														<span class={cn(accountBadge(row.Type), 'tracking-wide uppercase')}>
-															{row.Type}
-														</span>
-													</td>
-													<td class="col-num text-foreground">
-														{num(row.TotalDebit) !== 0 ? money(row.TotalDebit) : '—'}
-													</td>
-													<td class="col-num text-foreground">
-														{num(row.TotalCredit) !== 0 ? money(row.TotalCredit) : '—'}
-													</td>
-													<td
-														class="col-num font-semibold {num(row.Balance) < 0
-															? 'text-danger'
-															: 'text-foreground'}"
-													>
-														{money(row.Balance)}
-													</td>
-												</tr>
-											{/each}
-										</tbody>
-										<tfoot>
-											<tr class="border-t-2 border-border bg-muted/60">
-												<td colspan="3" class="px-3.5 py-3 overline">
-													Totals · {trialRows.length} account{trialRows.length === 1 ? '' : 's'}
-												</td>
-												<td
-													class="num-mono px-3.5 py-3 text-right text-sm font-bold text-foreground"
-												>
-													{money(tbTotals.debit)}
-												</td>
-												<td
-													class="num-mono px-3.5 py-3 text-right text-sm font-bold text-foreground"
-												>
-													{money(tbTotals.credit)}
-												</td>
-												<td class="px-3.5 py-3 text-right">
-													{#if tbBalanced}
-														<span class="badge-success">Debits = Credits ✓</span>
-													{:else}
-														<span class="badge-danger">
-															Difference {money(Math.abs(tbTotals.debit - tbTotals.credit))}
-														</span>
-													{/if}
-												</td>
-											</tr>
-										</tfoot>
-									</table>
-								</div>
-							</div>
+							<DataGrid
+								caption="Trial Balance"
+								rows={trialRows}
+								columns={[
+									{ key: 'code', label: 'Code', type: 'text', hideable: false, accessor: (r: TrialBalanceRow) => r.Code },
+									{ key: 'name', label: 'Account', type: 'text', accessor: (r: TrialBalanceRow) => r.Name },
+									{ key: 'type', label: 'Type', type: 'text', filterType: 'select', accessor: (r: TrialBalanceRow) => r.Type },
+									{ key: 'debit', label: 'Debit', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.TotalDebit) },
+									{ key: 'credit', label: 'Credit', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.TotalCredit) },
+									{ key: 'balance', label: 'Balance', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.Balance) }
+								]}
+								getRowKey={(r: TrialBalanceRow) => r.AccountID}
+								defaultSort={{ key: 'code', direction: 'ascending' }}
+								pageSize={20}
+								searchPlaceholder="Search account code, name, type…"
+								exportFilename="trial-balance"
+								itemLabel="accounts"
+							>
+								{#snippet cell({ row, column })}
+									{#if column.key === 'code'}
+										<span class="num-mono text-muted-foreground">{row.Code}</span>
+									{:else if column.key === 'name'}
+										<span class="font-medium text-foreground">{row.Name}</span>
+									{:else if column.key === 'type'}
+										<span class={cn(accountBadge(row.Type), 'tracking-wide uppercase')}>{row.Type}</span>
+									{:else if column.key === 'debit'}
+										<span class="text-foreground">{num(row.TotalDebit) !== 0 ? money(row.TotalDebit) : '—'}</span>
+									{:else if column.key === 'credit'}
+										<span class="text-foreground">{num(row.TotalCredit) !== 0 ? money(row.TotalCredit) : '—'}</span>
+									{:else if column.key === 'balance'}
+										<span class="font-semibold {num(row.Balance) < 0 ? 'text-danger' : 'text-foreground'}">
+											{money(row.Balance)}
+										</span>
+									{/if}
+								{/snippet}
+
+								{#snippet footerSummary()}
+									<div class="flex flex-wrap items-center justify-between gap-3">
+										<span class="overline">
+											Totals · {trialRows?.length ?? 0} account{(trialRows?.length ?? 0) === 1 ? '' : 's'}
+										</span>
+										<div class="flex flex-wrap items-center gap-4">
+											<span class="num-mono text-xs text-muted-foreground">
+												Debit: <strong class="text-foreground">{money(tbTotals.debit)}</strong>
+											</span>
+											<span class="num-mono text-xs text-muted-foreground">
+												Credit: <strong class="text-foreground">{money(tbTotals.credit)}</strong>
+											</span>
+											{#if tbBalanced}
+												<span class="badge-success">Debits = Credits ✓</span>
+											{:else}
+												<span class="badge-danger">
+													Difference {money(Math.abs(tbTotals.debit - tbTotals.credit))}
+												</span>
+											{/if}
+										</div>
+									</div>
+								{/snippet}
+							</DataGrid>
 						{:else}
 							<div class="panel">
 								<EmptyState
@@ -2487,7 +2472,7 @@
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
 				<div class="space-y-1">
 					<Label class="text-xs text-muted-foreground">Date</Label>
-					<Input type="date" bind:value={jDate} class="glass-input h-10" />
+					<DateInput bind:value={jDate} ariaLabel="Journal entry date" />
 				</div>
 				<div class="space-y-1">
 					<Label class="text-xs text-muted-foreground">Reference</Label>

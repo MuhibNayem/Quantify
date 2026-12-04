@@ -9,6 +9,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import { Switch } from '$lib/components/ui/switch';
 	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import { toast } from 'svelte-sonner';
 	import { Plus, Trash2, Check, Loader2, ShieldAlert, Landmark, Percent } from 'lucide-svelte';
 
@@ -50,16 +51,53 @@
 	let obDesc = $state('Initial shop opening balances');
 	let postingOB = $state(false);
 
-	const filteredAccounts = $derived.by(() => {
-		const q = accountSearch.trim().toLowerCase();
-		if (!q) return accounts;
-		return accounts.filter(
-			(a) =>
-				a.Code.toLowerCase().includes(q) ||
-				a.Name.toLowerCase().includes(q) ||
-				a.Type.toLowerCase().includes(q)
-		);
-	});
+	const taxColumns: DataGridColumn<TaxClass>[] = [
+		{ key: 'code', label: 'Code', type: 'text', hideable: false, accessor: (tc) => tc.Code },
+		{ key: 'name', label: 'Name', type: 'text', accessor: (tc) => tc.Name },
+		{ key: 'rate', label: 'Rate', type: 'number', filterType: 'number', accessor: (tc) => tc.Rate },
+		{
+			key: 'mode',
+			label: 'Pricing Mode',
+			type: 'text',
+			filterType: 'select',
+			accessor: (tc) => (tc.IsInclusive ? 'Tax Included in Price' : 'Added at Checkout')
+		},
+		{
+			key: 'status',
+			label: 'Status',
+			type: 'text',
+			filterType: 'select',
+			accessor: (tc) => (tc.IsActive ? 'Active' : 'Inactive')
+		},
+		{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+	];
+
+	const accountColumns: DataGridColumn<Account>[] = [
+		{ key: 'code', label: 'Code', type: 'text', hideable: false, accessor: (a) => a.Code },
+		{
+			key: 'name',
+			label: 'Name',
+			type: 'text',
+			accessor: (a) => a.Name,
+			filterValue: (a) => `${a.Name} ${a.Description ?? ''}`
+		},
+		{ key: 'type', label: 'Type', type: 'text', filterType: 'select', accessor: (a) => a.Type },
+		{
+			key: 'scope',
+			label: 'Scope',
+			type: 'text',
+			filterType: 'select',
+			accessor: (a) => (a.System ? 'System' : 'Custom')
+		},
+		{
+			key: 'status',
+			label: 'Status',
+			type: 'text',
+			filterType: 'select',
+			accessor: (a) => (a.IsActive ? 'Active' : 'Inactive')
+		},
+		{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+	];
 
 	const openingEquityPreview = $derived.by(() => {
 		const assets =
@@ -275,8 +313,8 @@
 	{/if}
 
 	<!-- Tax Classes Management -->
-	<section class="panel overflow-hidden">
-		<div class="panel-header flex flex-wrap items-center justify-between gap-3">
+	<section class="space-y-2">
+		<div class="flex flex-wrap items-center justify-between gap-3 px-1">
 			<div>
 				<p class="overline">Product VAT & Tax Profiles</p>
 				<h2 class="section-title">Tax Classes</h2>
@@ -292,132 +330,112 @@
 				</Button>
 			{/if}
 		</div>
-		<div class="panel-body space-y-4">
-			<div class="overflow-x-auto">
-				<table class="ledger-table">
-					<thead>
-						<tr>
-							<th>Code</th>
-							<th>Name</th>
-							<th class="text-right">Rate</th>
-							<th>Pricing Mode</th>
-							<th>Status</th>
-							<th class="text-right">Action</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each taxClasses as tc (tc.ID)}
-							<tr>
-								<td class="num-mono font-semibold">{tc.Code}</td>
-								<td>{tc.Name}</td>
-								<td class="col-num num-mono">{tc.Rate}%</td>
-								<td class="text-xs">{tc.IsInclusive ? 'Tax Included in Price' : 'Added at Checkout'}</td>
-								<td>
-									<span class={tc.IsActive ? 'badge-success' : 'badge-neutral'}>
-										{tc.IsActive ? 'Active' : 'Inactive'}
-									</span>
-								</td>
-								<td class="text-right">
-									{#if auth.hasPermission('tax.manage')}
-										<Button variant="outline" size="sm" onclick={() => removeTaxClass(tc)} class="h-8 text-danger">
-											<Trash2 class="h-3.5 w-3.5" />
-										</Button>
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		</div>
+
+		<DataGrid
+			caption="Tax Classes"
+			rows={taxClasses}
+			columns={taxColumns}
+			getRowKey={(tc) => tc.ID}
+			{loading}
+			pageSize={10}
+			searchPlaceholder="Search tax code or name…"
+			exportFilename="tax-classes"
+			itemLabel="tax classes"
+		>
+			{#snippet cell({ row: tc, column })}
+				{#if column.key === 'code'}
+					<span class="num-mono font-semibold">{tc.Code}</span>
+				{:else if column.key === 'name'}
+					<span>{tc.Name}</span>
+				{:else if column.key === 'rate'}
+					<span class="num-mono">{tc.Rate}%</span>
+				{:else if column.key === 'mode'}
+					<span class="text-xs">{tc.IsInclusive ? 'Tax Included in Price' : 'Added at Checkout'}</span>
+				{:else if column.key === 'status'}
+					<span class={tc.IsActive ? 'badge-success' : 'badge-neutral'}>
+						{tc.IsActive ? 'Active' : 'Inactive'}
+					</span>
+				{:else if column.key === 'actions'}
+					{#if auth.hasPermission('tax.manage')}
+						<Button variant="outline" size="sm" onclick={() => removeTaxClass(tc)} class="h-7 text-danger">
+							<Trash2 class="h-3.5 w-3.5" />
+						</Button>
+					{/if}
+				{/if}
+			{/snippet}
+		</DataGrid>
 	</section>
 
 	<!-- Chart of Accounts CRUD -->
-	<section class="panel overflow-hidden">
-		<div class="panel-header flex flex-wrap items-center justify-between gap-3">
+	<section class="space-y-2">
+		<div class="flex flex-wrap items-center justify-between gap-3 px-1">
 			<div>
 				<p class="overline">General Ledger Structure</p>
 				<h2 class="section-title">Chart of Accounts ({accounts.length})</h2>
 			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<Input
-					bind:value={accountSearch}
-					placeholder="Filter by code, name, type..."
-					class="glass-input h-9 w-56 text-xs"
-				/>
-				{#if auth.hasPermission('finance.manage')}
-					<Button
-						size="sm"
-						class="btn-soothe h-9 gap-1.5 px-3.5 text-xs font-semibold"
-						onclick={() => (accountDrawerOpen = true)}
-					>
-						<Plus class="h-3.5 w-3.5" />
-						New Account
-					</Button>
-				{/if}
-			</div>
-		</div>
-		<div class="panel-body space-y-4">
-
-			{#if loading}
-				<p class="text-sm text-muted-foreground">Loading chart of accounts...</p>
-			{:else}
-				<div class="max-h-[420px] overflow-x-auto overflow-y-auto">
-					<table class="ledger-table">
-						<thead>
-							<tr>
-								<th>Code</th>
-								<th>Name</th>
-								<th>Type</th>
-								<th>Scope</th>
-								<th>Status</th>
-								<th class="text-right">Action</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each filteredAccounts as acc (acc.ID)}
-								<tr>
-									<td class="num-mono font-semibold">{acc.Code}</td>
-									<td>
-										<div class="font-medium">{acc.Name}</div>
-										{#if acc.Description}
-											<div class="text-xs text-muted-foreground">{acc.Description}</div>
-										{/if}
-									</td>
-									<td><span class="badge-neutral">{acc.Type}</span></td>
-									<td class="text-xs text-muted-foreground">
-										{#if acc.System}
-											<span class="inline-flex items-center gap-1">
-												<ShieldAlert class="h-3 w-3" /> System
-											</span>
-										{:else}
-											Custom
-										{/if}
-									</td>
-									<td>
-										<span class={acc.IsActive ? 'badge-success' : 'badge-neutral'}>
-											{acc.IsActive ? 'Active' : 'Inactive'}
-										</span>
-									</td>
-									<td class="text-right">
-										{#if !acc.System && auth.hasPermission('finance.manage')}
-											<div class="flex justify-end gap-1.5">
-												<Button variant="outline" size="sm" onclick={() => toggleAccountActive(acc)} class="h-7 text-xs">
-													{acc.IsActive ? 'Disable' : 'Enable'}
-												</Button>
-												<Button variant="outline" size="sm" onclick={() => removeAccount(acc)} class="h-7 text-xs text-danger">
-													<Trash2 class="h-3 w-3" />
-												</Button>
-											</div>
-										{/if}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+			{#if auth.hasPermission('finance.manage')}
+				<Button
+					size="sm"
+					class="btn-soothe h-9 gap-1.5 px-3.5 text-xs font-semibold"
+					onclick={() => (accountDrawerOpen = true)}
+				>
+					<Plus class="h-3.5 w-3.5" />
+					New Account
+				</Button>
 			{/if}
 		</div>
+
+		<DataGrid
+			caption="Chart of Accounts"
+			rows={accounts}
+			columns={accountColumns}
+			getRowKey={(a) => a.ID}
+			{loading}
+			bind:searchValue={accountSearch}
+			searchPlaceholder="Search by code, name, type…"
+			defaultSort={{ key: 'code', direction: 'ascending' }}
+			exportFilename="chart-of-accounts"
+			itemLabel="accounts"
+			onRefresh={() => void loadAll()}
+		>
+			{#snippet cell({ row: acc, column })}
+				{#if column.key === 'code'}
+					<span class="num-mono font-semibold">{acc.Code}</span>
+				{:else if column.key === 'name'}
+					<div class="font-medium">{acc.Name}</div>
+					{#if acc.Description}
+						<div class="text-xs text-muted-foreground">{acc.Description}</div>
+					{/if}
+				{:else if column.key === 'type'}
+					<span class="badge-neutral">{acc.Type}</span>
+				{:else if column.key === 'scope'}
+					<span class="text-xs text-muted-foreground">
+						{#if acc.System}
+							<span class="inline-flex items-center gap-1">
+								<ShieldAlert class="h-3 w-3" /> System
+							</span>
+						{:else}
+							Custom
+						{/if}
+					</span>
+				{:else if column.key === 'status'}
+					<span class={acc.IsActive ? 'badge-success' : 'badge-neutral'}>
+						{acc.IsActive ? 'Active' : 'Inactive'}
+					</span>
+				{:else if column.key === 'actions'}
+					{#if !acc.System && auth.hasPermission('finance.manage')}
+						<div class="flex justify-end gap-1.5">
+							<Button variant="outline" size="sm" onclick={() => toggleAccountActive(acc)} class="h-7 text-xs">
+								{acc.IsActive ? 'Disable' : 'Enable'}
+							</Button>
+							<Button variant="outline" size="sm" onclick={() => removeAccount(acc)} class="h-7 text-xs text-danger">
+								<Trash2 class="h-3 w-3" />
+							</Button>
+						</div>
+					{/if}
+				{/if}
+			{/snippet}
+		</DataGrid>
 	</section>
 </div>
 

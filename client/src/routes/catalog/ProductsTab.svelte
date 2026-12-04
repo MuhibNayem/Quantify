@@ -150,23 +150,44 @@
 		totalItems: 0,
 		itemsPerPage: 10
 	});
+	let columnFilters = $state<Record<string, string>>({});
+	let sortState = $state<{ key: string; direction: 'ascending' | 'descending' } | null>(null);
+	let gridSearch = $state('');
 
 	const productColumns = $derived([
-		{ header: $t('catalog.products.columns.sku'), accessorKey: 'SKU' },
-		{ header: $t('catalog.products.columns.name'), accessorKey: 'Name' },
+		{ header: $t('catalog.products.columns.sku'), accessorKey: 'SKU', type: 'text' as const },
+		{ header: $t('catalog.products.columns.name'), accessorKey: 'Name', type: 'text' as const },
 		{
 			header: $t('catalog.products.columns.selling_price'),
 			accessorKey: 'SellingPrice',
+			type: 'currency' as const,
+			filterType: 'number' as const,
 			class: 'text-right'
 		},
 		{
 			header: $t('catalog.products.columns.purchase_price'),
 			accessorKey: 'PurchasePrice',
+			type: 'currency' as const,
+			filterType: 'number' as const,
 			class: 'text-right'
 		},
-		{ header: $t('catalog.products.columns.status'), accessorKey: 'Status' },
+		{
+			header: $t('catalog.products.columns.status'),
+			accessorKey: 'Status',
+			type: 'text' as const,
+			filterType: 'select' as const,
+			filterOptions: ['Active', 'Archived', 'Discontinued']
+		},
 		...(auth.hasPermission('products.write') || auth.hasPermission('products.delete')
-			? [{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }]
+			? [
+					{
+						header: $t('catalog.common.actions'),
+						accessorKey: 'id',
+						sortable: false,
+						filterable: false,
+						class: 'text-right'
+					}
+				]
 			: [])
 	]);
 
@@ -191,15 +212,25 @@
 		}
 	};
 
-	const loadProductPerPage = async (page = 1) => {
+	const loadProductPerPage = async (page = 1, limit = pagination.itemsPerPage) => {
 		loading = true;
 		try {
-			const productResponse = await productsApi.list(page, 10);
+			const term = (gridSearch.trim() || (search.key !== 'sku' ? search.term.trim() : '')) || undefined;
+			const extra: Record<string, string | number | undefined> = {
+				sku: columnFilters.SKU?.trim() || undefined,
+				name: columnFilters.Name?.trim() || undefined,
+				sellingPrice: columnFilters.SellingPrice?.trim() || undefined,
+				purchasePrice: columnFilters.PurchasePrice?.trim() || undefined,
+				status: columnFilters.Status?.trim() || undefined,
+				sortBy: sortState?.key,
+				sortDir: sortState ? (sortState.direction === 'ascending' ? 'asc' : 'desc') : undefined
+			};
+			const productResponse = await productsApi.list(page, limit, term, extra);
 			products = productResponse.products || [];
 			pagination.currentPage = productResponse.currentPage;
 			pagination.totalPages = productResponse.totalPages;
 			pagination.totalItems = productResponse.totalItems;
-			pagination.itemsPerPage = productResponse.itemsPerPage;
+			pagination.itemsPerPage = productResponse.itemsPerPage || limit;
 		} catch (error: any) {
 			const errorMessage = error.response?.data?.error || 'Unable to load catalog';
 			toast.error('Failed to Load Catalog', { description: errorMessage });
@@ -211,8 +242,34 @@
 	const handlePageChange = (page: number) => {
 		if (page !== pagination.currentPage) {
 			pagination.currentPage = page;
-			loadProductPerPage(page);
+			loadProductPerPage(page, pagination.itemsPerPage);
 		}
+	};
+
+	const handlePageSizeChange = (size: number) => {
+		pagination.itemsPerPage = size;
+		pagination.currentPage = 1;
+		loadProductPerPage(1, size);
+	};
+
+	const handleGridFilterChange = (filters: Record<string, string>) => {
+		columnFilters = filters;
+		pagination.currentPage = 1;
+		loadProductPerPage(1, pagination.itemsPerPage);
+	};
+
+	const handleGridSortChange = (
+		sort: { key: string; direction: 'ascending' | 'descending' } | null
+	) => {
+		sortState = sort;
+		pagination.currentPage = 1;
+		loadProductPerPage(1, pagination.itemsPerPage);
+	};
+
+	const handleGridSearchChange = (q: string) => {
+		gridSearch = q;
+		pagination.currentPage = 1;
+		loadProductPerPage(1, pagination.itemsPerPage);
 	};
 
 	const handleSearch = async () => {
@@ -306,35 +363,17 @@
 
 <div class="flex min-w-0 flex-col gap-4">
 	<div class="panel p-4">
-		<div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 			<div class="min-w-0 space-y-1">
 				<h2 class="section-title">{$t('catalog.products.title')}</h2>
 				<p class="text-sm text-muted-foreground">{$t('catalog.products.subtitle')}</p>
 			</div>
-			<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-				<div class="relative min-w-0 flex-1 sm:min-w-[16rem]">
-					<Search
-						class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-					/>
-					<Input
-						placeholder={$t('catalog.products.search_placeholder')}
-						bind:value={search.term}
-						onkeydown={(e) => e.key === 'Enter' && handleSearch()}
-						class="{inputClass} pl-9"
-					/>
-				</div>
-				<div class="flex items-center gap-2">
-					<Button variant="secondary" onclick={handleSearch} class={btnSecondary}>
-						{$t('catalog.common.search')}
-					</Button>
-					{#if auth.hasPermission('products.write')}
-						<Button onclick={openCreateProduct} class={btnPrimary}>
-							<PlusCircle class="h-4 w-4" />
-							{$t('catalog.products.add_button')}
-						</Button>
-					{/if}
-				</div>
-			</div>
+			{#if auth.hasPermission('products.write')}
+				<Button onclick={openCreateProduct} class={btnPrimary}>
+					<PlusCircle class="h-4 w-4" />
+					{$t('catalog.products.add_button')}
+				</Button>
+			{/if}
 		</div>
 	</div>
 
@@ -379,7 +418,7 @@
 		</div>
 	{/if}
 
-	{#if !loading && products.length === 0}
+	{#if !loading && products.length === 0 && !gridSearch && Object.values(columnFilters).every((v) => !v)}
 		<div class="panel">
 			<EmptyState
 				icon={Package}
@@ -391,12 +430,19 @@
 		</div>
 	{:else}
 		<EntityTable
+			caption="Products catalog"
+			itemLabel="products"
 			data={products}
 			columns={productColumns}
+			serverSide
 			totalItems={pagination.totalItems}
 			pageSize={pagination.itemsPerPage}
 			currentPage={pagination.currentPage}
 			onPageChange={handlePageChange}
+			onPageSizeChange={handlePageSizeChange}
+			onFilterChange={handleGridFilterChange}
+			onSortChange={handleGridSortChange}
+			onSearchChange={handleGridSearchChange}
 			{loading}
 			onRowClick={(product) => onViewDetails(product, 'products')}
 			selectable

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateInput, todayIso } from '$lib/components/ui/date-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Button } from '$lib/components/ui/button';
 	import Kbd from '$lib/components/ui/kbd.svelte';
@@ -328,10 +329,13 @@
 						<Label class="text-xs font-medium text-muted-foreground">
 							{$t('pos.payment.credit.due_date')}
 						</Label>
-						<input
-							type="date"
+						<DateInput
 							bind:value={dueDate}
-							class="glass-input num-mono h-9 rounded-lg px-2 text-right text-sm"
+							class="w-48"
+							placeholder="No due date"
+							ariaLabel="Credit due date"
+							min={todayIso()}
+							presets={[{ label: '+7 days', days: 7 }, { label: '+15 days', days: 15 }, { label: '+30 days', days: 30 }]}
 						/>
 					</div>
 				{/if}

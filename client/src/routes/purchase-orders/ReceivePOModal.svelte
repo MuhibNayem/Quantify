@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateInput } from '$lib/components/ui/date-input';
 	import { replenishmentApi, barcodeApi } from '$lib/api/resources';
 	import type { PurchaseOrder } from '$lib/types';
 	import { poNumber, formatCurrency } from '$lib/utils';
@@ -189,7 +190,7 @@
 										<Input bind:value={line.batchNumber} class="glass-input num-mono h-8 text-xs" />
 									</td>
 									<td class="w-36">
-										<Input type="date" bind:value={line.expiryDate} class="glass-input num-mono h-8 text-xs" />
+										<DateInput bind:value={line.expiryDate} size="sm" placeholder="No expiry" ariaLabel="Expiry date" />
 									</td>
 								</tr>
 							{/each}
