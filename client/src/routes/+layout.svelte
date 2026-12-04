@@ -11,7 +11,7 @@
 	import { page } from '$app/stores';
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
-	import { navSections } from '$lib/constants/navigation';
+	import { navSections, flattenNavLinks, isNavRouteActive } from '$lib/constants/navigation';
 
 	const { data, children } = $props<{
 		data: { user: { Username?: string; Role?: string } | null };
@@ -51,9 +51,9 @@
 			$settings.business_name && $settings.business_name !== 'Quantify Business'
 				? $settings.business_name
 				: 'Quantify';
-		const navMatch = navSections
-			.flatMap((s) => s.items)
-			.find((item) => (item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)));
+		const navMatch = flattenNavLinks(navSections).find((item) =>
+			isNavRouteActive(item.href, pathname, $page.url.search, item.exact, item.defaultForPath)
+		);
 		if (navMatch) return `${navMatch.label} — ${brandName}`;
 		const extraKey = Object.keys(extraTitles).find((k) => pathname.startsWith(k));
 		if (extraKey) return `${extraTitles[extraKey]} — ${brandName}`;

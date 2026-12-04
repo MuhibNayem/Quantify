@@ -3,9 +3,11 @@ import {
 	LayoutDashboard,
 	Boxes,
 	Workflow,
+	Activity,
 	ActivitySquare,
+	ArrowRightLeft,
+	Barcode,
 	Bell,
-	BellRing,
 	UploadCloud,
 	Users2,
 	Sparkles,
@@ -14,19 +16,61 @@ import {
 	Settings,
 	ShoppingBag,
 	ShoppingCart,
-	Tag,
 	PackageMinus,
+	PackagePlus,
 	BadgeDollarSign,
 	ShieldCheck,
-	Landmark
+	Landmark,
+	Undo2,
+	BarChart3,
+	Scissors,
+	ClipboardCheck,
+	Archive,
+	Crown,
+	Contact,
+	Siren,
+	SlidersHorizontal,
+	Route,
+	FileChartColumn,
+	ScrollText,
+	HandCoins,
+	Receipt,
+	Wallet,
+	CalendarRange,
+	Settings2,
+	Megaphone
 } from 'lucide-svelte';
 
-export type NavItem = {
+export type NavSubItem = {
 	label: string;
 	description?: string;
 	href: string;
+	icon?: ComponentType;
+	permission?: string;
+	/** Grants visibility if the user has ANY of the listed permissions. */
+	anyPermission?: string[];
+	/** When true, only exact pathname matches mark this link active. */
+	exact?: boolean;
+	/** When true, also matches the bare pathname when no query params are set. */
+	defaultForPath?: boolean;
+};
+
+export type NavItem = {
+	id: string;
+	label: string;
+	description?: string;
+	/** Target URL for direct links. Omit for pure collapsible submenu groups. */
+	href?: string;
 	icon: ComponentType;
 	permission?: string;
+	/** Grants visibility if the user has ANY of the listed permissions. */
+	anyPermission?: string[];
+	/** When true, only exact pathname matches mark this link active. */
+	exact?: boolean;
+	/** Nested submenu items rendered inside an accessible collapsible tree. */
+	children?: NavSubItem[];
+	/** Default expanded state when no saved user preference exists. */
+	defaultOpen?: boolean;
 };
 
 export type NavSection = {
@@ -39,103 +83,300 @@ export const navSections: NavSection[] = [
 		title: 'Core',
 		items: [
 			{
+				id: 'overview',
 				label: 'Overview',
 				description: 'Live metrics and health',
 				href: '/',
-				icon: LayoutDashboard
-			}
-		]
-	},
-	{
-		title: 'Workspace',
-		items: [
-			{
-				label: 'Catalog',
-				description: 'Products, categories, partners',
-				href: '/catalog',
-				icon: Boxes,
-				permission: 'products.read'
+				icon: LayoutDashboard,
+				exact: true
 			},
 			{
-				label: 'Operations',
-				description: 'Stock moves, barcode, logistics',
-				href: '/operations',
-				icon: Workflow,
-				permission: 'inventory.view'
-			},
-			{
-				label: 'Time Tracking',
-				description: 'Clock in/out and manage shifts',
-				href: '/time-tracking',
-				icon: Clock
-			},
-			{
-				label: 'Intelligence',
-				description: 'Forecasts & business reports',
-				href: '/intelligence',
-				icon: ActivitySquare,
-				permission: 'reports.sales'
-			},
-			{
+				id: 'pos',
 				label: 'POS',
 				description: 'Checkout & payments',
 				href: '/pos',
 				icon: Sparkles,
 				permission: 'pos.view'
-			},
-			{
-				label: 'Orders',
-				description: 'Sales & Restock',
-				href: '/orders',
-				icon: ShoppingBag,
-				permission: 'pos.view'
-			},
-			{
-				label: 'Purchase Orders',
-				description: 'Replenishment & receiving',
-				href: '/purchase-orders',
-				icon: ShoppingCart,
-				permission: 'inventory.view'
-			},
-			{
-				label: 'Purchase Returns',
-				description: 'Supplier returns & refunds',
-				href: '/purchase-returns',
-				icon: PackageMinus,
-				permission: 'inventory.view'
 			}
 		]
 	},
 	{
-		title: 'Business',
+		title: 'Commerce',
 		items: [
 			{
-				label: 'Reports',
-				description: 'Advanced analytics & insights',
-				href: '/reports',
-				icon: ActivitySquare,
-				permission: 'reports.view'
+				id: 'sales',
+				label: 'Sales & Orders',
+				description: 'Orders & customer returns',
+				icon: ShoppingBag,
+				defaultOpen: true,
+				children: [
+					{
+						label: 'Orders',
+						description: 'Sales & order history',
+						href: '/orders',
+						icon: ShoppingBag,
+						permission: 'pos.view'
+					},
+					{
+						label: 'Customer Returns',
+						description: 'Return requests & refunds',
+						href: '/returns',
+						icon: Undo2,
+						anyPermission: ['returns.manage', 'returns.request']
+					}
+				]
 			},
 			{
-				label: 'CRM',
-				description: 'Customers & loyalty',
-				href: '/crm',
+				id: 'crm',
+				label: 'CRM & Loyalty',
+				description: 'Customers, tiers & rewards',
 				icon: Users,
-				permission: 'crm.view'
+				permission: 'crm.view',
+				children: [
+					{
+						label: 'Customers',
+						description: 'Profiles, contacts & purchase history',
+						href: '/crm?view=customers',
+						icon: Contact,
+						permission: 'crm.view',
+						defaultForPath: true
+					},
+					{
+						label: 'Loyalty Program',
+						description: 'Tiers, points economy & top members',
+						href: '/crm?view=loyalty',
+						icon: Crown,
+						permission: 'loyalty.read'
+					}
+				]
 			},
 			{
-				label: 'Promotions',
-				description: 'Discounts & Deals',
-				href: '/promotions',
-				icon: Tag,
-				permission: 'products.write'
+				id: 'inventory',
+				label: 'Inventory',
+				description: 'Catalog & bulk imports',
+				icon: Boxes,
+				defaultOpen: true,
+				children: [
+					{
+						label: 'Catalog',
+						description: 'Products, categories & partners',
+						href: '/catalog',
+						icon: Boxes,
+						permission: 'products.read'
+					},
+					{
+						label: 'Bulk Ops',
+						description: 'Imports, exports & automation',
+						href: '/bulk',
+						icon: UploadCloud,
+						permission: 'bulk.import'
+					}
+				]
 			},
 			{
-				label: 'Pricing',
-				description: 'Contracts & price books',
-				href: '/pricing',
+				id: 'operations',
+				label: 'Operations',
+				description: 'Control tower, batches, transfers, counts & labels',
+				icon: Workflow,
+				permission: 'inventory.view',
+				defaultOpen: true,
+				children: [
+					{
+						label: 'Overview',
+						description: 'Live control tower, expiry watch & stock movements',
+						href: '/operations?task=overview',
+						icon: LayoutDashboard,
+						permission: 'inventory.view',
+						defaultForPath: true
+					},
+					{
+						label: 'Batches & Lots',
+						description: 'Global FEFO batch explorer & expiry management',
+						href: '/operations?task=batches',
+						icon: Boxes,
+						permission: 'inventory.view'
+					},
+					{
+						label: 'Adjust Stock',
+						description: 'Correct on-hand stock with reason codes',
+						href: '/operations?task=adjust',
+						icon: Activity,
+						permission: 'products.write'
+					},
+					{
+						label: 'Receive Batch',
+						description: 'Post a new traceable inventory batch',
+						href: '/operations?task=receive',
+						icon: PackagePlus,
+						permission: 'products.write'
+					},
+					{
+						label: 'Stock Transfers',
+						description: 'Move stock between locations',
+						href: '/operations?task=transfer',
+						icon: ArrowRightLeft,
+						permission: 'products.write'
+					},
+					{
+						label: 'Split Batch',
+						description: 'Cut coils, spools or bulk packs into remnants',
+						href: '/operations?task=split',
+						icon: Scissors,
+						permission: 'inventory.write'
+					},
+					{
+						label: 'Cycle Count',
+						description: 'Location stocktake & variance posting',
+						href: '/operations?task=count',
+						icon: ClipboardCheck,
+						permission: 'inventory.write'
+					},
+					{
+						label: 'Labels & Barcodes',
+						description: 'Barcode lookup, Code 128 & QR printing',
+						href: '/operations?task=labels',
+						icon: Barcode,
+						permission: 'inventory.view'
+					}
+				]
+			},
+			{
+				id: 'procurement',
+				label: 'Procurement',
+				description: 'Replenishment & supplier returns',
+				icon: ShoppingCart,
+				children: [
+					{
+						label: 'Purchase Orders',
+						description: 'Replenishment & receiving',
+						href: '/purchase-orders',
+						icon: ShoppingCart,
+						permission: 'inventory.view'
+					},
+					{
+						label: 'Purchase Returns',
+						description: 'Supplier returns & credit notes',
+						href: '/purchase-returns',
+						icon: PackageMinus,
+						permission: 'inventory.view'
+					}
+				]
+			},
+			{
+				id: 'pricing-offers',
+				label: 'Pricing & Offers',
+				description: 'Price books, contracts & deals',
 				icon: BadgeDollarSign,
-				permission: 'pricing.read'
+				children: [
+					{
+						label: 'Pricing',
+						description: 'Contracts & price books',
+						href: '/pricing',
+						icon: BadgeDollarSign,
+						permission: 'pricing.read'
+					},
+					{
+						label: 'Promotions',
+						description: 'Live, scheduled & paused campaigns',
+						href: '/promotions?view=campaigns',
+						icon: Megaphone,
+						permission: 'products.write',
+						defaultForPath: true
+					},
+					{
+						label: 'Promotion Archive',
+						description: 'Retired campaigns you can restore',
+						href: '/promotions?view=archive',
+						icon: Archive,
+						permission: 'products.write'
+					}
+				]
+			}
+		]
+	},
+	{
+		title: 'Finance & Insights',
+		items: [
+			{
+				id: 'finance',
+				label: 'Finance',
+				description: 'Ledger, statements, AR & AP',
+				icon: Landmark,
+				permission: 'reports.financial',
+				children: [
+					{
+						label: 'Statements',
+						description: 'P&L, balance sheet & trial balance',
+						href: '/finance?view=statements',
+						icon: FileChartColumn,
+						permission: 'reports.financial',
+						defaultForPath: true
+					},
+					{
+						label: 'Journal Entries',
+						description: 'Double-entry postings & reversals',
+						href: '/finance?view=journals',
+						icon: ScrollText,
+						permission: 'reports.financial'
+					},
+					{
+						label: 'Receivables',
+						description: 'Customer credit & collections',
+						href: '/finance?view=receivables',
+						icon: HandCoins,
+						permission: 'reports.financial'
+					},
+					{
+						label: 'Payables',
+						description: 'Supplier bills & payments',
+						href: '/finance?view=payables',
+						icon: Receipt,
+						permission: 'reports.financial'
+					},
+					{
+						label: 'Expenses',
+						description: 'Shop operating expenses',
+						href: '/finance?view=expenses',
+						icon: Wallet,
+						permission: 'reports.financial'
+					},
+					{
+						label: 'Periods',
+						description: 'Open & close accounting periods',
+						href: '/finance?view=periods',
+						icon: CalendarRange,
+						permission: 'reports.financial'
+					},
+					{
+						label: 'Accounting Setup',
+						description: 'Chart of accounts & tax classes',
+						href: '/finance?view=setup',
+						icon: Settings2,
+						permission: 'reports.financial'
+					}
+				]
+			},
+			{
+				id: 'analytics',
+				label: 'Analytics',
+				description: 'Forecasting & performance reports',
+				icon: BarChart3,
+				children: [
+					{
+						label: 'Intelligence',
+						description: 'Forecasts & sales trends',
+						href: '/intelligence',
+						icon: ActivitySquare,
+						permission: 'reports.sales'
+					},
+					{
+						label: 'Reports',
+						description: 'Advanced analytics & exports',
+						href: '/reports',
+						icon: BarChart3,
+						permission: 'reports.view'
+					}
+				]
 			}
 		]
 	},
@@ -143,48 +384,72 @@ export const navSections: NavSection[] = [
 		title: 'Control',
 		items: [
 			{
-				label: 'Notification Center',
-				description: 'Inbox & past notification history',
-				href: '/notifications',
+				id: 'notifications-group',
+				label: 'Notifications',
+				description: 'Inbox history & alert rules',
 				icon: Bell,
-				permission: 'notifications.read'
+				children: [
+					{
+						label: 'Notification Center',
+						description: 'Inbox & past notification history',
+						href: '/notifications',
+						icon: Bell,
+						permission: 'notifications.read'
+					},
+					{
+						label: 'Live Alerts',
+						description: 'Stock, expiry & overstock incidents',
+						href: '/alerts?view=live',
+						icon: Siren,
+						permission: 'alerts.view',
+						defaultForPath: true
+					},
+					{
+						label: 'Stock Thresholds',
+						description: 'Per-product alert levels',
+						href: '/alerts?view=thresholds',
+						icon: SlidersHorizontal,
+						permission: 'alerts.manage'
+					},
+					{
+						label: 'Alert Routing',
+						description: 'Who gets which alert, and how',
+						href: '/alerts?view=routing',
+						icon: Route,
+						permission: 'alerts.manage'
+					}
+				]
 			},
 			{
-				label: 'Alerts & Notifications',
-				description: 'Thresholds, incidents, escalations',
-				href: '/alerts',
-				icon: BellRing,
-				permission: 'alerts.view'
-			},
-			{
-				label: 'Bulk Ops',
-				description: 'Imports, exports, automation',
-				href: '/bulk',
-				icon: UploadCloud,
-				permission: 'bulk.import'
-			},
-			{
-				label: 'User Access',
-				description: 'Approvals & roles',
-				href: '/users',
+				id: 'team-access',
+				label: 'Team & Access',
+				description: 'Shifts, roles & audit trail',
 				icon: Users2,
-				permission: 'users.view'
+				children: [
+					{
+						label: 'Time Tracking',
+						description: 'Clock in/out and manage shifts',
+						href: '/time-tracking',
+						icon: Clock
+					},
+					{
+						label: 'User Access',
+						description: 'Approvals & roles',
+						href: '/users',
+						icon: Users2,
+						permission: 'users.view'
+					},
+					{
+						label: 'Audit Trail',
+						description: 'Activity & change history',
+						href: '/audit',
+						icon: ShieldCheck,
+						permission: 'reports.financial'
+					}
+				]
 			},
 			{
-				label: 'Finance',
-				description: 'Ledger, statements & receivables',
-				href: '/finance',
-				icon: Landmark,
-				permission: 'reports.financial'
-			},
-			{
-				label: 'Audit Trail',
-				description: 'Activity & change history',
-				href: '/audit',
-				icon: ShieldCheck,
-				permission: 'reports.financial'
-			},
-			{
+				id: 'settings',
 				label: 'Settings',
 				description: 'Configuration & RBAC',
 				href: '/settings',
@@ -194,3 +459,59 @@ export const navSections: NavSection[] = [
 		]
 	}
 ];
+
+export function isNavRouteActive(
+	href: string,
+	pathname: string,
+	search = '',
+	exact = false,
+	defaultForPath = false
+): boolean {
+	const [targetPath, targetQuery] = href.split('?');
+	const pathMatches =
+		exact || targetPath === '/'
+			? pathname === targetPath
+			: pathname === targetPath || pathname.startsWith(`${targetPath}/`);
+
+	if (!pathMatches) return false;
+	if (!targetQuery) return true;
+
+	const currentParams = new URLSearchParams(search);
+	const targetParams = new URLSearchParams(targetQuery);
+
+	let allMatch = true;
+	let anyPresent = false;
+	for (const [k, v] of targetParams.entries()) {
+		const actual = currentParams.get(k);
+		if (actual !== null) anyPresent = true;
+		if (actual !== v) allMatch = false;
+	}
+
+	if (allMatch) return true;
+	if (defaultForPath && !anyPresent && pathname === targetPath) return true;
+	return false;
+}
+
+export function flattenNavLinks(
+	sections: NavSection[]
+): { label: string; href: string; exact?: boolean; defaultForPath?: boolean }[] {
+	const links: { label: string; href: string; exact?: boolean; defaultForPath?: boolean }[] = [];
+	for (const section of sections) {
+		for (const item of section.items) {
+			if (item.href) {
+				links.push({ label: item.label, href: item.href, exact: item.exact });
+			}
+			if (item.children) {
+				for (const child of item.children) {
+					links.push({
+						label: child.label,
+						href: child.href,
+						exact: child.exact,
+						defaultForPath: child.defaultForPath
+					});
+				}
+			}
+		}
+	}
+	return links;
+}
