@@ -28,6 +28,53 @@ groups:
           summary: "High p95 latency on backend"
           description: "95th percentile latency is above 1 second."
 
+  - name: identity-alerts
+    rules:
+      - alert: KeycloakDown
+        expr: up{job="keycloak"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Keycloak is down"
+          description: "Keycloak has been unreachable for more than 2 minutes. New logins and password resets will fail."
+
+      - alert: KeycloakHighHeapUsage
+        expr: jvm_memory_usage_after_gc{job="keycloak"} > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keycloak heap usage is above 90%"
+          description: "Keycloak has been using more than 90% of its heap after GC for 10 minutes."
+
+      - alert: KeycloakServerErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{job="keycloak",status=~"5.."}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keycloak is returning server errors"
+          description: "More than one 5xx response per second has been observed for 5 minutes."
+
+      - alert: KeycloakLoginFailureSpike
+        expr: sum(rate(http_server_requests_seconds_count{job="keycloak",uri="/realms/{realm}/protocol/{protocol}/token",status=~"400|401"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keycloak login failures are elevated"
+          description: "The token endpoint is returning 400/401 responses at more than 0.1 per second for 5 minutes."
+
+      - alert: KeycloakAdminChange
+        expr: sum(rate(http_server_requests_seconds_count{job="keycloak",uri=~"/admin/realms/.*",method=~"POST|PUT|DELETE"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: info
+        annotations:
+          summary: "Keycloak administrative change observed"
+          description: "An administrative write occurred. Correlate it with the Keycloak admin event log and operator change ticket."
+
   - name: infrastructure-alerts
     rules:
       - alert: PostgresDown

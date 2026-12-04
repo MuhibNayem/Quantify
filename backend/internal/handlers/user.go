@@ -4,11 +4,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"inventory/backend/internal/auth"
@@ -17,32 +14,40 @@ import (
 	appErrors "inventory/backend/internal/errors"
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
+	"inventory/backend/internal/services"
 )
 
 type UserHandler struct {
 	userRepo repository.UserRepository
 	cfg      *config.Config
+	identity *services.IdentityService
+	roleSync *services.RoleSyncService
+	db       *gorm.DB
 }
 
-func NewUserHandler(userRepo repository.UserRepository, cfg *config.Config) *UserHandler {
+func NewUserHandler(userRepo repository.UserRepository, cfg *config.Config, identity *services.IdentityService) *UserHandler {
 	return &UserHandler{
 		userRepo: userRepo,
 		cfg:      cfg,
+		identity: identity,
 	}
 }
 
-func resolveRefreshTTL(cfg *config.Config) time.Duration {
-	if cfg == nil || cfg.RefreshTokenTTL <= 0 {
-		return 720 * time.Hour
-	}
-	return cfg.RefreshTokenTTL
+func (h *UserHandler) WithRoleSync(sync *services.RoleSyncService) *UserHandler {
+	h.roleSync = sync
+	return h
+}
+
+func (h *UserHandler) WithDB(db *gorm.DB) *UserHandler {
+	h.db = db
+	return h
 }
 
 func (h *UserHandler) secureCookies() bool {
 	if h.cfg == nil {
 		return false
 	}
-	return h.secureCookies()
+	return auth.SecureCookies(h.cfg.AppEnv)
 }
 
 // ListUsers godoc
@@ -60,23 +65,100 @@ func (h *UserHandler) secureCookies() bool {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /users [get]
 func (h *UserHandler) ListUsers(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	if limit > 200 {
-		limit = 200 // Cap at 200 to prevent abuse
+	page, limit, offset := parseGridPageLimit(c, 50, 200)
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	search := strings.TrimSpace(c.Query("q"))
+	usernameFilter := strings.TrimSpace(c.Query("username"))
+	emailFilter := strings.TrimSpace(c.Query("email"))
+	roleFilter := strings.TrimSpace(c.Query("role"))
+	sortBy := strings.TrimSpace(c.Query("sortBy"))
+
+	if h.db != nil && (usernameFilter != "" || emailFilter != "" || roleFilter != "" || sortBy != "") {
+		q := h.db.WithContext(c.Request.Context()).Model(&domain.User{})
+		if status == "approved" {
+			q = q.Where("users.is_active = ?", true)
+		} else if status == "pending" {
+			q = q.Where("users.is_active = ?", false)
+		}
+		if search != "" {
+			like := "%" + strings.ToLower(search) + "%"
+			q = q.Where("(LOWER(users.username) LIKE ? OR LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ? OR LOWER(users.email) LIKE ?)", like, like, like, like)
+		}
+		if usernameFilter != "" {
+			like := "%" + strings.ToLower(usernameFilter) + "%"
+			q = q.Where("(LOWER(users.username) LIKE ? OR LOWER(users.first_name) LIKE ? OR LOWER(users.last_name) LIKE ?)", like, like, like)
+		}
+		if roleFilter != "" {
+			q = q.Where("EXISTS (SELECT 1 FROM roles r WHERE r.id = users.role_id AND LOWER(r.name) = ?)", strings.ToLower(roleFilter))
+		}
+
+		orderClause := parseGridSort(c, map[string]string{
+			"username":   "users.username",
+			"email":      "users.email",
+			"status":     "users.is_active",
+			"createdat":  "users.created_at",
+			"created_at": "users.created_at",
+		}, "users.created_at DESC") + ", users.id DESC"
+
+		// Email may be PII-encrypted at rest (decrypted in GORM AfterFind); filter in memory after decrypt when emailFilter is active
+		if emailFilter != "" {
+			var allUsers []domain.User
+			if err := q.Preload("Role").Order(orderClause).Find(&allUsers).Error; err != nil {
+				c.Error(appErrors.NewAppError("Failed to list users", http.StatusInternalServerError, err))
+				return
+			}
+			needle := strings.ToLower(emailFilter)
+			filtered := make([]domain.User, 0, len(allUsers))
+			for _, u := range allUsers {
+				if strings.Contains(strings.ToLower(u.Email), needle) {
+					filtered = append(filtered, u)
+				}
+			}
+			total := int64(len(filtered))
+			start := offset
+			if start > len(filtered) {
+				start = len(filtered)
+			}
+			end := start + limit
+			if end > len(filtered) {
+				end = len(filtered)
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"users":        filtered[start:end],
+				"totalItems":   total,
+				"currentPage":  page,
+				"totalPages":   (total + int64(limit) - 1) / int64(limit),
+				"itemsPerPage": limit,
+			})
+			return
+		}
+
+		var total int64
+		if err := q.Count(&total).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to count users", http.StatusInternalServerError, err))
+			return
+		}
+
+		var users []domain.User
+		if err := q.Preload("Role").Order(orderClause).Limit(limit).Offset(offset).Find(&users).Error; err != nil {
+			c.Error(appErrors.NewAppError("Failed to list users", http.StatusInternalServerError, err))
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"users":        users,
+			"totalItems":   total,
+			"currentPage":  page,
+			"totalPages":   (total + int64(limit) - 1) / int64(limit),
+			"itemsPerPage": limit,
+		})
+		return
 	}
-	status := strings.ToLower(c.Query("status"))
-	search := c.Query("q")
 
 	users, total, err := h.userRepo.ListUsers(page, limit, status, search)
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to list users", http.StatusInternalServerError, err))
 		return
-	}
-
-	// Remove passwords from response
-	for i := range users {
-		users[i].Password = ""
 	}
 
 	// Return paginated response
@@ -91,189 +173,8 @@ func (h *UserHandler) ListUsers(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// RegisterUser godoc
-// @Summary Register a new user
-// @Description Create a new user account
-// @Tags users
-// @Accept json
-// @Produce json
-// @Param user body requests.UserRegisterRequest true "User registration request"
-// @Success 201 {object} domain.User
-// @Failure 400 {object} map[string]interface{} "Bad Request"
-// @Failure 500 {object} map[string]interface{} "Internal Server Error"
-// @Router /users/register [post]
-func (h *UserHandler) RegisterUser(c *gin.Context) {
-	var req requests.UserRegisterRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
-		return
-	}
-
-	// Check if any user already exists
-	userCount, err := h.userRepo.CountUsers()
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to check for existing users", http.StatusInternalServerError, err))
-		return
-	}
-
-	var user domain.User
-	var role *domain.Role
-
-	// Lookup the role
-	roleName := req.Role
-	// Enforce Admin for first user
-	if userCount <= 1 {
-		roleName = "Admin"
-		if req.Role != "Admin" {
-			c.Error(appErrors.NewAppError("The first user must be an Admin", http.StatusBadRequest, nil))
-			return
-		}
-	}
-
-	role, err = h.userRepo.GetRoleByName(roleName)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Invalid role", http.StatusBadRequest, err))
-		return
-	}
-
-	user = domain.User{
-		Username:    req.Username,
-		RoleID:      role.ID,
-		Role:        *role,
-		RoleName:    role.Name,
-		LegacyRole:  role.Name, // Populate legacy column
-		FirstName:   req.FirstName,
-		LastName:    req.LastName,
-		Email:       req.Email,
-		PhoneNumber: req.PhoneNumber,
-		Address:     req.Address,
-		IsActive:    userCount <= 1, // First human user is active by default (AI agent is 0)
-	}
-
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to hash password", http.StatusInternalServerError, err))
-		return
-	}
-	user.Password = string(hashedPassword)
-
-	if err := h.userRepo.CreateUser(&user); err != nil {
-		c.Error(appErrors.NewAppError("Failed to create user", http.StatusInternalServerError, err))
-		return
-	}
-
-	user.Password = ""
-	c.JSON(http.StatusCreated, user)
-}
-
-// LoginUser godoc
-// @Summary Log in a user
-// @Description Authenticate user and return a JWT token
-// @Tags users
-// @Accept json
-// @Produce json
-// @Param user body requests.UserLoginRequest true "User login request"
-// @Success 200 {object} map[string]interface{} "Login successful, returns JWT token"
-// @Failure 400 {object} map[string]interface{} "Bad Request"
-// @Failure 401 {object} map[string]interface{} "Unauthorized: Invalid credentials"
-// @Failure 500 {object} map[string]interface{} "Internal Server Error"
-// @Router /users/login [post]
-func (h *UserHandler) LoginUser(c *gin.Context) {
-	var req requests.UserLoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
-		return
-	}
-
-	var user *domain.User
-	// Preload Role AND Permissions
-	user, err := h.userRepo.GetUserByUsername(req.Username)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.Error(appErrors.NewAppError("Invalid credentials", http.StatusUnauthorized, nil))
-			return
-		}
-		c.Error(appErrors.NewAppError("Database error", http.StatusInternalServerError, err))
-		return
-	}
-
-	// Check if user is active
-	if !user.IsActive {
-		c.Error(appErrors.NewAppError("Account not active. Please contact an administrator.", http.StatusUnauthorized, nil))
-		return
-	}
-
-	// Compare password
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
-		c.Error(appErrors.NewAppError("Invalid credentials", http.StatusUnauthorized, nil))
-		return
-	}
-
-	// Dynamic RBAC Migration: LegacyRole removed.
-	// if user.RoleID == 0 && user.LegacyRole != "" { ... }
-
-	// Fallback/Safety: If still no role, try to default to Customer or fail
-	if user.Role.ID == 0 {
-		c.Error(appErrors.NewAppError("User has no role assigned. Please contact support.", http.StatusForbidden, nil))
-		return
-	}
-
-	accessToken, refreshToken, accessJTI, err := auth.GenerateTokens(user.ID, user.Role.Name)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to generate tokens", http.StatusInternalServerError, err))
-		return
-	}
-
-	// Store tokens in Redis using JTI for Access Token
-	accessTokenExpiresAt := time.Now().Add(8 * time.Hour)
-	if err := repository.SetCache("access_token:"+accessJTI, user.ID, time.Until(accessTokenExpiresAt)); err != nil {
-		c.Error(appErrors.NewAppError("Failed to store access token", http.StatusInternalServerError, err))
-		return
-	}
-
-	refreshTokenExpiresAt := time.Now().Add(resolveRefreshTTL(h.cfg))
-	if err := repository.SetCache("refresh_token:"+refreshToken, user.ID, time.Until(refreshTokenExpiresAt)); err != nil {
-		c.Error(appErrors.NewAppError("Failed to store refresh token", http.StatusInternalServerError, err))
-		return
-	}
-
-	csrfToken, err := auth.GenerateCSRFToken(user.ID)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to generate CSRF token", http.StatusInternalServerError, err))
-		return
-	}
-
-	// Extract permissions
-	var permissions []string
-	if user.Role.Permissions != nil {
-		for _, p := range user.Role.Permissions {
-			permissions = append(permissions, p.Name)
-		}
-	}
-
-	logrus.WithFields(logrus.Fields{
-		"role":        user.Role.Name,
-		"role_id":     user.Role.ID,
-		"permissions": len(permissions),
-	}).Debug("LoginUser resolved role permissions")
-
-	auth.SetSessionCookies(c, accessToken, refreshToken, csrfToken, resolveRefreshTTL(h.cfg), h.secureCookies())
-
-	user.Password = ""
-	// Tokens live only in httpOnly cookies; the SPA receives identity and the
-	// non-secret CSRF token needed for the double-submit header.
-	c.JSON(http.StatusOK, gin.H{
-		"csrfToken":   csrfToken,
-		"user":        user,
-		"permissions": permissions,
-		"expiresIn":   int(auth.AccessTokenTTL.Seconds()),
-	})
-}
-
 // GetCurrentUser godoc
 // @Summary Get the authenticated user
-// @Description Returns the current user and effective permissions. Used by the
-// SPA to validate its cookie session after a reload.
 // @Tags users
 // @Produce json
 // @Security BearerAuth
@@ -315,148 +216,17 @@ func (h *UserHandler) GetCurrentUser(c *gin.Context) {
 		auth.SetCSRFCookie(c, csrfToken, h.secureCookies())
 	}
 
-	user.Password = ""
 	c.JSON(http.StatusOK, gin.H{"user": user, "permissions": permissions, "csrfToken": csrfToken})
 }
 
-// RefreshToken godoc
-// @Summary Refresh access token
-// @Description Get a new access token using a refresh token
-// @Tags users
-// @Accept json
-// @Produce json
-// @Param token body requests.RefreshTokenRequest true "Refresh token request"
-// @Security BearerAuth
-// @Success 200 {object} map[string]interface{} "New access token"
-// @Failure 400 {object} map[string]interface{} "Bad Request"
-// @Failure 401 {object} map[string]interface{} "Unauthorized: Invalid refresh token"
-// @Failure 500 {object} map[string]interface{} "Internal Server Error"
-// @Router /users/refresh-token [post]
-func (h *UserHandler) RefreshToken(c *gin.Context) {
-	var req requests.RefreshTokenRequest
-	if c.Request.ContentLength > 0 {
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
-			return
-		}
-	}
-
-	refreshToken := auth.RefreshTokenFromRequest(c, req.RefreshToken)
-	if refreshToken == "" {
-		c.Error(appErrors.NewAppError("Refresh token required", http.StatusUnauthorized, nil))
-		return
-	}
-
-	// Check if refresh token is in Redis
-	userID, err := repository.GetCache("refresh_token:" + refreshToken)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to check refresh token", http.StatusInternalServerError, err))
-		return
-	}
-	if userID == "" {
-		c.Error(appErrors.NewAppError("Invalid refresh token", http.StatusUnauthorized, nil))
-		return
-	}
-
-	// Invalidate old refresh token
-	if err := repository.DeleteCache("refresh_token:" + refreshToken); err != nil {
-		c.Error(appErrors.NewAppError("Failed to invalidate old refresh token", http.StatusInternalServerError, err))
-		return
-	}
-
-	user, err := h.userRepo.GetUserByID(userID)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to fetch user", http.StatusInternalServerError, err))
-		return
-	}
-
-	accessToken, refreshToken, accessJTI, err := auth.GenerateTokens(user.ID, user.Role.Name)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to generate tokens", http.StatusInternalServerError, err))
-		return
-	}
-
-	accessTokenExpiresAt := time.Now().Add(8 * time.Hour)
-	if err := repository.SetCache("access_token:"+accessJTI, user.ID, time.Until(accessTokenExpiresAt)); err != nil {
-		c.Error(appErrors.NewAppError("Failed to store access token", http.StatusInternalServerError, err))
-		return
-	}
-
-	refreshTokenExpiresAt := time.Now().Add(resolveRefreshTTL(h.cfg))
-	if err := repository.SetCache("refresh_token:"+refreshToken, user.ID, time.Until(refreshTokenExpiresAt)); err != nil {
-		c.Error(appErrors.NewAppError("Failed to store refresh token", http.StatusInternalServerError, err))
-		return
-	}
-
-	if oldCSRF := auth.CSRFTokenFromRequest(c); oldCSRF != "" {
-		_ = auth.InvalidateCSRFToken(oldCSRF)
-	}
-	csrfToken, err := auth.GenerateCSRFToken(user.ID)
-	if err != nil {
-		c.Error(appErrors.NewAppError("Failed to generate CSRF token", http.StatusInternalServerError, err))
-		return
-	}
-
-	auth.SetSessionCookies(c, accessToken, refreshToken, csrfToken, resolveRefreshTTL(h.cfg), h.secureCookies())
-	c.JSON(http.StatusOK, gin.H{
-		"csrfToken": csrfToken,
-		"expiresIn": int(auth.AccessTokenTTL.Seconds()),
-	})
-}
-
-// LogoutUser godoc
-// @Summary Log out a user
-// @Description Invalidate both the access and refresh tokens
-// @Tags users
-// @Accept json
-// @Produce json
-// @Param token body requests.RefreshTokenRequest true "Refresh token request"
-// @Security BearerAuth
-// @Success 200 {object} map[string]interface{} "Logout successful"
-// @Failure 400 {object} map[string]interface{} "Bad Request"
-// @Failure 500 {object} map[string]interface{} "Internal Server Error"
-// @Router /users/logout [post]
-func (h *UserHandler) LogoutUser(c *gin.Context) {
-	var req requests.RefreshTokenRequest
-	if c.Request.ContentLength > 0 {
-		_ = c.ShouldBindJSON(&req) // body is optional; cookies carry the session
-	}
-
-	// Invalidate refresh token (cookie or explicit body token).
-	if refreshToken := auth.RefreshTokenFromRequest(c, req.RefreshToken); refreshToken != "" {
-		if err := repository.DeleteCache("refresh_token:" + refreshToken); err != nil {
-			c.Error(appErrors.NewAppError("Failed to invalidate refresh token", http.StatusInternalServerError, err))
-			return
-		}
-	}
-
-	// Invalidate access token (header or cookie).
-	if tokenString := auth.AccessTokenFromRequest(c); tokenString != "" {
-		if claims, err := auth.GetTokenClaims(tokenString); err == nil && claims.ID != "" {
-			_ = repository.DeleteCache("access_token:" + claims.ID)
-		}
-	}
-
-	if csrfToken := auth.CSRFTokenFromRequest(c); csrfToken != "" {
-		_ = auth.InvalidateCSRFToken(csrfToken)
-	}
-
-	auth.ClearSessionCookies(c, h.secureCookies())
-	c.JSON(http.StatusOK, gin.H{"message": "Logout successful"})
-}
-
 // GetUser godoc
-// @Summary Get user details by ID
-// @Description Get details of a specific user by ID
+// @Summary Get a user by ID
 // @Tags users
-// @Accept json
 // @Produce json
-// @Param id path int true "User ID"
 // @Security BearerAuth
-// @Success 200 {object} domain.User
-// @Failure 401 {object} map[string]interface{} "Unauthorized"
-// @Failure 404 {object} map[string]interface{} "User not found"
-// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Param id path string true "User ID"
+// @Success 200 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{} "Not Found"
 // @Router /users/{id} [get]
 func (h *UserHandler) GetUser(c *gin.Context) {
 	id := c.Param("id")
@@ -474,8 +244,6 @@ func (h *UserHandler) GetUser(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Forbidden", http.StatusForbidden, nil))
 		return
 	}
-	// Do not return hashed password
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
 }
 
@@ -488,7 +256,7 @@ func (h *UserHandler) GetUser(c *gin.Context) {
 // @Param id path int true "User ID"
 // @Param user body requests.UserUpdateRequest true "User update request"
 // @Security BearerAuth
-// @Success 200 {object} domain.User
+// @Success 200 {object} map[string]interface{}
 // @Failure 400 {object} map[string]interface{} "Bad Request"
 // @Failure 401 {object} map[string]interface{} "Unauthorized"
 // @Failure 404 {object} map[string]interface{} "User not found"
@@ -511,6 +279,7 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to fetch user", http.StatusInternalServerError, err))
 		return
 	}
+	oldRoleName := user.Role.Name
 
 	// Get the role of the authenticated user from the context
 	authUserRoleVal, exists := c.Get("role")
@@ -535,18 +304,14 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	if req.Username != "" {
 		user.Username = req.Username
 	}
-	if req.Password != "" {
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			c.Error(appErrors.NewAppError("Failed to hash password", http.StatusInternalServerError, err))
-			return
-		}
-		user.Password = string(hashedPassword)
-	}
 	if req.Role != "" {
 		role, err := h.userRepo.GetRoleByName(req.Role)
 		if err != nil {
 			c.Error(appErrors.NewAppError("Invalid role", http.StatusBadRequest, err))
+			return
+		}
+		if role.Name != oldRoleName && user.KeycloakSub == "" {
+			c.Error(appErrors.NewAppError("Cannot change the role of a user that is not linked to Keycloak", http.StatusConflict, nil))
 			return
 		}
 		user.RoleID = role.ID
@@ -574,8 +339,69 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	user.Password = "" // Don't return password
+	if req.Role != "" && req.Role != oldRoleName {
+		if h.roleSync != nil && h.roleSync.Enabled() {
+			if _, err := h.roleSync.SyncAll(c.Request.Context()); err != nil {
+				c.Error(appErrors.NewAppError("User role saved locally but Keycloak synchronization failed: "+err.Error(), http.StatusBadGateway, err))
+				return
+			}
+			if err := h.roleSync.SyncUserRole(c.Request.Context(), user.KeycloakSub, user.Role.Name); err != nil {
+				c.Error(appErrors.NewAppError("User role saved locally but Keycloak user-role synchronization failed: "+err.Error(), http.StatusBadGateway, err))
+				return
+			}
+		}
+		if h.identity != nil {
+			_ = h.identity.InvalidateUserSessions(user.ID)
+		}
+	}
+
 	c.JSON(http.StatusOK, user)
+}
+
+// ResetUserPassword godoc
+// @Summary Reset a user's password through the identity provider
+// @Tags users
+// @Accept json
+// @Produce json
+// @Param id path int true "User ID"
+// @Param password body map[string]string true "New password"
+// @Security BearerAuth
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Bad Request"
+// @Failure 401 {object} map[string]interface{} "Unauthorized"
+// @Failure 404 {object} map[string]interface{} "User not found"
+// @Failure 502 {object} map[string]interface{} "Identity provider error"
+// @Router /users/{id}/password [put]
+func (h *UserHandler) ResetUserPassword(c *gin.Context) {
+	var req struct {
+		Password string `json:"password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
+		return
+	}
+	user, err := h.userRepo.GetUserByID(c.Param("id"))
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			c.Error(appErrors.NewAppError("User not found", http.StatusNotFound, err))
+			return
+		}
+		c.Error(appErrors.NewAppError("Failed to fetch user", http.StatusInternalServerError, err))
+		return
+	}
+	if err := validatePassword(req.Password, user.Username, user.Email); err != nil {
+		c.Error(appErrors.NewAppError(err.Error(), http.StatusBadRequest, err))
+		return
+	}
+	if h.identity == nil {
+		c.Error(appErrors.NewAppError("Identity service unavailable", http.StatusServiceUnavailable, nil))
+		return
+	}
+	if err := h.identity.ResetPassword(c.Request.Context(), user.ID, req.Password); err != nil {
+		c.Error(appErrors.NewAppError("Failed to reset password", http.StatusBadGateway, err))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Password reset successfully"})
 }
 
 // DeleteUser godoc
@@ -603,7 +429,12 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 		return
 	}
 
-	if err := h.userRepo.DeleteUser(user); err != nil {
+	if h.identity != nil {
+		if err := h.identity.DeleteManagedUser(c.Request.Context(), user); err != nil {
+			c.Error(appErrors.NewAppError("Failed to delete user", http.StatusInternalServerError, err))
+			return
+		}
+	} else if err := h.userRepo.DeleteUser(user); err != nil {
 		c.Error(appErrors.NewAppError("Failed to delete user", http.StatusInternalServerError, err))
 		return
 	}
@@ -619,7 +450,7 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 // @Produce json
 // @Param id path int true "User ID"
 // @Security BearerAuth
-// @Success 200 {object} domain.User
+// @Success 200 {object} map[string]interface{}
 // @Failure 401 {object} map[string]interface{} "Unauthorized"
 // @Failure 404 {object} map[string]interface{} "User not found"
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
@@ -637,13 +468,66 @@ func (h *UserHandler) ApproveUser(c *gin.Context) {
 	}
 
 	user.IsActive = true
+	user.DeactivatedAt = nil
 	if err := h.userRepo.UpdateUser(user); err != nil {
 		c.Error(appErrors.NewAppError("Failed to approve user", http.StatusInternalServerError, err))
 		return
 	}
 
-	user.Password = ""
 	c.JSON(http.StatusOK, user)
+}
+
+// DeactivateUser godoc
+// @Summary Deactivate a user and start the retention clock
+// @Tags users
+// @Produce json
+// @Param id path int true "User ID"
+// @Security BearerAuth
+// @Success 200 {object} domain.User
+// @Failure 403 {object} map[string]interface{} "Only Admins may deactivate users"
+// @Failure 404 {object} map[string]interface{} "User not found"
+// @Router /users/{id}/deactivate [put]
+func (h *UserHandler) DeactivateUser(c *gin.Context) {
+	roleVal, _ := c.Get("role")
+	if role, _ := roleVal.(string); role != "Admin" {
+		c.Error(appErrors.NewAppError("Only Admins can deactivate users", http.StatusForbidden, nil))
+		return
+	}
+	id := c.Param("id")
+	user, err := h.userRepo.GetUserByID(id)
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			c.Error(appErrors.NewAppError("User not found", http.StatusNotFound, err))
+			return
+		}
+		c.Error(appErrors.NewAppError("Failed to fetch user", http.StatusInternalServerError, err))
+		return
+	}
+	user.IsActive = false
+	if err := h.userRepo.UpdateUser(user); err != nil {
+		c.Error(appErrors.NewAppError("Failed to deactivate user", http.StatusInternalServerError, err))
+		return
+	}
+	if h.identity != nil {
+		_ = h.identity.InvalidateUserSessions(user.ID)
+	}
+	actor, _ := c.Get("user_id")
+	actorID, _ := actor.(uint)
+	_ = repository.WriteAudit(c.Request.Context(), h.userRepoDB(), &domain.AuditLog{
+		Action:   "USER_DEACTIVATE",
+		Entity:   "User",
+		EntityID: id,
+		UserID:   actorID,
+		Changes:  `{"isActive":false}`,
+	})
+	c.JSON(http.StatusOK, user)
+}
+
+func (h *UserHandler) userRepoDB() *gorm.DB {
+	if h.db != nil {
+		return h.db
+	}
+	return repository.DB()
 }
 
 func canAccessUser(c *gin.Context, targetUserID uint) bool {

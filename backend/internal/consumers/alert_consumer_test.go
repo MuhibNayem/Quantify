@@ -35,28 +35,25 @@ func TestLoadSubscribedUsers_FindsByRoleName(t *testing.T) {
 	require.NoError(t, db.Create(&managerRole).Error)
 
 	require.NoError(t, db.Create(&domain.User{
-		Username:   "alice",
-		Password:   "x",
-		Email:      "alice@example.com",
+		Username:    "alice",
+		Email:       "alice@example.com",
 		PhoneNumber: "1111111111",
-		RoleID:     managerRole.ID,
+		RoleID:      managerRole.ID,
 	}).Error)
 	require.NoError(t, db.Create(&domain.User{
-		Username:   "bob",
-		Password:   "x",
-		Email:      "bob@example.com",
+		Username:    "bob",
+		Email:       "bob@example.com",
 		PhoneNumber: "2222222222",
-		RoleID:     managerRole.ID,
+		RoleID:      managerRole.ID,
 	}).Error)
 
 	clerkRole := domain.Role{Name: "Clerk"}
 	require.NoError(t, db.Create(&clerkRole).Error)
 	require.NoError(t, db.Create(&domain.User{
-		Username:   "carol",
-		Password:   "x",
-		Email:      "carol@example.com",
+		Username:    "carol",
+		Email:       "carol@example.com",
 		PhoneNumber: "3333333333",
-		RoleID:     clerkRole.ID,
+		RoleID:      clerkRole.ID,
 	}).Error)
 
 	require.NoError(t, db.Create(&domain.AlertRoleSubscription{
@@ -91,7 +88,6 @@ func TestLoadSubscribedUsers_ExcludesOptedOutUsers(t *testing.T) {
 
 	alice := domain.User{
 		Username:    "alice",
-		Password:    "x",
 		Email:       "alice@example.com",
 		PhoneNumber: "1111111111",
 		RoleID:      managerRole.ID,
@@ -100,7 +96,6 @@ func TestLoadSubscribedUsers_ExcludesOptedOutUsers(t *testing.T) {
 
 	bob := domain.User{
 		Username:    "bob",
-		Password:    "x",
 		Email:       "bob@example.com",
 		PhoneNumber: "2222222222",
 		RoleID:      managerRole.ID,

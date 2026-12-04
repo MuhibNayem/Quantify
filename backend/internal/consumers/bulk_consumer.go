@@ -481,10 +481,11 @@ func (c *BulkConsumer) finalizeImport(job *domain.Job, importResult *services.Bu
 
 		// Resolve SubCategory ID
 		// Now that we have CategoryID, we can create SubCategory if needed
-		if p.SubCategoryID == 0 && p.SubCategory.Name != "" && p.CategoryID != 0 {
+		if (p.SubCategoryID == nil || *p.SubCategoryID == 0) && p.SubCategory.Name != "" && p.CategoryID != 0 {
 			key := fmt.Sprintf("%d::%s", p.CategoryID, strings.ToLower(p.SubCategory.Name))
 			if id, ok := createdSubCategories[key]; ok {
-				p.SubCategoryID = id
+				sid := id
+				p.SubCategoryID = &sid
 			} else if importResult.NewEntities.SubCategories[p.SubCategory.Name] {
 				// It's marked as new, create it
 				subCat := &domain.SubCategory{Name: p.SubCategory.Name, CategoryID: p.CategoryID}
@@ -493,7 +494,8 @@ func (c *BulkConsumer) finalizeImport(job *domain.Job, importResult *services.Bu
 					c.failJob(job, fmt.Sprintf("failed to create sub-category '%s': %v", p.SubCategory.Name, err))
 					return err
 				}
-				p.SubCategoryID = subCat.ID
+				sid := subCat.ID
+				p.SubCategoryID = &sid
 				createdSubCategories[key] = subCat.ID
 			}
 		}

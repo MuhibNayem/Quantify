@@ -25,6 +25,12 @@ func (r *supplierRepository) CreateSupplier(supplier *domain.Supplier) error {
 
 		}
 
+		if err := tx.First(supplier, supplier.ID).Error; err != nil {
+
+			return err
+
+		}
+
 		return UpdateSearchIndex(tx, supplier)
 
 	})
@@ -36,6 +42,20 @@ func (r *supplierRepository) UpdateSupplier(supplier *domain.Supplier, updates m
 	return r.db.Transaction(func(tx *gorm.DB) error {
 
 		if err := tx.Model(supplier).Updates(updates).Error; err != nil {
+
+			return err
+
+		}
+
+		if err := tx.First(supplier, supplier.ID).Error; err != nil {
+
+			return err
+
+		}
+
+		// The Updates map bypasses model hooks; Save re-encrypts PII after the
+		// reload so no plaintext supplier contact data is committed.
+		if err := tx.Save(supplier).Error; err != nil {
 
 			return err
 

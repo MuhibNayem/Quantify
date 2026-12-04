@@ -44,6 +44,8 @@ flowchart TB
         RD[(Redis cluster)]
         MQ[[RabbitMQ]]
         MIO[(MinIO)]
+        KC[(Keycloak)]
+        KCDB[(Keycloak PostgreSQL)]
     end
 
     R --> H
@@ -58,6 +60,8 @@ flowchart TB
     C --> MQ
     H --> MIO
     C --> MIO
+    H --> KC
+    KC --> KCDB
 ```
 
 Key packages under `backend/internal/`:
@@ -78,6 +82,7 @@ Key packages under `backend/internal/`:
 | `websocket` | Real-time notification hub. |
 | `storage` | MinIO uploader abstraction. |
 | `integrations` | Webhook registry (Shopify, QuickBooks stubs). |
+| `keycloak` | Server-side Keycloak client: direct-grant verification, Admin API provisioning, password resets, userinfo. |
 | `telemetry` / `metrics` | OpenTelemetry tracing + Prometheus metrics. |
 
 ---
@@ -99,7 +104,7 @@ the wiring is explicit and inspectable in one place.
 2. `repository.InitDB` → GORM connection. Optionally populate the search index
    when `RUN_MIGRATIONS=true`.
 3. Seed roles and the AI agent user (idempotent).
-4. Init Redis, RabbitMQ, JWT secrets, WebSocket hub, MinIO uploader.
+4. Init Redis, RabbitMQ, session keys, WebSocket hub, MinIO uploader.
 5. Construct repositories → services → handlers into the `Container`.
 6. Register webhook integrations (Shopify, QuickBooks).
 7. Build the cron scheduler and the Gin router; create the `http.Server`.
@@ -145,7 +150,7 @@ landed yet.
 production (no down migrations, no version tracking, risk of drift).
 
 **Decision.** Adopt `golang-migrate` with versioned SQL files under
-`backend/migrations/`. A dedicated `cmd/migrator` CLI applies them:
+`backend/internal/migrations/sql/`. A dedicated `cmd/migrator` CLI applies them:
 
 ```bash
 go run ./cmd/migrator -cmd up      -dsn "$DATABASE_URL"
@@ -194,7 +199,8 @@ committing; re-runs are safe. See [business_logic.md §4](./business_logic.md).
 
 The reference deployment is Docker Compose (`docker-compose.yml`). The Redis
 cluster is initialized by a one-shot `redis-init` job; the backend waits on
-healthy Postgres, RabbitMQ, and a completed Redis init.
+healthy Postgres, RabbitMQ, Redis init, Keycloak, and the Keycloak bootstrap
+job.
 
 ```mermaid
 flowchart LR
@@ -213,6 +219,8 @@ flowchart LR
         end
         MQ[[rabbitmq :5672 / mgmt :15672]]
         MIO[(minio :9000 / console :9001)]
+        KC[keycloak :8081]
+        KCDB[(keycloak-db :5434)]
         PROM[prometheus :9092]
         GRAF[grafana :3001]
     end
@@ -223,6 +231,8 @@ flowchart LR
     BE --> MQ
     BE --> MIO
     BE <-->|REST| AI
+    BE <-->|OIDC + Admin API| KC
+    KC --> KCDB
     PROM -->|scrape /metrics| BE
     GRAF --> PROM
 ```
@@ -235,6 +245,8 @@ flowchart LR
 | redis1/2/3 | `redis:7.0` | Cluster mode, `redis-init` creates the cluster with 0 replicas. |
 | rabbitmq | `rabbitmq:3-management-alpine` | AMQP + management UI. |
 | minio | `minio/minio` | Object storage for imports/exports/report files. |
+| keycloak | `docker/keycloak` | Identity provider; realm, clients, roles, SMTP, metrics. |
+| keycloak-db | `postgres:16-alpine` | Dedicated identity database, isolated from business data. |
 | prometheus / grafana | official images | Metrics + dashboards (provisioned from `grafana/`). |
 
 Observability: the backend exposes `/metrics` (Prometheus) and, when
@@ -264,7 +276,7 @@ sequenceDiagram
     MW->>MW: CORS
     MW->>MW: SecurityHeaders()
     MW->>MW: ErrorHandler()
-    MW->>MW: AuthMiddleware (JWT + Redis whitelist)
+    MW->>MW: AuthMiddleware (opaque Redis session)
     MW->>MW: CSRFMiddleware (unsafe methods)
     MW->>MW: RequirePermission (Admin bypass / Redis-cached perms)
     MW->>H: dispatch
@@ -279,17 +291,37 @@ sequenceDiagram
 Notes:
 
 - **Public routes** (`/health`, `/ready`, `/metrics`, `/ws`, `/swagger`,
-  `/payment/*`, `/webhooks/*`, `POST /users/register`, `POST /users/login`,
-  `POST /users/refresh-token`, `POST /users/logout`) skip auth; refresh and
-  logout authenticate from cookies so they work when the access token expired.
-- **Auth** reads the JWT from the `access_token` HttpOnly cookie (browser) or
-  the `Authorization: Bearer` header (API clients), validates its signature, and
-  confirms the token's JTI is present in the Redis whitelist
-  (`access_token:<jti>`), so revoked/logged-out tokens are rejected.
-- **Sessions** use HttpOnly access/refresh cookies; the SPA only receives the
-  user, permissions, and the non-secret double-submit CSRF token.
+  `/payment/*`, `/webhooks/*`, `GET /features`, `POST /auth/login`,
+  `POST /auth/login/mfa`, `POST /auth/oidc/exchange`, `POST /auth/register`,
+  `POST /auth/forgot-password`, `POST /auth/reset-password`,
+  `POST /auth/refresh`, `POST /auth/logout`) skip auth. The legacy
+  `/users/login` and `/users/register` handlers were deleted in Phase 5; there
+  is no local password or JWT login path.
+- **Auth** accepts the opaque `__Host-quantify_session` HttpOnly cookie
+  (`quantify_session` in development) and resolves it in Redis. API clients can
+  use a Keycloak Bearer access token, validated against discovery/JWKS,
+  issuer, expiry, and audience; the subject is resolved through userinfo when
+  the access token is lightweight. Keycloak access tokens never reach browser
+  JavaScript.
+- **Sessions** are 256-bit opaque handles; Redis stores the complete session
+  payload encrypted with AES-GCM under a `v1:` envelope, keyed by `sha256(id)`.
+  The SPA receives only the user, permissions, and the non-secret double-submit
+  CSRF token.
+- **Keycloak** owns passwords, verified registration, password recovery,
+  brute-force protection, password policy, and account state. The SvelteKit
+  pages own the visible sign-in and registration forms; they call
+  `/api/v1/auth/*`, and the backend calls Keycloak server-side. Email links open
+  Keycloak's hosted `VERIFY_EMAIL`, `UPDATE_PASSWORD`, and recovery action pages.
+- **Second factor** is a Keycloak `otp` credential. The backend writes it through
+  the Admin API after verifying one code, and login passes the code to Keycloak's
+  password grant as `totp`. A legacy app-owned TOTP credential is migrated on its
+  next successful use. Enforced roles receive a restricted session until
+  enrollment finishes.
+- **Password recovery** asks Keycloak to send a single-use, 15-minute
+  `UPDATE_PASSWORD` action email. The password never reaches Quantify, and no
+  app reset token is stored.
 - **Rate limiting** is Redis-backed per client IP: a global budget plus a
-  stricter budget for login/register/refresh.
+  stricter budget for login/register/recovery/MFA.
 - **CSRF** is enforced only on `POST/PUT/PATCH/DELETE` and validates a
   per-user `X-CSRF-Token`.
 - **Errors** are funneled through `c.Error(appErrors.NewAppError(...))` and

@@ -31,10 +31,15 @@ scrape_configs:
   - job_name: "ai-service"
     static_configs:
       - targets: ["ai-service:8000"]
+  - job_name: "keycloak"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["keycloak:9000"]
 ```
 
-Kubernetes: the backend chart creates a `ServiceMonitor` (15s interval)
-picked up by kube-prometheus-stack automatically.
+Kubernetes: the backend and identity charts create `ServiceMonitor` resources
+picked up by kube-prometheus-stack automatically. Keycloak metrics are scraped
+from the management port (`9000`), never the public HTTP port.
 
 ---
 
@@ -78,6 +83,10 @@ ConfigMap labeled `grafana_dashboard: "1"`.
 | `PostgresDown` | `pg_up == 0` | critical | 1m |
 | `RedisDown` | `redis_up == 0` | critical | 1m |
 | `RabbitMQDown` | `rabbitmq_up == 0` | critical | 1m |
+| `KeycloakDown` | `up{job="keycloak"} == 0` | critical | 2m |
+| `KeycloakHighHeapUsage` | heap after GC > 90% | warning | 10m |
+| `KeycloakServerErrorRate` | Keycloak 5xx rate > 1/s | warning | 5m |
+| `KeycloakLoginFailureSpike` | token endpoint 400/401 rate > 0.1/s | warning | 5m |
 | `HighMemoryUsage` | RSS > 400MB | warning | 5m |
 
 ### Alertmanager routing (`monitoring/alertmanager/alertmanager.yml`)

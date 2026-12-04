@@ -1,22 +1,29 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { notifications } from '$lib/stores/notifications';
-	import { auth } from '$lib/stores/auth';
+	import { auth, checkUserPermission } from '$lib/stores/auth';
+	import type { Notification } from '$lib/types';
 	import { notificationsApi } from '$lib/api/resources';
 	import { optimistic } from '$lib/optimistic';
 	import { Popover, PopoverTrigger, PopoverContent } from '$lib/components/ui/popover';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { Bell, CheckCheck, Loader2, RefreshCcw } from 'lucide-svelte';
+	import { ArrowRight, Bell, CheckCheck, Loader2, RefreshCcw } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
 	import TimeAgo from '$lib/components/ui/time-ago.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
 
 	let popoverOpen = $state(false);
+	const canReadNotifications = $derived(
+		checkUserPermission($auth.user, $auth.permissions ?? [], 'notifications.read')
+	);
+	const canWriteNotifications = $derived(
+		checkUserPermission($auth.user, $auth.permissions ?? [], 'notifications.write')
+	);
 
 	const handleMarkAll = async () => {
-		if (!$auth.permissions.includes('notifications.write')) {
+		if (!canWriteNotifications) {
 			toast.error('Permission denied', { description: 'You cannot manage notifications.' });
 			return;
 		}
@@ -53,7 +60,7 @@
 	};
 
 	const handleMarkRead = async (notificationId: number) => {
-		if (!$auth.permissions.includes('notifications.write')) return;
+		if (!canWriteNotifications) return;
 		const userId = $auth.user?.ID;
 		if (!userId) return;
 
@@ -93,20 +100,22 @@
 		}
 	};
 
-	import { goto } from '$app/navigation'; // Import goto
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 
 	const handleRefresh = async () => {
 		try {
 			await notifications.refresh();
 			toast.success('Notifications synced');
-		} catch (error: any) {
+		} catch (error: unknown) {
+			const respErr = error as { response?: { data?: { error?: string } }; message?: string };
 			const message =
-				error?.response?.data?.error || error?.message || 'Unable to refresh notifications';
+				respErr?.response?.data?.error || respErr?.message || 'Unable to refresh notifications';
 			toast.error('Refresh failed', { description: message });
 		}
 	};
 
-	const handleNotificationClick = async (notification: any) => {
+	const handleNotificationClick = async (notification: Notification) => {
 		// 1. Mark as read
 		if (!notification.IsRead) {
 			await handleMarkRead(notification.ID);
@@ -116,10 +125,10 @@
 		if (notification.Payload) {
 			try {
 				const payload = JSON.parse(notification.Payload);
-				if (payload.route) {
+				if (typeof payload.route === 'string' && payload.route.startsWith('/')) {
 					// Note: lowercase 'route' from JSON tag
 					popoverOpen = false; // Close popover
-					await goto(payload.route);
+					await goto(resolve(payload.route as '/'));
 				}
 			} catch (e) {
 				console.error('Failed to parse notification payload', e);
@@ -130,13 +139,28 @@
 	const notificationAccent = (type: string) => {
 		switch (type) {
 			case 'ALERT':
+			case 'LOW_STOCK':
+			case 'EXPIRY_ALERT':
 				return 'badge-warning';
+			case 'OUT_OF_STOCK':
+				return 'badge-danger';
+			case 'RETURN_REQUESTED':
+			case 'RETURN_UPDATED':
 			case 'SYSTEM':
 				return 'badge-info';
+			case 'BULK_JOB_STATUS':
+				return 'badge-success';
 			default:
 				return 'badge-neutral';
 		}
 	};
+
+	const formatNotificationType = (type: string) =>
+		type
+			.split('_')
+			.filter(Boolean)
+			.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+			.join(' ');
 
 	onMount(() => {
 		// ensures store is initialised when component mounts
@@ -146,7 +170,7 @@
 	});
 </script>
 
-{#if $auth.permissions.includes('notifications.read')}
+{#if canReadNotifications}
 	<Popover bind:open={popoverOpen}>
 		<PopoverTrigger>
 			{#snippet child({ props })}
@@ -188,7 +212,7 @@
 							<RefreshCcw class="h-4 w-4 text-muted-foreground" />
 						{/if}
 					</Button>
-					{#if $auth.permissions.includes('notifications.write')}
+					{#if canWriteNotifications}
 						<Button
 							variant="ghost"
 							size="sm"
@@ -204,7 +228,7 @@
 
 			<div class="custom-scrollbar max-h-[24rem] divide-y divide-border overflow-y-auto">
 				{#if $notifications.loading && $notifications.items.length === 0}
-					{#each Array(3) as _, index}
+					{#each [0, 1, 2] as idx (idx)}
 						<div class="space-y-2 p-4" aria-hidden="true">
 							<Skeleton class="h-3 w-1/3" />
 							<Skeleton class="h-4 w-4/5" />
@@ -218,17 +242,19 @@
 						description="No new notifications at the moment."
 					/>
 				{:else}
-					{#each $notifications.items as notification}
+					{#each $notifications.items as notification (notification.ID)}
 						<button
 							type="button"
-							class={`w-full p-4 text-left transition-colors hover:bg-muted ${
-								notification.IsRead ? 'bg-card' : 'bg-muted/40'
+							class={`w-full p-4 text-left transition-colors hover:bg-muted/60 ${
+								notification.IsRead ? 'bg-transparent' : 'bg-primary/[0.05]'
 							}`}
 							onclick={() => handleNotificationClick(notification)}
 						>
 							<div class="flex items-start justify-between gap-2">
 								<div class="flex items-center gap-2">
-									<Badge class={notificationAccent(notification.Type)}>{notification.Type}</Badge>
+									<Badge class={notificationAccent(notification.Type)}
+										>{formatNotificationType(notification.Type)}</Badge
+									>
 									<span class="text-xs text-muted-foreground"
 										><TimeAgo date={notification.TriggeredAt} /></span
 									>
@@ -249,6 +275,20 @@
 					{$notifications.error}
 				</div>
 			{/if}
+
+			<div class="border-t border-border/70 p-2">
+				<button
+					type="button"
+					class="flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
+					onclick={() => {
+						popoverOpen = false;
+						goto('/notifications');
+					}}
+				>
+					View all in Notification Center
+					<ArrowRight class="h-3.5 w-3.5" />
+				</button>
+			</div>
 		</PopoverContent>
 	</Popover>
 {/if}

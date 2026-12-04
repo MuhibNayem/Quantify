@@ -43,7 +43,11 @@ func (s *emailService) SendPurchaseOrderEmail(po domain.PurchaseOrder) error {
 		if productName == "" {
 			productName = fmt.Sprintf("Product ID %d", item.ProductID)
 		}
-		body.WriteString(fmt.Sprintf("- %s (SKU: %s): %v units @ $%.2f\n", productName, item.Product.SKU, item.OrderedQuantity, item.UnitPrice))
+		unit := "units"
+		if item.Unit.Symbol != "" {
+			unit = item.Unit.Symbol
+		}
+		body.WriteString(fmt.Sprintf("- %s (SKU: %s): %v %s @ $%.2f per %s\n", productName, item.Product.SKU, item.OrderedQuantity, unit, item.UnitPrice, unit))
 	}
 
 	body.WriteString("\nExpected Delivery: ")
@@ -61,8 +65,10 @@ func (s *emailService) SendPurchaseOrderEmail(po domain.PurchaseOrder) error {
 		"\r\n"+
 		"%s\r\n", to[0], subject, body.String()))
 
-	// Send Email
-	auth := smtp.PlainAuth("", s.cfg.SMTPUser, s.cfg.SMTPPass, s.cfg.SMTPHost)
+	var auth smtp.Auth
+	if s.cfg.SMTPUser != "" || s.cfg.SMTPPass != "" {
+		auth = smtp.PlainAuth("", s.cfg.SMTPUser, s.cfg.SMTPPass, s.cfg.SMTPHost)
+	}
 	addr := fmt.Sprintf("%s:%d", s.cfg.SMTPHost, s.cfg.SMTPPort)
 
 	if err := smtp.SendMail(addr, auth, s.cfg.SMTPSender, to, msg); err != nil {

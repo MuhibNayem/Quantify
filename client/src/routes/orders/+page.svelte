@@ -1,71 +1,39 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import GlassTabs from '$lib/components/ui/glass-tabs.svelte';
+	import { goto } from '$app/navigation';
 	import api from '$lib/api';
-	import { formatCurrency, orderNumber, returnNumber, poNumber } from '$lib/utils';
-	import { fade, fly, slide } from 'svelte/transition';
-	import {
-		ShoppingBag,
-		Package,
-		Truck,
-		AlertCircle,
-		CheckCircle2,
-		XCircle,
-		Search,
-		TrendingUp,
-		Factory,
-		ArrowRight,
-		ShoppingCart,
-		Undo2
-	} from 'lucide-svelte';
+	import { auth } from '$lib/stores/auth';
+	import { settings } from '$lib/stores/settings';
+	import { notifications } from '$lib/stores/notifications';
+	import { cn, formatCurrency, orderNumber } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { cn } from '$lib/utils';
+	import { Skeleton } from '$lib/components/ui/skeleton';
 	import TimeAgo from '$lib/components/ui/time-ago.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
-	import ColumnPicker from '$lib/components/ui/column-picker.svelte';
-	import { loadColumnPrefs, saveColumnPrefs, type ColumnDef } from '$lib/column-prefs';
-
-	const SALES_COLUMNS: ColumnDef[] = [
-		{ key: 'customer', label: 'Customer' },
-		{ key: 'date', label: 'Date' },
-		{ key: 'items', label: 'Items' },
-		{ key: 'total', label: 'Total' },
-		{ key: 'status', label: 'Status' },
-		{ key: 'payment', label: 'Payment' }
-	];
-
-	let salesVisible = $state(loadColumnPrefs('orders-sales', SALES_COLUMNS));
-
-	function toggleSalesColumn(key: string) {
-		if (salesVisible.has(key)) {
-			salesVisible.delete(key);
-		} else {
-			salesVisible.add(key);
-		}
-		salesVisible = new Set(salesVisible);
-		saveColumnPrefs('orders-sales', salesVisible);
-	}
-
-	// Types
-	interface Product {
-		ID: number;
-		Name: string;
-		SKU: string;
-		SellingPrice: number;
-		PurchasePrice: number;
-	}
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
+	import { toast } from 'svelte-sonner';
+	import {
+		AlertCircle,
+		ArrowRight,
+		CheckCircle2,
+		Clock,
+		Package,
+		ShoppingBag,
+		ShoppingCart,
+		Sparkles,
+		Undo2,
+		XCircle
+	} from 'lucide-svelte';
 
 	interface OrderItem {
 		ID: number;
 		ProductID: number;
-		Product: Product;
+		Product?: { ID: number; Name: string; SKU: string };
 		Quantity: number;
 		UnitPrice: number;
 		TotalPrice: number;
 	}
 
-	// Sales Order (Invoice)
 	interface SalesOrder {
 		ID: number;
 		OrderNumber: string;
@@ -73,702 +41,513 @@
 		TotalAmount: number;
 		Status: string;
 		PaymentMethod: string;
-		OrderItems: OrderItem[];
-		User?: {
-			FirstName: string;
-			LastName: string;
-		};
-		Customer?: {
-			FirstName: string;
-			LastName: string;
-		};
+		OrderItems?: OrderItem[];
+		User?: { FirstName?: string; LastName?: string; Username?: string };
+		Customer?: { FirstName?: string; LastName?: string; Username?: string; Email?: string };
 		HasPendingReturn?: boolean;
 		AdjustedTotal?: number;
+		StockOversold?: boolean;
+		OfflineOrderRef?: string;
+		ReconciliationNotes?: string;
 	}
 
-	// Purchase Order (Restock)
-	interface PurchaseOrderItem {
-		ID: number;
-		ProductID: number;
-		Product: Product;
-		OrderedQuantity: number;
-		ReceivedQuantity: number;
-		UnitPrice: number;
-	}
-
-	interface PurchaseOrder {
-		ID: number;
-		SupplierID: number;
-		Supplier: {
-			Name: string;
-		};
-		Status: string;
-		OrderDate: string;
-		ExpectedDeliveryDate?: string;
-		PurchaseOrderItems: PurchaseOrderItem[];
-	}
-
-	// Vendor Return
-	interface PurchaseReturn {
-		ID: number;
-		Supplier: { Name: string };
-		Status: string;
-		Reason: string;
-		RefundAmount: number;
-		ReturnedAt: string;
-		PurchaseReturnItems: {
-			Product: { Name: string };
-			Quantity: number;
-			Reason: string;
-		}[];
-	}
-
-	// Customer Return
-	interface CustomerReturn {
-		ID: number;
-		OrderID: number;
-		UserID: number;
-		Status: string;
-		Reason: string;
-		RefundAmount: number;
-		CreatedAt: string;
-		ReturnItems: {
-			Product: { Name: string };
-			ProductID: number;
-			Quantity: number;
-			Reason: string;
-		}[];
-	}
-
-	// State
-	let activeTab: 'sales' | 'purchases' = $state('sales');
-	let subTab: 'orders' | 'returns' = $state('orders'); // Sub-tab for purchases
 	let salesOrders = $state<SalesOrder[]>([]);
-	let purchaseOrders = $state<PurchaseOrder[]>([]);
-	let purchaseReturns = $state<PurchaseReturn[]>([]);
-	let customerReturns = $state<CustomerReturn[]>([]);
+	let totalOrders = $state(0);
+	let currentPage = $state(1);
+	let pageSize = $state(20);
+	let pendingReturnsCount = $state(0);
 	let loading = $state(true);
+	let refreshing = $state(false);
 	let error = $state<string | null>(null);
 	let searchQuery = $state('');
+	let statusFilter = $state<'' | 'COMPLETED' | 'PENDING' | 'RETURNED' | 'CANCELLED'>('');
+	let columnFilters = $state<Record<string, string>>({});
+	let sortState = $state<{ key: string; direction: 'ascending' | 'descending' } | null>({
+		key: 'date',
+		direction: 'descending'
+	});
+	let serverSummary = $state({ total: 0, completed: 0, pending: 0, grossSales: 0 });
 
-	// Create Return Modal State
-	let showReturnModal = $state(false);
-	// Simplified create return state (mock data for now or would fetch suppliers/products)
-	// For MVP, we will just show the list of returns. Creating requires complex "Batch selection" which is hard to UI without a deeper flow.
-	// But I will add the UI to LIST returns first.
+	const canAccessReturns = $derived(
+		auth.hasPermission('returns.manage') || auth.hasPermission('returns.request')
+	);
 
-	import { t } from '$lib/i18n';
-	import { notifications } from '$lib/stores/notifications';
-	import { auth } from '$lib/stores/auth';
-	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
+	function money(v: number): string {
+		void $settings.currency_code;
+		void $settings.locale;
+		return formatCurrency(Number.isFinite(v) ? v : 0);
+	}
 
-	// ... imports ...
+	function customerLabel(order: SalesOrder): string {
+		if (!order.Customer) return 'Walk-in Customer';
+		const full = `${order.Customer.FirstName || ''} ${order.Customer.LastName || ''}`.trim();
+		return full || order.Customer.Username || 'Customer';
+	}
 
-	// Types
-	// ... (Types remain same) ...
+	function itemsSummary(order: SalesOrder): string {
+		const items = order.OrderItems ?? [];
+		if (items.length === 0) return '';
+		return items
+			.map((it) => `${it.Product?.Name || `Product #${it.ProductID}`} ${it.Product?.SKU || ''}`)
+			.join(' ');
+	}
 
-	// State
-	// ... (State remains same) ...
+	function effectiveTotal(order: SalesOrder): number {
+		return order.AdjustedTotal !== undefined && order.AdjustedTotal < order.TotalAmount
+			? order.AdjustedTotal
+			: order.TotalAmount || 0;
+	}
 
-	const inputClass = 'glass-input h-10 w-full rounded-lg px-3 text-sm font-normal';
-	const tabsClass = 'rounded-xl';
+	function getStatusBadge(status: string): string {
+		const s = (status || '').toUpperCase();
+		if (s === 'COMPLETED') return 'badge-success';
+		if (s === 'PENDING') return 'badge-warning';
+		if (s === 'CANCELLED' || s === 'RETURNED') return 'badge-danger';
+		return 'badge-neutral';
+	}
 
-	// Data Loading
-	async function loadData() {
-		if (!auth.hasPermission('pos.view') && !auth.hasPermission('inventory.view')) {
-			toast.error($t('orders.errors.access_denied'), {
-				description: $t('orders.errors.access_denied_desc')
+	const columns: DataGridColumn<SalesOrder>[] = [
+		{
+			key: 'orderNumber',
+			label: 'Order #',
+			type: 'text',
+			hideable: false,
+			accessor: (o) => orderNumber(o),
+			filterPlaceholder: 'ORD-…'
+		},
+		{
+			key: 'customer',
+			label: 'Customer',
+			type: 'text',
+			accessor: (o) => customerLabel(o),
+			filterValue: (o) => `${customerLabel(o)} ${o.Customer?.Email ?? ''}`
+		},
+		{
+			key: 'items',
+			label: 'Items',
+			type: 'number',
+			align: 'left',
+			accessor: (o) => (o.OrderItems ?? []).length,
+			sortValue: (o) => (o.OrderItems ?? []).reduce((sum, it) => sum + (it.Quantity || 0), 0),
+			filterValue: (o) => itemsSummary(o),
+			filterPlaceholder: 'Product or SKU…',
+			exportValue: (o) =>
+				(o.OrderItems ?? [])
+					.map((it) => `${it.Product?.Name || it.ProductID} x${it.Quantity}`)
+					.join('; ')
+		},
+		{
+			key: 'payment',
+			label: 'Payment',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: [
+				{ label: 'CASH', value: 'CASH' },
+				{ label: 'SPLIT', value: 'SPLIT' },
+				{ label: 'CARD', value: 'CARD' },
+				{ label: 'MOBILE', value: 'MOBILE' },
+				{ label: 'CREDIT', value: 'CREDIT' },
+				{ label: 'BANK', value: 'BANK' }
+			],
+			accessor: (o) => (o.PaymentMethod || '—').toUpperCase()
+		},
+		{
+			key: 'total',
+			label: 'Total',
+			type: 'currency',
+			filterType: 'number',
+			accessor: (o) => effectiveTotal(o),
+			sortValue: (o) => effectiveTotal(o),
+			filterPlaceholder: '>1000'
+		},
+		{
+			key: 'status',
+			label: 'Status',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: [
+				{ label: 'COMPLETED', value: 'COMPLETED' },
+				{ label: 'PENDING', value: 'PENDING' },
+				{ label: 'RETURNED', value: 'RETURNED' },
+				{ label: 'CANCELLED', value: 'CANCELLED' }
+			],
+			accessor: (o) => (o.Status || '').toUpperCase()
+		},
+		{
+			key: 'date',
+			label: 'Date',
+			type: 'date',
+			accessor: (o) => o.OrderDate,
+			sortValue: (o) => o.OrderDate,
+			filterPlaceholder: 'YYYY-MM-DD'
+		},
+		{
+			key: 'actions',
+			label: 'Actions',
+			align: 'right',
+			sortable: false,
+			filterable: false,
+			hideable: false
+		}
+	];
+
+	async function loadData(isRefresh = false) {
+		if (!auth.hasPermission('pos.view')) {
+			toast.error('Access Denied', {
+				description: 'You do not have permission to view sales orders.'
 			});
-			goto('/');
+			void goto('/');
 			return;
 		}
-
-		loading = true;
+		if (isRefresh) refreshing = true;
+		else loading = true;
 		error = null;
 		try {
-			const promises = [];
-
-			// Load Sales only if allowed
-			if (auth.hasPermission('pos.view')) {
-				promises.push(api.get('/sales/history').catch(() => ({ data: { orders: [] } }))); // 0: sales
-				promises.push(api.get('/returns').catch(() => ({ data: { returns: [] } }))); // 1: customer returns
-			} else {
-				promises.push(Promise.resolve({ data: { orders: [] } }));
-				promises.push(Promise.resolve({ data: { returns: [] } }));
+			const params: Record<string, string | number> = {
+				page: currentPage,
+				limit: pageSize
+			};
+			if (searchQuery.trim()) params.q = searchQuery.trim();
+			const effectiveStatus = columnFilters.status || statusFilter;
+			if (effectiveStatus) params.status = effectiveStatus;
+			if (columnFilters.orderNumber?.trim()) params.orderNumber = columnFilters.orderNumber.trim();
+			if (columnFilters.customer?.trim()) params.customer = columnFilters.customer.trim();
+			if (columnFilters.items?.trim()) params.items = columnFilters.items.trim();
+			if (columnFilters.payment?.trim()) params.paymentMethod = columnFilters.payment.trim();
+			if (columnFilters.total?.trim()) params.total = columnFilters.total.trim();
+			if (columnFilters.date?.trim()) params.date = columnFilters.date.trim();
+			if (sortState) {
+				params.sortBy = sortState.key;
+				params.sortDir = sortState.direction === 'ascending' ? 'asc' : 'desc';
 			}
 
-			// Load Purchases only if allowed
-			if (auth.hasPermission('inventory.view')) {
-				promises.push(
-					api.get('/replenishment/purchase-orders').catch(() => ({ data: { purchaseOrders: [] } }))
-				); // 2: POs
-				promises.push(api.get('/replenishment/returns').catch(() => ({ data: { returns: [] } }))); // 3: vendor returns
-			} else {
-				promises.push(Promise.resolve({ data: { purchaseOrders: [] } }));
-				promises.push(Promise.resolve({ data: { returns: [] } }));
+			const [salesRes, pendingRetRes] = await Promise.all([
+				api.get('/sales/history', { params }),
+				canAccessReturns
+					? api
+							.get('/returns', { params: { status: 'PENDING', limit: 1 } })
+							.catch(() => ({ data: { total: 0, returns: [] } }))
+					: Promise.resolve({ data: { total: 0, returns: [] } })
+			]);
+			salesOrders =
+				salesRes.data.orders || salesRes.data.data || salesRes.data.items || [];
+			totalOrders = Number(salesRes.data.total ?? salesOrders.length);
+			if (salesRes.data.summary) {
+				serverSummary = salesRes.data.summary;
 			}
-
-			const [salesRes, customerReturnsRes, purchasesRes, vendorReturnsRes] =
-				await Promise.all(promises);
-
-			salesOrders = salesRes.data.orders || salesRes.data.data || salesRes.data.items || [];
-			customerReturns = customerReturnsRes.data.returns || [];
-			purchaseOrders =
-				purchasesRes.data.purchaseOrders || purchasesRes.data.data || purchasesRes.data.items || [];
-			purchaseReturns = vendorReturnsRes.data.returns || [];
-
-			// Set initial tab based on permission preference
-			if (!auth.hasPermission('pos.view') && auth.hasPermission('inventory.view')) {
-				activeTab = 'purchases';
-			}
+			pendingReturnsCount = Number(
+				pendingRetRes.data?.total ??
+					(Array.isArray(pendingRetRes.data?.returns) ? pendingRetRes.data.returns.length : 0)
+			);
 		} catch (err) {
-			console.error('Failed to load data', err);
-			error = $t('orders.errors.load_fail');
+			console.error('Failed to load sales orders', err);
+			error = 'Failed to load sales orders.';
 		} finally {
 			loading = false;
+			refreshing = false;
 		}
 	}
 
 	onMount(() => {
-		loadData();
-
-		const handleReturnUpdated = (e: Event) => handleRealTimeUpdate(e as CustomEvent);
-		window.addEventListener('return-updated', handleReturnUpdated);
-		return () => window.removeEventListener('return-updated', handleReturnUpdated);
+		void loadData();
+		const onReturnUpdated = () => void loadData(true);
+		window.addEventListener('return-updated', onReturnUpdated);
+		return () => window.removeEventListener('return-updated', onReturnUpdated);
 	});
 
-	// Hybrid Sync Logic
-
-	// 1. Push: Handle Real-time Update (Full Payload)
-	function handleRealTimeUpdate(event: CustomEvent) {
-		const payload = event.detail;
-		if (!payload) return;
-
-		// Handle Vendor Return Updates
-		if (payload.type === 'VENDOR_RETURN' && payload.data) {
-			const updatedReturn = payload.data as PurchaseReturn;
-
-			// Update local state immediately
-			const index = purchaseReturns.findIndex((r) => r.ID === updatedReturn.ID);
-			if (index !== -1) {
-				// Update existing
-				purchaseReturns[index] = { ...purchaseReturns[index], ...updatedReturn };
-			} else {
-				// Add new (prepend)
-				purchaseReturns = [updatedReturn, ...purchaseReturns];
-			}
-
-			// Optional: Show toast
-			// toast.success(`Return #${updatedReturn.ID} updated`);
-		}
-
-		// Handle Customer Return Updates
-		if (payload.type === 'CUSTOMER_RETURN' && payload.data) {
-			const updatedReturn = payload.data as CustomerReturn;
-			const index = customerReturns.findIndex((r) => r.ID === updatedReturn.ID);
-			if (index !== -1) {
-				customerReturns[index] = { ...customerReturns[index], ...updatedReturn };
-			} else {
-				customerReturns = [updatedReturn, ...customerReturns];
-			}
-		}
-	}
-
-	// 2. Pull: Handle Reconnection (Sync)
 	let wasConnected = false;
 	$effect(() => {
 		const isConnected = $notifications.connected;
-		// If we were disconnected and now connected, sync data
 		if (!wasConnected && isConnected) {
-			console.log('Connection restored, syncing data...');
-			loadData();
+			void loadData(true);
 		}
 		wasConnected = isConnected;
 	});
 
-	// Filtering
-	const filteredSales = $derived(
-		salesOrders.filter((o) => {
-			const q = searchQuery.toLowerCase();
-			const customer = o.Customer
-				? `${o.Customer.FirstName} ${o.Customer.LastName}`.toLowerCase()
-				: '';
-			return (
-				orderNumber(o).toLowerCase().includes(q) ||
-				customer.includes(q) ||
-				o.Status.toLowerCase().includes(q)
-			);
-		})
-	);
-
-	const filteredCustomerReturns = $derived(
-		customerReturns.filter((r) => {
-			const q = searchQuery.toLowerCase();
-			return returnNumber(r.ID).toLowerCase().includes(q) || r.Status.toLowerCase().includes(q);
-		})
-	);
-
-	const filteredPurchases = $derived(
-		purchaseOrders.filter((po) => {
-			const q = searchQuery.toLowerCase();
-			return (
-				poNumber(po.ID).toLowerCase().includes(q) ||
-				po.Supplier?.Name.toLowerCase().includes(q) ||
-				po.Status.toLowerCase().includes(q)
-			);
-		})
-	);
-
-	const filteredReturns = $derived(
-		purchaseReturns.filter((r) => {
-			const q = searchQuery.toLowerCase();
-			return (
-				returnNumber(r.ID).toLowerCase().includes(q) ||
-				r.Supplier?.Name.toLowerCase().includes(q) ||
-				r.Status.toLowerCase().includes(q)
-			);
-		})
-	);
-
-	// Helpers
-	function getStatusColor(status: string) {
-		const s = status?.toUpperCase();
-		if (['COMPLETED', 'RECEIVED', 'APPROVED'].includes(s)) return 'badge-success';
-		if (['PENDING', 'DRAFT', 'SENT', 'PARTIALLY_RECEIVED'].includes(s)) return 'badge-warning';
-		if (['CANCELLED', 'RETURNED', 'REJECTED'].includes(s)) return 'badge-danger';
-		return 'badge-neutral';
-	}
-
-	function getStatusIcon(status: string) {
-		const s = status?.toUpperCase();
-		if (['COMPLETED', 'RECEIVED', 'APPROVED'].includes(s)) return CheckCircle2;
-		if (['PENDING', 'DRAFT', 'SENT'].includes(s)) return Truck;
-		if (['CANCELLED', 'RETURNED', 'REJECTED'].includes(s)) return XCircle;
-		return Package;
-	}
+	const summary = $derived(serverSummary);
 </script>
 
-<div class="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-	<div class="space-y-6">
-		<!-- Header -->
-		<header class="page-header" data-animate="fade-up">
-			<div class="min-w-0">
-				<p class="overline">{$t('orders.tabs.sales')} · {$t('orders.tabs.purchases')}</p>
-				<h1 class="page-title mt-1">
-					{$t('orders.title')}
-				</h1>
-				<p class="page-sub">
-					{$t('orders.subtitle')}
-				</p>
-			</div>
-
-			<div class="flex flex-col gap-2">
-				<!-- Main Tabs -->
-				<GlassTabs
-					bind:value={activeTab}
-					tabs={[
-						{ value: 'sales', label: $t('orders.tabs.sales') },
-						{ value: 'purchases', label: $t('orders.tabs.purchases') }
-					]}
-					class="{tabsClass} self-start md:self-auto"
-				/>
-
-				<!-- Sub Tabs -->
-				<div in:slide={{ axis: 'y', duration: 200 }} class="flex gap-2 self-start md:self-end">
-					{#if activeTab === 'sales'}
-						<GlassTabs
-							bind:value={subTab}
-							tabs={[
-								{ value: 'orders', label: $t('orders.subtabs.sales_orders') },
-								{ value: 'returns', label: $t('orders.subtabs.customer_returns') }
-							]}
-							class={tabsClass}
-						/>
-					{:else}
-						<GlassTabs
-							bind:value={subTab}
-							tabs={[
-								{ value: 'orders', label: $t('orders.subtabs.purchase_orders') },
-								{ value: 'returns', label: $t('orders.subtabs.vendor_returns') }
-							]}
-							class={tabsClass}
-						/>
-					{/if}
-				</div>
-			</div>
-		</header>
-
-		<!-- Search & Actions -->
-		<div class="panel flex items-center justify-between gap-3 p-4">
-			<div class="relative max-w-md flex-1">
-				<Search class="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-				<Input
-					bind:value={searchQuery}
-					placeholder={activeTab === 'sales'
-						? $t('orders.search.sales')
-						: subTab === 'orders'
-							? $t('orders.search.pos')
-							: $t('orders.search.returns')}
-					class="{inputClass} pl-9"
-				/>
-			</div>
-			{#if activeTab === 'sales' && subTab === 'orders'}
-				<ColumnPicker columns={SALES_COLUMNS} visible={salesVisible} onToggle={toggleSalesColumn} />
-			{/if}
+<div class="mx-auto w-full max-w-7xl space-y-6 py-2">
+	<!-- Focused Sales Orders Header -->
+	<header class="page-header" data-animate="fade-up">
+		<div class="min-w-0">
+			<p class="flex items-center gap-2 overline">
+				<span class="inline-flex rounded-md bg-primary/10 p-1 text-primary">
+					<ShoppingBag class="h-3.5 w-3.5" />
+				</span>
+				Sales & Orders · Customer Invoices
+			</p>
+			<h1 class="page-title mt-2">Sales Orders</h1>
+			<p class="page-sub">
+				All customer POS sales, receipts, and payment status. Supplier replenishment lives under
+				<a href="/purchase-orders" class="font-medium text-primary hover:underline">Purchase Orders</a>.
+			</p>
 		</div>
 
+		<div class="flex flex-wrap items-center gap-2">
+			{#if canAccessReturns}
+				<Button
+					variant="outline"
+					size="sm"
+					class="h-10 gap-2 px-3.5 text-sm"
+					onclick={() => void goto('/returns')}
+				>
+					<Undo2 class="h-4 w-4" />
+					Customer Returns
+					{#if pendingReturnsCount > 0}
+						<span class="badge-warning ml-0.5">{pendingReturnsCount}</span>
+					{/if}
+				</Button>
+			{/if}
+			<Button class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold" onclick={() => void goto('/pos')}>
+				<Sparkles class="h-4 w-4" />
+				New Sale (POS)
+			</Button>
+		</div>
+	</header>
+
+	<!-- Executive Sales Summary Strip -->
+	<section class="panel overflow-hidden" aria-label="Sales Orders Summary" data-animate="fade-up">
 		{#if loading}
-			<div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-				{#each Array(6) as _}
-					<div class="h-48 animate-pulse rounded-xl bg-muted/60"></div>
+			<div class="grid grid-cols-2 divide-y divide-border/60 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+				{#each [0, 1, 2, 3] as i (i)}
+					<div class="space-y-2.5 px-5 py-4">
+						<Skeleton class="h-3 w-20" />
+						<Skeleton class="h-7 w-28" />
+					</div>
 				{/each}
 			</div>
-		{:else if error}
-			<div class="panel flex h-64 flex-col items-center justify-center gap-3 p-8 text-center">
-				<AlertCircle class="h-8 w-8 text-danger" />
-				<p class="font-medium text-foreground">{error}</p>
-				<Button variant="outline" size="sm" onclick={loadData} class="mt-1">
-					{$t('orders.actions.try_again')}
-				</Button>
-			</div>
 		{:else}
-			{#key activeTab + subTab}
-				<div
-					in:fly={{ y: 20, duration: 400, delay: 0 }}
-					out:fade={{ duration: 150 }}
-					class="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
-				>
-					{#if activeTab === 'sales' && subTab === 'orders'}
-						{#each filteredSales as order (order.ID)}
-							<div class="glass-hoverable group relative flex flex-col overflow-hidden">
-								{#if order.HasPendingReturn}
-									<div
-										class="absolute top-0 right-0 rounded-bl-md bg-warning/15 px-2 py-1 text-[10px] font-bold text-warning shadow-sm"
-									>
-										{$t('orders.status.return_pending')}
-									</div>
-								{/if}
-								<div class="flex items-start justify-between gap-3 border-b border-border/80 p-4">
-									<div>
-										<h3 class="num-mono text-sm font-semibold text-foreground">
-											{orderNumber(order)}
-										</h3>
-										{#if salesVisible.has('date')}
-											<p class="text-xs text-muted-foreground">
-												<TimeAgo date={order.OrderDate} />
-											</p>
-										{/if}
-									</div>
-									{#if salesVisible.has('status')}
-										<div class={cn('uppercase', getStatusColor(order.Status))}>
-											<svelte:component this={getStatusIcon(order.Status)} size={12} />
-											{order.Status}
-										</div>
-									{/if}
-								</div>
-
-								<div class="flex-1 space-y-3 p-4">
-									{#if salesVisible.has('customer')}
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">{$t('orders.labels.customer')}</span>
-											<span class="font-medium text-foreground">
-												{order.Customer
-													? `${order.Customer.FirstName} ${order.Customer.LastName}`
-													: $t('orders.labels.guest')}
-											</span>
-										</div>
-									{/if}
-									{#if salesVisible.has('payment')}
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">Payment</span>
-											<span class="font-medium text-foreground">{order.PaymentMethod || '—'}</span>
-										</div>
-									{/if}
-									{#if salesVisible.has('items')}
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">{$t('orders.labels.items')}</span>
-											<span class="num font-medium text-foreground">{order.OrderItems.length}</span>
-										</div>
-										<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-											{#each order.OrderItems.slice(0, 2) as item}
-												<div class="flex justify-between gap-2">
-													<span class="truncate text-muted-foreground"
-														>{item.Product?.Name || 'Product'}</span
-													>
-													<span class="num-mono font-medium text-foreground">x{item.Quantity}</span>
-												</div>
-											{/each}
-											{#if order.OrderItems.length > 2}
-												<div class="text-[10px] text-muted-foreground italic">
-													+{order.OrderItems.length - 2}
-													{$t('orders.labels.more')}
-												</div>
-											{/if}
-										</div>
-									{/if}
-								</div>
-
-								<div
-									class="mt-auto flex items-center justify-between gap-3 border-t border-border/80 bg-muted/40 p-4"
-								>
-									<div>
-										{#if salesVisible.has('total')}
-											{#if order.AdjustedTotal !== undefined && order.AdjustedTotal < order.TotalAmount}
-												<p class="num-mono text-lg font-semibold text-success">
-													{formatCurrency(order.AdjustedTotal)}
-												</p>
-												<p class="text-xs text-muted-foreground line-through">
-													{formatCurrency(order.TotalAmount)}
-												</p>
-											{:else}
-												<p class="num-mono text-lg font-semibold text-foreground">
-													{formatCurrency(order.TotalAmount)}
-												</p>
-											{/if}
-										{/if}
-									</div>
-									<Button
-										href="/orders/{order.OrderNumber}"
-										variant="ghost"
-										size="sm"
-										class="text-primary hover:bg-accent hover:text-accent-foreground"
-									>
-										{$t('orders.actions.view_details')}
-										<ArrowRight class="ml-1 h-3 w-3" />
-									</Button>
-								</div>
-							</div>
-						{:else}
-							<div class="col-span-full">
-								<EmptyState
-									icon={ShoppingCart}
-									title="No orders yet"
-									description="Sales you complete at the POS will show up here."
-									actionLabel="Go to POS"
-									onAction={() => goto('/pos')}
-								/>
-							</div>
-						{/each}
-					{:else if activeTab === 'sales' && subTab === 'returns'}
-						<!-- Customer Returns List -->
-						{#each filteredCustomerReturns as ret (ret.ID)}
-							<div class="glass-hoverable group relative flex flex-col overflow-hidden">
-								<div class="flex items-start justify-between gap-3 border-b border-border/80 p-4">
-									<div>
-										<h3 class="num-mono text-sm font-semibold text-foreground">
-											{returnNumber(ret.ID)}
-										</h3>
-										<p class="text-xs text-muted-foreground"><TimeAgo date={ret.CreatedAt} /></p>
-									</div>
-									<div class={cn('uppercase', getStatusColor(ret.Status))}>
-										{ret.Status}
-									</div>
-								</div>
-
-								<div class="flex-1 space-y-3 p-4">
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.order')}</span>
-										<span class="num-mono font-medium text-foreground">#{ret.OrderID}</span>
-									</div>
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.refund')}</span>
-										<span class="num-mono font-semibold text-foreground"
-											>{formatCurrency(ret.RefundAmount)}</span
-										>
-									</div>
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.reason')}</span>
-										<span class="font-medium text-foreground">{ret.Reason}</span>
-									</div>
-									<div
-										class="space-y-1 rounded-lg border border-warning/25 bg-warning/10 p-2.5 text-xs"
-									>
-										<p class="mb-1 font-semibold text-warning">
-											{$t('orders.status.items_returned')}
-										</p>
-										{#if ret.ReturnItems && ret.ReturnItems.length > 0}
-											{#each ret.ReturnItems.slice(0, 2) as item}
-												<div class="flex justify-between text-muted-foreground">
-													<span class="truncate pr-2"
-														>{item.Product?.Name || `Item #${item.ProductID}`}</span
-													>
-													<span class="num-mono font-medium text-warning">x{item.Quantity}</span>
-												</div>
-											{/each}
-										{:else}
-											<p class="text-muted-foreground italic">{$t('orders.status.no_items')}</p>
-										{/if}
-									</div>
-								</div>
-
-								<div
-									class="mt-auto flex items-center justify-between gap-3 border-t border-border/80 bg-muted/40 p-4"
-								>
-									<Button
-										href={`/admin/returns/${ret.ID}`}
-										variant="ghost"
-										size="sm"
-										class="w-full text-warning hover:bg-warning/10 hover:text-warning"
-									>
-										{$t('orders.actions.view_details')}
-										<ArrowRight class="ml-1 h-3 w-3" />
-									</Button>
-								</div>
-							</div>
-						{:else}
-							<div class="col-span-full">
-								<EmptyState
-									icon={Undo2}
-									title="No customer returns"
-									description="Return requests from customers will appear here."
-								/>
-							</div>
-						{/each}
-					{:else if subTab === 'orders'}
-						{#each filteredPurchases as po (po.ID)}
-							<div class="glass-hoverable group relative flex flex-col overflow-hidden">
-								<div class="flex items-start justify-between gap-3 border-b border-border/80 p-4">
-									<div>
-										<h3 class="num-mono text-sm font-semibold text-foreground">
-											{poNumber(po.ID)}
-										</h3>
-										<p class="text-xs text-muted-foreground"><TimeAgo date={po.OrderDate} /></p>
-									</div>
-									<div class={cn('uppercase', getStatusColor(po.Status))}>
-										<svelte:component this={getStatusIcon(po.Status)} size={12} />
-										{po.Status}
-									</div>
-								</div>
-
-								<div class="flex-1 space-y-3 p-4">
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.supplier')}</span>
-										<span class="font-medium text-foreground"
-											>{po.Supplier?.Name || $t('orders.labels.unknown')}</span
-										>
-									</div>
-									<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-										{#each po.PurchaseOrderItems.slice(0, 2) as item}
-											<div class="flex justify-between gap-2">
-												<span class="truncate text-muted-foreground"
-													>{item.Product?.Name || 'Product'}</span
-												>
-												<span class="num-mono font-medium text-foreground"
-													>{$t('orders.status.qty')}: {item.OrderedQuantity}</span
-												>
-											</div>
-										{/each}
-										{#if po.PurchaseOrderItems.length > 2}
-											<div class="text-[10px] text-muted-foreground italic">
-												+{po.PurchaseOrderItems.length - 2}
-												{$t('orders.labels.more')}
-											</div>
-										{/if}
-									</div>
-								</div>
-
-								<div
-									class="mt-auto flex items-center justify-between gap-3 border-t border-border/80 bg-muted/40 p-4"
-								>
-									<div>
-										{#if po.PurchaseOrderItems.length > 0}
-											<p class="text-xs font-semibold text-muted-foreground">
-												{$t('orders.status.total_items')}:
-												<span class="num-mono"
-													>{po.PurchaseOrderItems.reduce(
-														(acc, item) => acc + item.OrderedQuantity,
-														0
-													)}</span
-												>
-											</p>
-										{/if}
-									</div>
-									<Button
-										href="/purchase-orders/{po.ID}"
-										variant="ghost"
-										size="sm"
-										class="text-primary hover:bg-accent hover:text-accent-foreground"
-									>
-										{$t('orders.actions.manage_po')}
-										<ArrowRight class="ml-1 h-3 w-3" />
-									</Button>
-								</div>
-							</div>
-						{:else}
-							<div class="col-span-full">
-								<EmptyState
-									icon={Factory}
-									title="No purchase orders"
-									description="Purchase orders you create for suppliers will show up here."
-								/>
-							</div>
-						{/each}
-					{:else}
-						<!-- Vendor Returns List -->
-						{#each filteredReturns as ret (ret.ID)}
-							<div class="glass-hoverable group relative flex flex-col overflow-hidden">
-								<div class="flex items-start justify-between gap-3 border-b border-border/80 p-4">
-									<div>
-										<h3 class="num-mono text-sm font-semibold text-foreground">
-											{returnNumber(ret.ID)}
-										</h3>
-										<p class="text-xs text-muted-foreground"><TimeAgo date={ret.ReturnedAt} /></p>
-									</div>
-									<div class={cn('uppercase', getStatusColor(ret.Status))}>
-										{ret.Status}
-									</div>
-								</div>
-
-								<div class="flex-1 space-y-3 p-4">
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.supplier')}</span>
-										<span class="font-medium text-foreground"
-											>{ret.Supplier?.Name || $t('orders.labels.unknown')}</span
-										>
-									</div>
-									<div class="flex items-center justify-between text-sm">
-										<span class="text-muted-foreground">{$t('orders.labels.reason')}</span>
-										<span class="font-medium text-foreground">{ret.Reason}</span>
-									</div>
-
-									<div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
-										{#each ret.PurchaseReturnItems.slice(0, 2) as item}
-											<div class="flex justify-between gap-2">
-												<span class="truncate text-muted-foreground"
-													>{item.Product?.Name || 'Product'}</span
-												>
-												<span class="num-mono font-medium text-danger"
-													>{$t('orders.status.qty')}: -{item.Quantity}</span
-												>
-											</div>
-										{/each}
-									</div>
-								</div>
-
-								<div
-									class="mt-auto flex items-center justify-between gap-3 border-t border-border/80 bg-muted/40 p-4"
-								>
-									<p class="num-mono text-lg font-semibold text-foreground">
-										{formatCurrency(ret.RefundAmount)}
-									</p>
-									<span class="text-xs font-semibold text-muted-foreground"
-										>{$t('orders.status.refund_value')}</span
-									>
-								</div>
-							</div>
-						{:else}
-							<div class="col-span-full">
-								<EmptyState
-									icon={Undo2}
-									title="No vendor returns"
-									description="Returns you send back to suppliers will appear here."
-								/>
-							</div>
-						{/each}
-					{/if}
+			<div class="grid grid-cols-2 divide-y divide-border/60 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+				<div class="px-5 py-4">
+					<p class="overline">Total Orders</p>
+					<p class="kpi-num mt-2 text-2xl text-foreground">{summary.total}</p>
+					<p class="mt-1 text-xs text-muted-foreground">Customer POS & credit sales</p>
 				</div>
-			{/key}
+				<div class="px-5 py-4">
+					<p class="overline">Completed</p>
+					<p class="kpi-num mt-2 text-2xl text-foreground">{summary.completed}</p>
+					<p class="mt-1 text-xs text-muted-foreground">Paid & fulfilled at register</p>
+				</div>
+				<div class="px-5 py-4">
+					<p class="overline">Pending / Credit</p>
+					<p
+						class="kpi-num mt-2 text-2xl {summary.pending > 0
+							? 'text-warning'
+							: 'text-muted-foreground'}"
+					>
+						{summary.pending}
+					</p>
+					<p class="mt-1 text-xs text-muted-foreground">Awaiting payment settlement</p>
+				</div>
+				<div class="px-5 py-4">
+					<p class="overline">Net Order Volume</p>
+					<p class="kpi-num mt-2 text-2xl text-foreground">{money(summary.grossSales)}</p>
+					<p class="mt-1 text-xs text-muted-foreground">Adjusted for approved returns</p>
+				</div>
+			</div>
 		{/if}
-	</div>
+	</section>
+
+	{#if error}
+		<div class="panel flex flex-col items-center gap-3 px-6 py-12 text-center">
+			<AlertCircle class="h-8 w-8 text-danger" />
+			<p class="font-medium text-foreground">{error}</p>
+			<Button variant="outline" size="sm" onclick={() => void loadData()}>Try again</Button>
+		</div>
+	{:else}
+		<section data-animate="fade-up">
+			<DataGrid
+				caption="Sales Orders"
+				rows={salesOrders}
+				{columns}
+				getRowKey={(o) => o.ID}
+				loading={loading || refreshing}
+				serverSide
+				bind:page={currentPage}
+				bind:pageSize={pageSize}
+				totalItems={totalOrders}
+				bind:searchValue={searchQuery}
+				searchPlaceholder="Search order #, customer, product, payment…"
+				defaultSort={{ key: 'date', direction: 'descending' }}
+				exportFilename="sales-orders"
+				itemLabel="orders"
+				onPageChange={(p) => {
+					currentPage = p;
+					void loadData(true);
+				}}
+				onPageSizeChange={(s) => {
+					pageSize = s;
+					currentPage = 1;
+					void loadData(true);
+				}}
+				onSearchChange={(q) => {
+					searchQuery = q;
+					currentPage = 1;
+					void loadData(true);
+				}}
+				onFilterChange={(f) => {
+					columnFilters = f;
+					currentPage = 1;
+					void loadData(true);
+				}}
+				onSortChange={(s) => {
+					sortState = s;
+					currentPage = 1;
+					void loadData(true);
+				}}
+				onRefresh={() => void loadData(true)}
+			>
+				{#snippet toolbarLeft()}
+					<div class="inline-flex rounded-lg border border-border/70 bg-muted/40 p-0.5 text-xs">
+						{#each [
+							{ id: '', label: 'All' },
+							{ id: 'COMPLETED', label: 'Completed' },
+							{ id: 'PENDING', label: 'Pending' },
+							{ id: 'RETURNED', label: 'Returned' },
+							{ id: 'CANCELLED', label: 'Cancelled' }
+						] as opt (opt.id)}
+							<button
+								type="button"
+								onclick={() => {
+									statusFilter = opt.id as typeof statusFilter;
+									currentPage = 1;
+									void loadData(true);
+								}}
+								class={cn(
+									'rounded-md px-2.5 py-1 font-medium transition-colors',
+									statusFilter === opt.id
+										? 'bg-card text-foreground shadow-xs'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								{opt.label}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+
+				{#snippet cell({ row: order, column })}
+					{@const items = order.OrderItems ?? []}
+					{@const hasAdj =
+						order.AdjustedTotal !== undefined && order.AdjustedTotal < order.TotalAmount}
+					{#if column.key === 'orderNumber'}
+						<div class="flex flex-col">
+							<a
+								href="/orders/{encodeURIComponent(order.OrderNumber)}"
+								title={orderNumber(order)}
+								class="num-mono block max-w-[128px] truncate text-xs font-semibold text-foreground hover:text-primary hover:underline"
+							>
+								{orderNumber(order)}
+							</a>
+							{#if order.HasPendingReturn}
+								<span class="mt-0.5 text-[11px] font-semibold text-warning">
+									Return pending review
+								</span>
+							{/if}
+							{#if order.StockOversold}
+								<span
+									class="mt-0.5 text-[11px] font-semibold text-destructive"
+									title={order.ReconciliationNotes || 'Offline replay exceeded live stock — flagged for cycle count'}
+								>
+									Offline oversell flagged
+								</span>
+							{/if}
+						</div>
+					{:else if column.key === 'customer'}
+						<div class="max-w-[132px] truncate font-medium text-foreground">{customerLabel(order)}</div>
+						{#if order.Customer?.Email}
+							<div class="max-w-[132px] truncate text-xs text-muted-foreground">{order.Customer.Email}</div>
+						{/if}
+					{:else if column.key === 'items'}
+						<div class="max-w-[148px] truncate font-sans text-sm text-foreground">
+							{#if items.length > 0}
+								{items[0].Product?.Name || `Product #${items[0].ProductID}`}
+								<span class="num-mono text-xs text-muted-foreground">×{items[0].Quantity}</span>
+								{#if items.length > 1}
+									<span class="text-xs text-muted-foreground"> +{items.length - 1} more</span>
+								{/if}
+							{:else}
+								<span class="text-muted-foreground">—</span>
+							{/if}
+						</div>
+					{:else if column.key === 'payment'}
+						<span class="text-xs font-medium text-muted-foreground uppercase">
+							{order.PaymentMethod || '—'}
+						</span>
+					{:else if column.key === 'total'}
+						{#if hasAdj}
+							<div class="font-semibold text-success">
+								{money(order.AdjustedTotal ?? order.TotalAmount)}
+							</div>
+							<div class="text-[11px] text-muted-foreground line-through">
+								{money(order.TotalAmount)}
+							</div>
+						{:else}
+							<div class="font-semibold text-foreground">{money(order.TotalAmount)}</div>
+						{/if}
+					{:else if column.key === 'status'}
+						<span class={cn('uppercase', getStatusBadge(order.Status))}>
+							{#if order.Status === 'COMPLETED'}
+								<CheckCircle2 class="h-3 w-3" />
+							{:else if order.Status === 'PENDING'}
+								<Clock class="h-3 w-3" />
+							{:else if order.Status === 'CANCELLED' || order.Status === 'RETURNED'}
+								<XCircle class="h-3 w-3" />
+							{:else}
+								<Package class="h-3 w-3" />
+							{/if}
+							{order.Status}
+						</span>
+					{:else if column.key === 'date'}
+						<span class="text-xs whitespace-nowrap text-muted-foreground">
+							<TimeAgo date={order.OrderDate} />
+						</span>
+					{:else if column.key === 'actions'}
+						<div class="flex items-center justify-end gap-1 whitespace-nowrap">
+							{#if canAccessReturns && order.Status === 'COMPLETED'}
+								<Button
+									variant="ghost"
+									size="sm"
+									class="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+									onclick={() =>
+										void goto(`/returns?order=${encodeURIComponent(order.OrderNumber)}`)}
+								>
+									<Undo2 class="h-3.5 w-3.5" />
+									Return
+								</Button>
+							{/if}
+							<Button
+								href="/orders/{encodeURIComponent(order.OrderNumber)}"
+								variant="ghost"
+								size="sm"
+								class="h-7 gap-1 px-2 text-xs text-primary hover:bg-primary/10"
+							>
+								Details
+								<ArrowRight class="h-3 w-3" />
+							</Button>
+						</div>
+					{/if}
+				{/snippet}
+
+				{#snippet empty()}
+					<EmptyState
+						icon={ShoppingCart}
+						title={salesOrders.length === 0 ? 'No sales orders yet' : 'No matching orders'}
+						description={salesOrders.length === 0
+							? 'Sales you complete at POS will appear here.'
+							: 'Try adjusting your search query, status pill, or column header filters.'}
+						actionLabel={salesOrders.length === 0 ? 'Open POS' : 'Reset Filters'}
+						onAction={() => {
+							if (salesOrders.length === 0) void goto('/pos');
+							else {
+								searchQuery = '';
+								statusFilter = '';
+							}
+						}}
+					/>
+				{/snippet}
+			</DataGrid>
+		</section>
+	{/if}
 </div>

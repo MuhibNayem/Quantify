@@ -13,6 +13,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
+	"inventory/backend/internal/units"
 	"inventory/backend/internal/websocket"
 )
 
@@ -342,6 +343,7 @@ func (h *ReplenishmentHandler) UpdatePurchaseOrder(c *gin.Context) {
 			ProductID:       itemReq.ProductID,
 			OrderedQuantity: itemReq.OrderedQuantity,
 			UnitPrice:       itemReq.UnitPrice,
+			UnitID:          itemReq.UnitID,
 		})
 	}
 
@@ -403,7 +405,12 @@ func (h *ReplenishmentHandler) ReceivePurchaseOrder(c *gin.Context) {
 		})
 	}
 
-	po, err := h.PurchaseOrderService.ReceivePurchaseOrder(c.Request.Context(), poID, userID, serviceItems)
+	opts := services.ReceivePOOptions{
+		InputVATAmount:   units.Dec(req.InputVATAmount),
+		LandedCostAmount: units.Dec(req.LandedCostAmount),
+		LandedCostMethod: req.LandedCostMethod,
+	}
+	po, err := h.PurchaseOrderService.ReceivePurchaseOrderWithOptions(c.Request.Context(), poID, userID, serviceItems, opts)
 	if err != nil {
 		if appErr, ok := err.(*appErrors.AppError); ok {
 			c.Error(appErr)
@@ -485,6 +492,7 @@ func (h *ReplenishmentHandler) CreatePurchaseOrder(c *gin.Context) {
 			ProductID:       itemReq.ProductID,
 			OrderedQuantity: itemReq.OrderedQuantity,
 			UnitPrice:       itemReq.UnitPrice,
+			UnitID:          itemReq.UnitID,
 		})
 	}
 
@@ -512,12 +520,40 @@ func (h *ReplenishmentHandler) CreatePurchaseOrder(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /replenishment/purchase-orders [get]
 func (h *ReplenishmentHandler) ListPurchaseOrders(c *gin.Context) {
+	type queryablePO interface {
+		QueryPurchaseOrders(filter services.PurchaseOrderFilter) ([]domain.PurchaseOrder, int64, error)
+	}
+	if qSvc, ok := h.PurchaseOrderService.(queryablePO); ok {
+		page, limit, _ := parseGridPageLimit(c, 50, 200)
+		pos, total, err := qSvc.QueryPurchaseOrders(services.PurchaseOrderFilter{
+			Page:     page,
+			Limit:    limit,
+			Search:   c.Query("q"),
+			PONumber: c.Query("poNumber"),
+			Supplier: c.Query("supplier"),
+			Status:   c.Query("status"),
+			Total:    c.Query("total"),
+			SortBy:   c.Query("sortBy"),
+			SortDir:  c.Query("sortDir"),
+		})
+		if err != nil {
+			c.Error(appErrors.NewAppError("Failed to fetch purchase orders", http.StatusInternalServerError, err))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"purchaseOrders": pos,
+			"total":          total,
+			"page":           page,
+			"limit":          limit,
+		})
+		return
+	}
 	pos, err := h.PurchaseOrderService.ListPurchaseOrders()
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch purchase orders", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"purchaseOrders": pos})
+	c.JSON(http.StatusOK, gin.H{"purchaseOrders": pos, "total": len(pos), "page": 1, "limit": len(pos)})
 }
 
 // CreatePurchaseReturn godoc
@@ -566,12 +602,40 @@ func (h *ReplenishmentHandler) CreatePurchaseReturn(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /replenishment/returns [get]
 func (h *ReplenishmentHandler) ListPurchaseReturns(c *gin.Context) {
+	type queryablePR interface {
+		QueryPurchaseReturns(filter services.PurchaseReturnFilter) ([]domain.PurchaseReturn, int64, error)
+	}
+	if qSvc, ok := h.VendorReturnService.(queryablePR); ok {
+		page, limit, _ := parseGridPageLimit(c, 50, 200)
+		returns, total, err := qSvc.QueryPurchaseReturns(services.PurchaseReturnFilter{
+			Page:         page,
+			Limit:        limit,
+			Search:       c.Query("q"),
+			ReturnNumber: c.Query("returnNumber"),
+			Supplier:     c.Query("supplier"),
+			Status:       c.Query("status"),
+			Total:        c.Query("total"),
+			SortBy:       c.Query("sortBy"),
+			SortDir:      c.Query("sortDir"),
+		})
+		if err != nil {
+			c.Error(appErrors.NewAppError("Failed to fetch returns", http.StatusInternalServerError, err))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"returns": returns,
+			"total":   total,
+			"page":    page,
+			"limit":   limit,
+		})
+		return
+	}
 	returns, err := h.VendorReturnService.ListPurchaseReturns()
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch returns", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"returns": returns})
+	c.JSON(http.StatusOK, gin.H{"returns": returns, "total": len(returns), "page": 1, "limit": len(returns)})
 }
 
 // GetPurchaseReturn godoc

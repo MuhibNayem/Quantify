@@ -55,7 +55,13 @@
 					onkeydown={(e) => e.key === 'Enter' && onSearchCustomer()}
 				/>
 			</div>
-			<Button variant="outline" size="icon" class="h-10 w-10 rounded-lg" onclick={onSearchCustomer}>
+			<Button
+				variant="outline"
+				size="icon"
+				class="h-10 w-10 rounded-lg"
+				aria-label="Search customers"
+				onclick={onSearchCustomer}
+			>
 				<Search class="h-4 w-4" />
 			</Button>
 			<Button
@@ -81,7 +87,7 @@
 						{selectedCustomer.Username}
 					</span>
 				</div>
-				{#if selectedCustomer.Email}
+				{#if selectedCustomer.Email && selectedCustomer.Email !== selectedCustomer.Username}
 					<div class="text-muted-foreground">{selectedCustomer.Email}</div>
 				{/if}
 				{#if selectedCustomer.PhoneNumber}

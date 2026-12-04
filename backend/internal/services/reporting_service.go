@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jung-kurt/gofpdf"
+	"github.com/minio/minio-go/v7"
 	"github.com/sirupsen/logrus"
 	"github.com/xuri/excelize/v2"
 
@@ -186,10 +187,18 @@ func (s *ReportingService) GenerateReport(job *domain.Job) error {
 	}
 
 	job.Status = "COMPLETED"
-	job.Result = uploadInfo.Location
+	if uploadInfo.Location != "" {
+		job.Result = uploadInfo.Location
+	} else {
+		job.Result = fileName
+	}
 	now := time.Now()
 	job.LastAttemptAt = &now
 	return s.jobRepo.UpdateJob(job)
+}
+
+func (s *ReportingService) DownloadReportObject(objectName string) (*minio.Object, error) {
+	return s.uploader.DownloadFile("reports", objectName)
 }
 
 func (s *ReportingService) GetSalesTrendsReport(startDate, endDate time.Time, categoryID, locationID, productID *uint, groupBy string) (map[string]interface{}, error) {
@@ -246,8 +255,31 @@ func (s *ReportingService) GetSalesTrendsReport(startDate, endDate time.Time, ca
 	return reportData, nil
 }
 
+func decodeSalesTrends(raw interface{}) ([]repository.SalesTrend, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if trends, ok := raw.([]repository.SalesTrend); ok {
+		return trends, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var trends []repository.SalesTrend
+	if err := json.Unmarshal(encoded, &trends); err != nil {
+		return nil, err
+	}
+	return trends, nil
+}
+
 func (s *ReportingService) ExportSalesTrendsReport(writer io.Writer, startDate, endDate time.Time, categoryID, locationID, productID *uint, groupBy string) error {
 	reportData, err := s.GetSalesTrendsReport(startDate, endDate, categoryID, locationID, productID, groupBy)
+	if err != nil {
+		return err
+	}
+
+	salesTrends, err := decodeSalesTrends(reportData["salesTrends"])
 	if err != nil {
 		return err
 	}
@@ -259,7 +291,6 @@ func (s *ReportingService) ExportSalesTrendsReport(writer io.Writer, startDate, 
 	csvWriter.Write([]string{"Date", "Total Sales"})
 
 	// Write data
-	salesTrends := reportData["salesTrends"].([]repository.SalesTrend)
 	for _, trend := range salesTrends {
 		date := trend.Date.Format("2006-01-02")
 		totalSales := strconv.FormatFloat(trend.TotalSales, 'f', 2, 64)
@@ -291,7 +322,10 @@ func (s *ReportingService) ExportSalesTrendsReportPDF(writer io.Writer, startDat
 	pdf.Ln(10)
 
 	pdf.SetFont("Arial", "", 12)
-	salesTrends := reportData["salesTrends"].([]repository.SalesTrend)
+	salesTrends, err := decodeSalesTrends(reportData["salesTrends"])
+	if err != nil {
+		return err
+	}
 	for _, trend := range salesTrends {
 		pdf.Cell(40, 10, trend.Date.Format("2006-01-02"))
 		pdf.Cell(40, 10, strconv.FormatFloat(trend.TotalSales, 'f', 2, 64))
@@ -315,7 +349,10 @@ func (s *ReportingService) ExportSalesTrendsReportExcel(writer io.Writer, startD
 	f.SetCellValue(sheetName, "A1", "Date")
 	f.SetCellValue(sheetName, "B1", "Total Sales")
 
-	salesTrends := reportData["salesTrends"].([]repository.SalesTrend)
+	salesTrends, err := decodeSalesTrends(reportData["salesTrends"])
+	if err != nil {
+		return err
+	}
 	for i, trend := range salesTrends {
 		row := i + 2
 		f.SetCellValue(sheetName, fmt.Sprintf("A%d", row), trend.Date.Format("2006-01-02"))

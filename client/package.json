@@ -4,7 +4,6 @@
 	"version": "0.0.1",
 	"type": "module",
 	"scripts": {
-		"predev": "bash ./add_shadcn_components.sh",
 		"dev": "vite dev",
 		"build": "vite build",
 		"analyze": "vite build && open dist/stats.html",
@@ -65,6 +64,7 @@
 		"clsx": "^2.1.1",
 		"cmdk-sv": "^0.0.19",
 		"d3-shape": "^3.2.0",
+		"html5-qrcode": "^2.3.8",
 		"js-cookie": "^3.0.5",
 		"layerchart": "^2.0.3",
 		"lucide-svelte": "^0.544.0",

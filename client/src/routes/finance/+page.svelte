@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, type ComponentProps } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import { resolve } from '$app/paths';
-	import { financeApi } from '$lib/api/resources';
+	import { financeApi, crmApi, purchaseOrdersApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
+	import { settings } from '$lib/stores/settings';
 	import { cn, formatCurrency, formatDate, formatPercent } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -11,6 +13,9 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
 	import GlassTabs from '$lib/components/ui/glass-tabs.svelte';
+	import WorkspaceHeader from '$lib/components/layout/WorkspaceHeader.svelte';
+	import { DateInput, DateRangeInput } from '$lib/components/ui/date-input';
+	import { DataGrid, type DataGridColumn } from '$lib/components/ui/data-grid';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { toast } from 'svelte-sonner';
 	import { fly } from 'svelte/transition';
@@ -28,7 +33,13 @@
 		Banknote,
 		CreditCard,
 		Wallet,
-		Truck
+		Truck,
+		RefreshCw,
+		ArrowRight,
+		Lock,
+		LockOpen,
+		CalendarCheck,
+		CalendarPlus
 	} from 'lucide-svelte';
 	import { BarChart, Tooltip } from 'layerchart';
 	import type {
@@ -38,25 +49,24 @@
 		APAgingBucket,
 		TrialBalanceRow,
 		IncomeStatement,
-		BalanceSheet
+		BalanceSheet,
+		JournalEntryRow,
+		Account,
+		UserSummary
 	} from '$lib/types';
+	import ExpensesTab from './components/ExpensesTab.svelte';
+	import AccountingSetupTab from './components/AccountingSetupTab.svelte';
 
 	const inputClass =
 		'glass-input h-10 w-full px-3 text-sm font-normal text-foreground placeholder:text-muted-foreground';
 	const btnSecondary = 'shadow-none';
 
 	type Tone = 'success' | 'info' | 'warning' | 'danger';
-	const toneText: Record<Tone, string> = {
-		success: 'text-success',
-		info: 'text-info',
-		warning: 'text-warning',
-		danger: 'text-danger'
-	};
-	const toneBorder: Record<Tone, string> = {
-		success: 'border-l-success',
-		info: 'border-l-info',
-		warning: 'border-l-warning',
-		danger: 'border-l-danger'
+	const toneDot: Record<Tone, string> = {
+		success: 'bg-success',
+		info: 'bg-info',
+		warning: 'bg-warning',
+		danger: 'bg-danger'
 	};
 	const toneColor: Record<Tone, string> = {
 		success: 'hsl(var(--success))',
@@ -76,7 +86,54 @@
 		{ value: 'bank', label: 'Bank', icon: Landmark }
 	];
 
-	let activeTab = $state('receivables');
+	// Finance sections live in the sidebar sub-menu as /finance?view=…
+	const FINANCE_VIEWS = {
+		statements: {
+			label: 'Financial Statements',
+			description: 'Income statement, balance sheet and trial balance for any period.'
+		},
+		journals: {
+			label: 'Journal Entries',
+			description: 'Every posting in the double-entry ledger, with manual entries and reversals.'
+		},
+		receivables: {
+			label: 'Receivables',
+			description: 'Customer credit sales, ageing and collections.'
+		},
+		payables: {
+			label: 'Payables',
+			description: 'Supplier bills from purchase orders, ageing and payments.'
+		},
+		expenses: {
+			label: 'Expenses',
+			description: 'Shop operating expenses posted to their expense accounts.'
+		},
+		periods: {
+			label: 'Accounting Periods',
+			description: 'Open and close periods so posted books stay locked.'
+		},
+		setup: {
+			label: 'Accounting Setup',
+			description: 'Chart of accounts, tax classes and opening balances.'
+		}
+	} as const;
+	type FinanceView = keyof typeof FINANCE_VIEWS;
+	const activeTab = $derived.by<FinanceView>(() => {
+		const v = $page.url.searchParams.get('view') as FinanceView | null;
+		return v && v in FINANCE_VIEWS ? v : 'statements';
+	});
+	const viewMeta = $derived(FINANCE_VIEWS[activeTab]);
+	function setView(view: FinanceView) {
+		void goto(`/finance?view=${view}`, { keepFocus: true, noScroll: true });
+	}
+
+	// Always-on executive financial position (all-time un-filtered GL snapshot + open PO pipeline)
+	let summaryLoading = $state(true);
+	let summaryIncome = $state<IncomeStatement | null>(null);
+	let summaryTrial = $state<TrialBalanceRow[]>([]);
+	let openPOsCount = $state(0);
+	let openPOsTotal = $state(0);
+	let refreshingAll = $state(false);
 
 	let arLoading = $state(true);
 	let buckets = $state<ARAgingBucket[]>([]);
@@ -94,7 +151,142 @@
 	let stmtLoading = $state(false);
 	let income = $state<IncomeStatement | null>(null);
 	let sheet = $state<BalanceSheet | null>(null);
+	type AccountingPeriodRow = {
+		ID: number;
+		Name: string;
+		StartDate: string;
+		EndDate: string;
+		Status: string;
+		Notes?: string;
+	};
+	type TooltipContext = ComponentProps<typeof Tooltip.Root>['context'];
+	type AgingTipDatum = {
+		color: string;
+		label: string;
+		amount: number;
+		count: number;
+		unit: string;
+	};
+	type StmtTipDatum = {
+		color: string;
+		key: string;
+		value: number;
+	};
+
 	let trialRows = $state<TrialBalanceRow[] | null>(null);
+	let periods = $state<AccountingPeriodRow[]>([]);
+	let periodsLoading = $state(false);
+	const periodForm = $state({ name: '', startDate: '', endDate: '', notes: '' });
+	let creatingPeriod = $state(false);
+
+	// Periods are whole days in local time and may never overlap (enforced by the API).
+	const ymd = (d: Date) =>
+		`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	const periodDay = (iso: string) => ymd(new Date(iso));
+	const monthName = (d: Date) => d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+	const sortedPeriods = $derived(
+		[...periods].sort((a, b) => new Date(b.StartDate).getTime() - new Date(a.StartDate).getTime())
+	);
+	const todayYmd = ymd(new Date());
+	const currentPeriod = $derived(
+		periods.find((p) => periodDay(p.StartDate) <= todayYmd && periodDay(p.EndDate) >= todayYmd) ?? null
+	);
+	const closedPeriods = $derived(periods.filter((p) => p.Status !== 'OPEN'));
+	const lockedThrough = $derived(
+		closedPeriods.length
+			? closedPeriods.map((p) => p.EndDate).sort().at(-1) ?? null
+			: null
+	);
+	const periodPresets = $derived.by(() => {
+		const now = new Date();
+		const y = now.getFullYear(), m = now.getMonth();
+		const q = Math.floor(m / 3);
+		const presets = [
+			{ label: 'This month', name: monthName(new Date(y, m, 1)), start: new Date(y, m, 1), end: new Date(y, m + 1, 0) },
+			{ label: 'Next month', name: monthName(new Date(y, m + 1, 1)), start: new Date(y, m + 1, 1), end: new Date(y, m + 2, 0) },
+			{ label: 'This quarter', name: `Q${q + 1} ${y}`, start: new Date(y, q * 3, 1), end: new Date(y, q * 3 + 3, 0) },
+			{ label: 'This year', name: `FY ${y}`, start: new Date(y, 0, 1), end: new Date(y, 11, 31) }
+		];
+		const last = sortedPeriods[0];
+		if (last) {
+			const s0 = new Date(last.EndDate);
+			const start = new Date(s0.getFullYear(), s0.getMonth(), s0.getDate() + 1);
+			const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+			presets.unshift({ label: 'Next after latest', name: monthName(start), start, end });
+		}
+		return presets.map((p) => ({ ...p, start: ymd(p.start), end: ymd(p.end) }));
+	});
+	function applyPeriodPreset(p: { name: string; start: string; end: string }) {
+		periodForm.name = p.name;
+		periodForm.startDate = p.start;
+		periodForm.endDate = p.end;
+	}
+	const periodDays = $derived(
+		periodForm.startDate && periodForm.endDate
+			? Math.round(
+					(new Date(`${periodForm.endDate}T00:00:00`).getTime() -
+						new Date(`${periodForm.startDate}T00:00:00`).getTime()) /
+						86_400_000
+				) + 1
+			: 0
+	);
+	const periodOverlap = $derived(
+		periodForm.startDate && periodForm.endDate
+			? periods.find(
+					(p) => periodDay(p.StartDate) <= periodForm.endDate && periodDay(p.EndDate) >= periodForm.startDate
+				) ?? null
+			: null
+	);
+	const periodError = $derived(
+		!periodForm.startDate || !periodForm.endDate
+			? 'Choose a start and end date, or pick a quick option above.'
+			: periodDays < 1
+				? 'The end date cannot be before the start date.'
+				: periodOverlap
+					? `Overlaps “${periodOverlap.Name}”. Periods cannot overlap.`
+					: ''
+	);
+
+	// Journal entries, bad-debt write-off, customer advance application
+	let journalEntries = $state<JournalEntryRow[]>([]);
+	let journalsLoading = $state(false);
+	let reverseTarget = $state<JournalEntryRow | null>(null);
+	let reverseReason = $state('');
+	let reversing = $state(false);
+
+	// Manual journal entry modal
+	let glAccounts = $state<Account[]>([]);
+	let crmCustomers = $state<UserSummary[]>([]);
+	let journalModalOpen = $state(false);
+	let postingJournal = $state(false);
+	let jDate = $state(new Date().toISOString().slice(0, 10));
+	let jReference = $state('');
+	let jDescription = $state('');
+	let jLines = $state<
+		{ accountId: string; debit: string; credit: string; description: string }[]
+	>([
+		{ accountId: '', debit: '0.00', credit: '0.00', description: '' },
+		{ accountId: '', debit: '0.00', credit: '0.00', description: '' }
+	]);
+
+	const journalTotalDebit = $derived(
+		jLines.reduce((sum, l) => sum + (parseFloat(l.debit) || 0), 0)
+	);
+	const journalTotalCredit = $derived(
+		jLines.reduce((sum, l) => sum + (parseFloat(l.credit) || 0), 0)
+	);
+	const journalBalanced = $derived(
+		journalTotalDebit > 0 && Math.abs(journalTotalDebit - journalTotalCredit) < 0.005
+	);
+
+	let writeOffTarget = $state<AccountsReceivable | null>(null);
+	let writeOffReason = $state('');
+	let writingOff = $state(false);
+
+	let advanceDialogTarget = $state<AccountsReceivable | null>(null);
+	let advanceAvailable = $state(0);
+	let advanceApplyAmount = $state('');
+	let applyingAdvance = $state(false);
 
 	let payOpen = $state(false);
 	let paying = $state(false);
@@ -118,15 +310,17 @@
 	}
 
 	function money(v: string | number | null | undefined): string {
+		void $settings.currency_code;
+		void $settings.locale;
 		return formatCurrency(num(v));
 	}
 
 	function outstandingOf(ar: AccountsReceivable): number {
-		return num(ar.Amount) - num(ar.PaidAmount);
+		return Math.max(0, num(ar.Amount) - num(ar.PaidAmount) - num(ar.CreditedAmount));
 	}
 
 	function outstandingOfAP(ap: AccountsPayable): number {
-		return num(ap.Amount) - num(ap.PaidAmount);
+		return Math.max(0, num(ap.Amount) - num(ap.PaidAmount) - num(ap.CreditedAmount));
 	}
 
 	function isOverdue(ar: AccountsReceivable): boolean {
@@ -185,9 +379,21 @@
 
 	const customerOptions = $derived.by(() => {
 		const opts: { value: string; label: string }[] = [];
+		const seen = new Set<string>();
 		for (const r of receivables) {
 			const value = String(r.CustomerID);
-			if (!opts.some((o) => o.value === value)) opts.push({ value, label: customerName(r) });
+			if (!seen.has(value)) {
+				seen.add(value);
+				opts.push({ value, label: customerName(r) });
+			}
+		}
+		for (const c of crmCustomers) {
+			const value = String(c.ID);
+			if (!seen.has(value)) {
+				seen.add(value);
+				const full = `${c.FirstName || ''} ${c.LastName || ''}`.trim();
+				opts.push({ value, label: full || c.Username || `Customer #${c.ID}` });
+			}
 		}
 		return opts;
 	});
@@ -199,6 +405,27 @@
 	const totalAPOutstanding = $derived(
 		payables.reduce((s, p) => s + Math.max(0, outstandingOfAP(p)), 0)
 	);
+
+	const openARCount = $derived(
+		receivables.filter((r) => r.Status !== 'PAID' && r.Status !== 'WRITTEN_OFF').length
+	);
+	const openAPCount = $derived(payables.filter((p) => p.Status !== 'PAID').length);
+
+	const cashAndBankCodes = new Set(['1000', '1010', '1020', '1030', '1040']);
+	const cashAndBankTotal = $derived(
+		summaryTrial
+			.filter((r) => cashAndBankCodes.has(r.Code))
+			.reduce((sum, r) => sum + num(r.Balance), 0)
+	);
+	const inventoryAssetTotal = $derived(
+		num(summaryTrial.find((r) => r.Code === '1200')?.Balance)
+	);
+	const summaryGrossMargin = $derived(
+		summaryIncome && num(summaryIncome.Revenue) !== 0
+			? num(summaryIncome.GrossProfit) / num(summaryIncome.Revenue)
+			: null
+	);
+	const summaryNetPositive = $derived(!summaryIncome || num(summaryIncome.NetIncome) >= 0);
 
 	const supplierOptions = $derived.by(() => {
 		const opts: { value: string; label: string }[] = [];
@@ -245,10 +472,12 @@
 
 	const arAgingData = $derived(toAging(buckets, 'invoice'));
 	const arAgingPeak = $derived(Math.max(...arAgingData.map((d) => d.amount), 1));
+	const hasArAgingActivity = $derived(arAgingData.some((d) => d.amount > 0));
 	const arAgingDomain = $derived(arAgingData.map((d) => d.label));
 	const arAgingRange = $derived(arAgingData.map((d) => d.color));
 	const apAgingData = $derived(toAging(apBuckets, 'bill'));
 	const apAgingPeak = $derived(Math.max(...apAgingData.map((d) => d.amount), 1));
+	const hasApAgingActivity = $derived(apAgingData.some((d) => d.amount > 0));
 	const apAgingDomain = $derived(apAgingData.map((d) => d.label));
 	const apAgingRange = $derived(apAgingData.map((d) => d.color));
 
@@ -307,16 +536,289 @@
 	});
 
 	onMount(() => {
+		void loadFinancialPosition();
 		loadReceivables();
 		loadPayables();
+		loadPeriods();
+		void loadJournalEntries();
 	});
+
+	async function loadFinancialPosition() {
+		summaryLoading = true;
+		try {
+			const [inc, tb, poRes] = await Promise.all([
+				financeApi.incomeStatement(),
+				financeApi.trialBalance(),
+				purchaseOrdersApi.list({ limit: 50 }).catch(() => null)
+			]);
+			summaryIncome = inc;
+			summaryTrial = tb.rows ?? [];
+			const poList = poRes
+				? ((poRes as any).purchaseOrders || (poRes as any).data || (poRes as any).items || [])
+				: [];
+			const openStatuses = new Set(['DRAFT', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED']);
+			const openPOs = Array.isArray(poList)
+				? poList.filter((po: any) => openStatuses.has(String(po.Status || '').toUpperCase()))
+				: [];
+			openPOsCount = openPOs.length;
+			openPOsTotal = openPOs.reduce((sum: number, po: any) => {
+				const items = Array.isArray(po.PurchaseOrderItems) ? po.PurchaseOrderItems : [];
+				return (
+					sum +
+					items.reduce(
+						(s: number, it: any) =>
+							s +
+							num(it.UnitPrice) *
+								Math.max(0, num(it.OrderedQuantity) - num(it.ReceivedQuantity)),
+						0
+					)
+				);
+			}, 0);
+		} catch (e) {
+			console.error(e);
+		} finally {
+			summaryLoading = false;
+		}
+	}
+
+	async function refreshAllFinance() {
+		refreshingAll = true;
+		try {
+			await Promise.all([
+				loadFinancialPosition(),
+				loadReceivables(),
+				loadPayables(),
+				loadJournalEntries(),
+				loadStatement(),
+				loadPeriods()
+			]);
+		} finally {
+			refreshingAll = false;
+		}
+	}
+
+	async function loadJournalEntries() {
+		journalsLoading = true;
+		try {
+			const res = await financeApi.journalEntries({ limit: 80 });
+			journalEntries = res.entries || [];
+		} catch (e) {
+			toast.error('Failed to load journal entries', { description: errMessage(e) });
+		} finally {
+			journalsLoading = false;
+		}
+	}
+
+	async function handleReverseJournal() {
+		if (!reverseTarget) return;
+		reversing = true;
+		try {
+			await financeApi.reverseJournalEntry(reverseTarget.ID, reverseReason.trim());
+			toast.success(`Reversed journal ${reverseTarget.Reference}`);
+			reverseTarget = null;
+			reverseReason = '';
+			await refreshAllFinance();
+		} catch (e) {
+			toast.error('Failed to reverse journal entry', { description: errMessage(e) });
+		} finally {
+			reversing = false;
+		}
+	}
+
+	async function closeYear(period: AccountingPeriodRow) {
+		try {
+			await financeApi.closeFiscalYear(period.ID);
+			toast.success(`Fiscal year "${period.Name}" closed into Retained Earnings (3300)`);
+			await refreshAllFinance();
+		} catch (e) {
+			toast.error('Failed to close fiscal year', { description: errMessage(e) });
+		}
+	}
+
+	async function handleWriteOff() {
+		if (!writeOffTarget) return;
+		writingOff = true;
+		try {
+			await financeApi.writeOffReceivable(writeOffTarget.ID, writeOffReason.trim() || 'Uncollectible debt');
+			toast.success('Receivable written off to Bad Debt Expense (5300)');
+			writeOffTarget = null;
+			writeOffReason = '';
+			await refreshAllFinance();
+		} catch (e) {
+			toast.error('Failed to write off receivable', { description: errMessage(e) });
+		} finally {
+			writingOff = false;
+		}
+	}
+
+	async function openApplyAdvance(ar: AccountsReceivable) {
+		advanceDialogTarget = ar;
+		advanceAvailable = 0;
+		advanceApplyAmount = '';
+		try {
+			const res = await financeApi.customerAdvanceBalance(ar.CustomerID);
+			const avail = Math.max(0, num(res.available));
+			advanceAvailable = avail;
+			advanceApplyAmount = Math.min(avail, outstandingOf(ar)).toFixed(2);
+		} catch (e) {
+			toast.error('Failed to fetch customer advance balance', { description: errMessage(e) });
+		}
+	}
+
+	async function handleApplyAdvance() {
+		if (!advanceDialogTarget) return;
+		const amt = parseFloat(advanceApplyAmount);
+		if (!Number.isFinite(amt) || amt <= 0) {
+			toast.warning('Enter a positive advance amount');
+			return;
+		}
+		applyingAdvance = true;
+		try {
+			await financeApi.applyAdvanceToAR({
+				customerId: advanceDialogTarget.CustomerID,
+				amount: amt,
+				accountsReceivableId: advanceDialogTarget.ID,
+				notes: 'Applied from Finance Receivables'
+			});
+			toast.success('Customer advance credit applied to invoice');
+			advanceDialogTarget = null;
+			await refreshAllFinance();
+		} catch (e) {
+			toast.error('Failed to apply advance credit', { description: errMessage(e) });
+		} finally {
+			applyingAdvance = false;
+		}
+	}
+
+	async function loadPeriods() {
+		periodsLoading = true;
+		try {
+			const data = await financeApi.periods();
+			periods = data.periods || [];
+		} catch (e) {
+			toast.error('Failed to load accounting periods', { description: errMessage(e) });
+		} finally {
+			periodsLoading = false;
+		}
+	}
+
+	async function createPeriod() {
+		if (periodError || creatingPeriod) return;
+		creatingPeriod = true;
+		try {
+			await financeApi.createPeriod({
+				name: periodForm.name.trim(),
+				startDate: new Date(`${periodForm.startDate}T00:00:00`).toISOString(),
+				endDate: new Date(`${periodForm.endDate}T00:00:00`).toISOString(),
+				notes: periodForm.notes
+			});
+			toast.success('Accounting period created', { description: periodForm.name || undefined });
+			Object.assign(periodForm, { name: '', startDate: '', endDate: '', notes: '' });
+			await loadPeriods();
+		} catch (e) {
+			toast.error('Failed to create period', { description: errMessage(e) });
+		} finally {
+			creatingPeriod = false;
+		}
+	}
+
+	async function togglePeriod(period: AccountingPeriodRow) {
+		try {
+			if (period.Status === 'OPEN') await financeApi.closePeriod(period.ID);
+			else await financeApi.reopenPeriod(period.ID);
+			toast.success(period.Status === 'OPEN' ? 'Period closed' : 'Period reopened');
+			await loadPeriods();
+		} catch (e) {
+			toast.error('Failed to change period', { description: errMessage(e) });
+		}
+	}
+
+	async function openJournalModal() {
+		if (glAccounts.length === 0) {
+			try {
+				const res = await financeApi.accounts({ active: true });
+				glAccounts = res.accounts || [];
+			} catch (e) {
+				toast.error('Failed to load chart of accounts', { description: errMessage(e) });
+				return;
+			}
+		}
+		jDate = new Date().toISOString().slice(0, 10);
+		jReference = `JRN-${Date.now().toString().slice(-6)}`;
+		jDescription = '';
+		const first = glAccounts[0] ? String(glAccounts[0].ID) : '';
+		const second = glAccounts[1] ? String(glAccounts[1].ID) : first;
+		jLines = [
+			{ accountId: first, debit: '', credit: '0', description: '' },
+			{ accountId: second, debit: '0', credit: '', description: '' }
+		];
+		journalModalOpen = true;
+	}
+
+	function addJournalLine() {
+		const fallback = glAccounts[0] ? String(glAccounts[0].ID) : '';
+		jLines = [...jLines, { accountId: fallback, debit: '0', credit: '0', description: '' }];
+	}
+
+	function removeJournalLine(index: number) {
+		if (jLines.length <= 2) return;
+		jLines = jLines.filter((_, i) => i !== index);
+	}
+
+	async function submitManualJournal() {
+		if (!jDescription.trim()) {
+			toast.error('Description is required');
+			return;
+		}
+		if (!journalBalanced) {
+			toast.error('Debits must equal Credits and exceed 0');
+			return;
+		}
+		const validLines = jLines
+			.filter((l) => l.accountId && ((parseFloat(l.debit) || 0) > 0 || (parseFloat(l.credit) || 0) > 0))
+			.map((l) => ({
+				accountId: Number(l.accountId),
+				debit: (parseFloat(l.debit) || 0).toFixed(2),
+				credit: (parseFloat(l.credit) || 0).toFixed(2),
+				description: l.description.trim() || undefined
+			}));
+		if (validLines.length < 2) {
+			toast.error('At least 2 valid journal lines are required');
+			return;
+		}
+		postingJournal = true;
+		try {
+			await financeApi.createJournalEntry({
+				date: jDate ? new Date(`${jDate}T00:00:00Z`).toISOString() : undefined,
+				reference: jReference.trim() || undefined,
+				description: jDescription.trim(),
+				lines: validLines
+			});
+			toast.success('Journal entry posted');
+			journalModalOpen = false;
+			await refreshAllFinance();
+		} catch (e) {
+			toast.error('Failed to post journal entry', { description: errMessage(e) });
+		} finally {
+			postingJournal = false;
+		}
+	}
 
 	async function loadReceivables() {
 		arLoading = true;
 		try {
-			const [aging, recv] = await Promise.all([financeApi.arAging(), financeApi.receivables()]);
+			const [aging, recv, custRes] = await Promise.all([
+				financeApi.arAging(),
+				financeApi.receivables({ includePaid: true }),
+				crmApi.listCustomers({ limit: 200 }).catch(() => ({ users: [] }))
+			]);
 			buckets = aging.buckets || [];
 			receivables = recv.receivables || [];
+			crmCustomers = Array.isArray((custRes as any)?.users)
+				? (custRes as any).users
+				: Array.isArray((custRes as any)?.data)
+					? (custRes as any).data
+					: [];
 		} catch (e) {
 			console.error(e);
 			toast.error('Failed to load receivables', { description: errMessage(e) });
@@ -328,7 +830,10 @@
 	async function loadPayables() {
 		apLoading = true;
 		try {
-			const [aging, pay] = await Promise.all([financeApi.apAging(), financeApi.payables()]);
+			const [aging, pay] = await Promise.all([
+				financeApi.apAging(),
+				financeApi.payables({ includePaid: true })
+			]);
 			apBuckets = aging.buckets || [];
 			payables = pay.payables || [];
 		} catch (e) {
@@ -348,7 +853,7 @@
 			if (f) params.from = f;
 			if (t) params.to = t;
 			if (tab === 'income') income = await financeApi.incomeStatement(params);
-			else if (tab === 'balance') sheet = await financeApi.balanceSheet(params);
+			else if (tab === 'balance') sheet = await financeApi.balanceSheet(t ? { asOf: t } : undefined);
 			else trialRows = (await financeApi.trialBalance(params)).rows ?? [];
 		} catch (e) {
 			console.error(e);
@@ -393,7 +898,7 @@
 				description: `${money(amount)} received via ${methodLabel(payMethod)}`
 			});
 			payOpen = false;
-			await loadReceivables();
+			await refreshAllFinance();
 		} catch (e) {
 			toast.error('Failed to record payment', { description: errMessage(e) });
 		} finally {
@@ -434,7 +939,7 @@
 				description: `${money(amount)} paid via ${methodLabel(spMethod)}`
 			});
 			spOpen = false;
-			await loadPayables();
+			await refreshAllFinance();
 		} catch (e) {
 			toast.error('Failed to record supplier payment', { description: errMessage(e) });
 		} finally {
@@ -448,7 +953,7 @@
 	}
 </script>
 
-{#snippet agingTip({ context }: { context: any })}
+{#snippet agingTip({ context }: { context: TooltipContext })}
 	<Tooltip.Root
 		{context}
 		x="data"
@@ -459,20 +964,21 @@
 		class="ledger-tip"
 	>
 		{#snippet children({ data })}
+			{@const tip = data as AgingTipDatum}
 			<p class="ledger-tip-label">
-				<span class="mr-1.5 inline-block h-2 w-2 rounded-full" style="background:{data.color}"
+				<span class="mr-1.5 inline-block h-2 w-2 rounded-full" style="background:{tip.color}"
 				></span>
-				{data.label}
+				{tip.label}
 			</p>
 			<p class="ledger-tip-value num-mono">
-				{money(data.amount)}
-				<span>{data.count} {data.unit}{data.count === 1 ? '' : 's'}</span>
+				{money(tip.amount)}
+				<span>{tip.count} {tip.unit}{tip.count === 1 ? '' : 's'}</span>
 			</p>
 		{/snippet}
 	</Tooltip.Root>
 {/snippet}
 
-{#snippet stmtTip({ context }: { context: any })}
+{#snippet stmtTip({ context }: { context: TooltipContext })}
 	<Tooltip.Root
 		{context}
 		x="data"
@@ -483,112 +989,256 @@
 		class="ledger-tip"
 	>
 		{#snippet children({ data })}
+			{@const tip = data as StmtTipDatum}
 			<p class="ledger-tip-label">
-				<span class="mr-1.5 inline-block h-2 w-2 rounded-full" style="background:{data.color}"
+				<span class="mr-1.5 inline-block h-2 w-2 rounded-full" style="background:{tip.color}"
 				></span>
-				{data.key}
+				{tip.key}
 			</p>
-			<p class="ledger-tip-value num-mono">{money(data.value)}</p>
+			<p class="ledger-tip-value num-mono">{money(tip.value)}</p>
 		{/snippet}
 	</Tooltip.Root>
 {/snippet}
 
-<div class="min-h-screen bg-background p-6 lg:p-8">
+<div class="w-full py-2">
 	<div class="mx-auto max-w-7xl space-y-6">
-		<header class="page-header" data-animate="fade-up">
-			<div class="min-w-0">
-				<p class="flex items-center gap-2 overline">
-					<span class="inline-flex rounded-md bg-primary/10 p-1 text-primary">
-						<Landmark class="h-3.5 w-3.5" />
-					</span>
-					Control · Double-Entry Ledger
-				</p>
-				<h1 class="page-title mt-2">Finance</h1>
-				<p class="page-sub">Financial statements, trial balance, receivables & payables</p>
-			</div>
-			<Button
-				onclick={() => openPayment()}
-				class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold"
-			>
-				<Plus class="h-4 w-4" />
-				Record Payment
-			</Button>
-		</header>
+		<WorkspaceHeader
+			workspace="Finance"
+			workspaceHref="/finance"
+			section={viewMeta.label}
+			description={viewMeta.description}
+			icon={Landmark}
+		>
+			{#snippet actions()}
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={() => void refreshAllFinance()}
+					disabled={refreshingAll}
+					class="{btnSecondary} h-10 gap-1.5 px-3.5 text-sm"
+				>
+					<RefreshCw class={cn('h-3.5 w-3.5', refreshingAll && 'animate-spin')} />
+					Refresh
+				</Button>
+				{#if activeTab === 'payables'}
+					<Button
+						onclick={() => openSupplierPayment()}
+						class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold"
+					>
+						<Plus class="h-4 w-4" />
+						Record Supplier Payment
+					</Button>
+				{:else if activeTab === 'statements' || activeTab === 'receivables'}
+					<Button
+						onclick={() => openPayment()}
+						class="btn-soothe h-10 gap-2 px-5 text-sm font-semibold"
+					>
+						<Plus class="h-4 w-4" />
+						Record Payment
+					</Button>
+				{/if}
+			{/snippet}
+		</WorkspaceHeader>
 
-		<GlassTabs
-			bind:value={activeTab}
-			tabs={[
-				{ value: 'receivables', label: 'Receivables' },
-				{ value: 'payables', label: 'Payables' },
-				{ value: 'statements', label: 'Financial Statements' }
-			]}
-			class="overflow-x-auto"
-		/>
+		<!-- Executive Financial Position Strip: shown on the statements overview -->
+		{#if activeTab === 'statements'}
+		<section class="panel overflow-hidden" aria-label="Financial Position Summary" data-animate="fade-up">
+			{#if summaryLoading && !summaryIncome}
+				<div class="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+					{#each [0, 1, 2, 3, 4] as idx (idx)}
+						<div class="space-y-2.5 px-5 py-4">
+							<Skeleton class="h-3 w-20" />
+							<Skeleton class="h-7 w-28" />
+							<Skeleton class="h-3 w-32" />
+						</div>
+					{/each}
+				</div>
+			{:else}
+				<div class="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+					<button
+						type="button"
+						onclick={() => {
+							setView('statements');
+							stmtTab = 'balance';
+						}}
+						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
+					>
+						<p class="overline">Cash & Bank</p>
+						<p class="kpi-num mt-2 text-2xl text-foreground">
+							{money(cashAndBankTotal)}
+						</p>
+						<p class="mt-1.5 text-xs text-muted-foreground">
+							Inventory {money(inventoryAssetTotal)}
+						</p>
+					</button>
+
+					<button
+						type="button"
+						onclick={() => {
+							setView('statements');
+							stmtTab = 'income';
+						}}
+						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
+					>
+						<p class="overline">Net Revenue</p>
+						<p class="kpi-num mt-2 text-2xl text-foreground">
+							{money(summaryIncome?.Revenue ?? 0)}
+						</p>
+						<p class="mt-1.5 text-xs text-muted-foreground">
+							{#if summaryGrossMargin !== null}
+								{formatPercent(summaryGrossMargin)} gross margin
+							{:else}
+								Posted POS & invoice sales
+							{/if}
+						</p>
+					</button>
+
+					<button
+						type="button"
+						onclick={() => {
+							setView('statements');
+							stmtTab = 'income';
+						}}
+						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
+					>
+						<p class="overline">Net Income</p>
+						<p class="kpi-num mt-2 text-2xl {summaryNetPositive ? 'text-foreground' : 'text-danger'}">
+							{money(summaryIncome?.NetIncome ?? 0)}
+						</p>
+						<p class="mt-1.5 text-xs text-muted-foreground">
+							Gross {money(summaryIncome?.GrossProfit ?? 0)} · OpEx {money(summaryIncome?.Expenses ?? 0)}
+						</p>
+					</button>
+
+					<button
+						type="button"
+						onclick={() => setView('receivables')}
+						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
+					>
+						<p class="overline">Receivables (AR)</p>
+						<p class="kpi-num mt-2 text-2xl {totalOutstanding > 0 ? 'text-foreground' : 'text-muted-foreground'}">
+							{money(totalOutstanding)}
+						</p>
+						<p class="mt-1.5 text-xs text-muted-foreground">
+							{openARCount} open credit {openARCount === 1 ? 'invoice' : 'invoices'}
+						</p>
+					</button>
+
+					<button
+						type="button"
+						onclick={() => setView('payables')}
+						class="px-5 py-4 text-left transition-colors hover:bg-muted/30"
+					>
+						<p class="overline">Payables (AP)</p>
+						<p class="kpi-num mt-2 text-2xl {totalAPOutstanding > 0 ? 'text-foreground' : 'text-muted-foreground'}">
+							{money(totalAPOutstanding)}
+						</p>
+						<p class="mt-1.5 text-xs text-muted-foreground">
+							{#if openAPCount > 0}
+								{openAPCount} open {openAPCount === 1 ? 'bill' : 'bills'}
+							{:else if openPOsCount > 0}
+								{openPOsCount} PO{openPOsCount === 1 ? '' : 's'} pending receipt
+							{:else}
+								No unpaid supplier bills
+							{/if}
+						</p>
+					</button>
+				</div>
+			{/if}
+		</section>
+
+		{/if}
 
 		{#if activeTab === 'receivables'}
 			<div class="space-y-6">
 				{#if arLoading}
-					<div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-						{#each [0, 80, 160, 240, 320] as delay (delay)}
-							<div class="panel space-y-3 p-4">
-								<Skeleton class="h-3 w-16" />
-								<Skeleton class="h-7 w-24" style="animation-delay: {delay}ms;" />
-								<Skeleton class="h-3 w-12" />
-							</div>
-						{/each}
-					</div>
+					<section class="panel overflow-hidden">
+						<div class="grid grid-cols-2 divide-x divide-y divide-border/50 sm:grid-cols-5 sm:divide-y-0">
+							{#each [0, 80, 160, 240, 320] as delay (delay)}
+								<div class="space-y-2.5 p-4">
+									<Skeleton class="h-3 w-16" />
+									<Skeleton class="h-6 w-24" style="animation-delay: {delay}ms;" />
+									<Skeleton class="h-3 w-12" />
+								</div>
+							{/each}
+						</div>
+					</section>
 				{:else if buckets.length > 0}
-					<div class="panel overflow-hidden" data-animate="fade-up">
-						<div class="panel-header">
-							<div>
-								<p class="overline">Aging Overview</p>
-								<p class="mt-0.5 text-sm text-muted-foreground">
-									Outstanding receivables by age bucket
-								</p>
+					<section class="panel overflow-hidden" data-animate="fade-up">
+						<div class="panel-header flex items-center justify-between gap-3 py-3">
+							<p class="overline">Receivables Aging Breakdown</p>
+							<p class="num-mono text-xs font-medium text-muted-foreground">
+								Total Outstanding <span class="ml-1 font-semibold text-foreground">{money(totalOutstanding)}</span>
+							</p>
+						</div>
+						{#if hasArAgingActivity && totalOutstanding > 0}
+							<div class="flex h-1 w-full overflow-hidden bg-muted/40">
+								{#each buckets as b, i (b.Label)}
+									{@const pct = Math.max(0, (num(b.Amount) / totalOutstanding) * 100)}
+									{#if pct > 0}
+										<div
+											class={toneDot[bucketTone(b.Label, i)]}
+											style="width: {pct.toFixed(2)}%;"
+											title="{b.Label}: {money(b.Amount)}"
+										></div>
+									{/if}
+								{/each}
 							</div>
+						{/if}
+						<div class="grid grid-cols-2 divide-y divide-border/50 sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+							{#each buckets as b, i (b.Label)}
+								{@const amt = num(b.Amount)}
+								{@const tone = bucketTone(b.Label, i)}
+								<div class="px-4 py-3.5">
+									<div class="flex items-center gap-1.5">
+										<span class="h-1.5 w-1.5 rounded-full {amt > 0 ? toneDot[tone] : 'bg-border'}"></span>
+										<p class="overline">{b.Label}</p>
+									</div>
+									<p class="kpi-num mt-2 text-lg {amt > 0 ? 'text-foreground' : 'text-muted-foreground/60'}">
+										{money(amt)}
+									</p>
+									<p class="num-mono mt-1 text-xs text-muted-foreground">
+										{b.Count} invoice{b.Count === 1 ? '' : 's'}
+									</p>
+								</div>
+							{/each}
 						</div>
-						<div class="px-4 pt-5 pb-4">
-							<BarChart
-								data={arAgingData}
-								x="label"
-								y="amount"
-								c="label"
-								cDomain={arAgingDomain}
-								cRange={arAgingRange}
-								yDomain={[0, arAgingPeak * 1.12]}
-								padding={{ top: 16, right: 8, bottom: 4, left: 8 }}
-								axis="x"
-								grid={{ y: { stroke: 'hsl(var(--border))', dashArray: '2 4' } }}
-								tooltip={agingTip}
-								props={{
-									xAxis: {
-										tickMarks: false,
-										tickLabelProps: { fill: 'hsl(var(--muted-foreground))', fontSize: 11 }
-									}
-								}}
-								class="h-52 w-full"
-							/>
-						</div>
-					</div>
+					</section>
 
-					<div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-animate="fade-up">
-						{#each buckets as b, i (b.Label)}
-							{@const tone = bucketTone(b.Label, i)}
-							<div
-								class="panel group border-l-2 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md {toneBorder[
-									tone
-								]}"
-							>
-								<p class="overline">{b.Label}</p>
-								<p class="kpi-num mt-2 text-xl md:text-2xl {toneText[tone]}">
-									{money(b.Amount)}
-								</p>
-								<p class="num-mono mt-1 text-xs text-muted-foreground">
-									{b.Count} invoice{b.Count === 1 ? '' : 's'}
-								</p>
+					{#if hasArAgingActivity}
+						<div class="panel overflow-hidden" data-animate="fade-up">
+							<div class="panel-header">
+								<div>
+									<p class="overline">Aging Overview</p>
+									<p class="mt-0.5 text-sm text-muted-foreground">
+										Outstanding receivables by age bucket
+									</p>
+								</div>
 							</div>
-						{/each}
-					</div>
+							<div class="px-4 pt-5 pb-4">
+								<BarChart
+									data={arAgingData}
+									x="label"
+									y="amount"
+									c="label"
+									cDomain={arAgingDomain}
+									cRange={arAgingRange}
+									yDomain={[0, arAgingPeak * 1.12]}
+									padding={{ top: 16, right: 8, bottom: 4, left: 8 }}
+									axis="x"
+									grid={{ y: { stroke: 'hsl(var(--border))', dashArray: '2 4' } }}
+									tooltip={agingTip}
+									props={{
+										xAxis: {
+											tickMarks: false,
+											tickLabelProps: { fill: 'hsl(var(--muted-foreground))', fontSize: 11 }
+										}
+									}}
+									class="h-52 w-full"
+								/>
+							</div>
+						</div>
+					{/if}
 				{/if}
 
 				<div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay: 80ms;">
@@ -611,6 +1261,7 @@
 										<option value="UNPAID">Unpaid</option>
 										<option value="PARTIAL">Partial</option>
 										<option value="PAID">Paid</option>
+										<option value="WRITTEN_OFF">Written Off</option>
 									</select>
 								</div>
 							</div>
@@ -656,164 +1307,222 @@
 							onAction={() => (statusFilter = '')}
 						/>
 					{:else}
-						<div class="overflow-x-auto">
-							<table class="ledger-table min-w-[56rem]">
-								<thead>
-									<tr>
-										<th>Customer</th>
-										<th>Order #</th>
-										<th class="text-right">Amount</th>
-										<th class="text-right">Paid</th>
-										<th class="text-right">Outstanding</th>
-										<th>Status</th>
-										<th>Due Date</th>
-										<th class="text-right">Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each filteredReceivables as ar (ar.ID)}
-										{@const out = outstandingOf(ar)}
-										{@const overdue = isOverdue(ar)}
-										<tr>
-											<td>
-												<div class="flex flex-col">
-													<span class="font-semibold text-foreground">{customerName(ar)}</span>
-													{#if ar.Customer?.Email}
-														<span class="text-xs text-muted-foreground">{ar.Customer.Email}</span>
-													{/if}
-												</div>
-											</td>
-											<td class="num-mono text-muted-foreground">
-												{ar.Order?.OrderNumber || `#${ar.OrderID}`}
-											</td>
-											<td class="col-num text-foreground">{money(ar.Amount)}</td>
-											<td class="col-num text-muted-foreground">{money(ar.PaidAmount)}</td>
-											<td
-												class="col-num font-semibold {out > 0 ? 'text-foreground' : 'text-success'}"
-											>
-												{money(out)}
-											</td>
-											<td>
-												<span
-													class={cn(
-														statusBadge[ar.Status] ?? 'badge-neutral',
-														'tracking-wide uppercase'
-													)}
-												>
-													{ar.Status}
+						<DataGrid
+							caption="Accounts Receivable"
+							rows={filteredReceivables}
+							columns={[
+								{ key: 'customer', label: 'Customer', type: 'text', hideable: false, accessor: (ar: AccountsReceivable) => customerName(ar), filterValue: (ar: AccountsReceivable) => `${customerName(ar)} ${ar.Customer?.Email ?? ''}` },
+								{ key: 'order', label: 'Order #', type: 'text', accessor: (ar: AccountsReceivable) => ar.Order?.OrderNumber || `#${ar.OrderID}` },
+								{ key: 'amount', label: 'Amount', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => Number(ar.Amount) || 0 },
+								{ key: 'paid', label: 'Paid', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => Number(ar.PaidAmount) || 0 },
+								{ key: 'outstanding', label: 'Outstanding', type: 'currency', filterType: 'number', accessor: (ar: AccountsReceivable) => outstandingOf(ar) },
+								{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (ar: AccountsReceivable) => ar.Status },
+								{ key: 'dueDate', label: 'Due Date', type: 'date', accessor: (ar: AccountsReceivable) => ar.DueDate ?? '' },
+								{ key: 'actions', label: 'Actions', align: 'right', sortable: false, filterable: false, hideable: false }
+							]}
+							getRowKey={(ar: AccountsReceivable) => ar.ID}
+							defaultSort={{ key: 'outstanding', direction: 'descending' }}
+							searchPlaceholder="Search customer, order #…"
+							exportFilename="accounts-receivable"
+							itemLabel="receivables"
+						>
+							{#snippet cell({ row: ar, column })}
+								{@const out = outstandingOf(ar)}
+								{@const overdue = isOverdue(ar)}
+								{#if column.key === 'customer'}
+									<div class="flex flex-col">
+										<span class="font-semibold text-foreground">{customerName(ar)}</span>
+										{#if ar.Customer?.Email}
+											<span class="text-xs text-muted-foreground">{ar.Customer.Email}</span>
+										{/if}
+									</div>
+								{:else if column.key === 'order'}
+									<span class="num-mono text-muted-foreground">{ar.Order?.OrderNumber || `#${ar.OrderID}`}</span>
+								{:else if column.key === 'amount'}
+									<span class="text-foreground">{money(ar.Amount)}</span>
+								{:else if column.key === 'paid'}
+									<span class="text-muted-foreground">{money(ar.PaidAmount)}</span>
+								{:else if column.key === 'outstanding'}
+									<span class="font-semibold {out > 0 ? 'text-foreground' : 'text-success'}">{money(out)}</span>
+								{:else if column.key === 'status'}
+									<span class={cn(statusBadge[ar.Status] ?? 'badge-neutral', 'tracking-wide uppercase')}>
+										{ar.Status}
+									</span>
+								{:else if column.key === 'dueDate'}
+									{#if ar.DueDate}
+										<div class="flex flex-col whitespace-nowrap">
+											<span class={cn('text-sm', overdue ? 'font-semibold text-danger' : 'text-muted-foreground')}>
+												{formatDate(ar.DueDate)}
+											</span>
+											{#if overdue}
+												<span class="flex items-center gap-1 text-xs text-danger">
+													<AlertTriangle class="h-3 w-3" />
+													Overdue
 												</span>
-											</td>
-											<td class="whitespace-nowrap">
-												{#if ar.DueDate}
-													<div class="flex flex-col">
-														<span
-															class={cn(
-																'text-sm',
-																overdue ? 'font-semibold text-danger' : 'text-muted-foreground'
-															)}
-														>
-															{formatDate(ar.DueDate)}
-														</span>
-														{#if overdue}
-															<span class="flex items-center gap-1 text-xs text-danger">
-																<AlertTriangle class="h-3 w-3" />
-																Overdue
-															</span>
-														{/if}
-													</div>
-												{:else}
-													<span class="text-muted-foreground">—</span>
-												{/if}
-											</td>
-											<td>
-												<div class="flex justify-end">
-													{#if ar.Status !== 'PAID'}
-														<Button
-															variant="outline"
-															size="sm"
-															class="{btnSecondary} h-7 gap-1 px-2 text-xs"
-															onclick={() => openPayment(ar)}
-														>
-															<HandCoins class="h-3.5 w-3.5" />
-															Payment
-														</Button>
-													{:else}
-														<span class="text-xs text-muted-foreground">Settled</span>
-													{/if}
-												</div>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
+											{/if}
+										</div>
+									{:else}
+										<span class="text-muted-foreground">—</span>
+									{/if}
+								{:else if column.key === 'actions'}
+									<div class="flex flex-wrap justify-end gap-1.5">
+										{#if ar.Status !== 'PAID' && ar.Status !== 'WRITTEN_OFF'}
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 gap-1 px-2 text-xs"
+												onclick={() => openPayment(ar)}
+											>
+												<HandCoins class="h-3.5 w-3.5" />
+												Payment
+											</Button>
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 px-2 text-xs"
+												onclick={() => void openApplyAdvance(ar)}
+											>
+												Advance
+											</Button>
+											{#if auth.hasPermission('finance.manage')}
+												<Button
+													variant="outline"
+													size="sm"
+													class="{btnSecondary} h-7 px-2 text-xs text-danger"
+													onclick={() => {
+														writeOffTarget = ar;
+														writeOffReason = '';
+													}}
+												>
+													Write Off
+												</Button>
+											{/if}
+										{:else if ar.Status === 'WRITTEN_OFF'}
+											<span class="badge-danger text-[0.65rem]">Written Off</span>
+										{:else}
+											<span class="text-xs text-muted-foreground">Settled</span>
+										{/if}
+									</div>
+								{/if}
+							{/snippet}
+						</DataGrid>
 					{/if}
 				</div>
 			</div>
 		{:else if activeTab === 'payables'}
 			<div class="space-y-6">
-				{#if apLoading}
-					<div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-						{#each [0, 80, 160, 240, 320] as delay (delay)}
-							<div class="panel space-y-3 p-4">
-								<Skeleton class="h-3 w-16" />
-								<Skeleton class="h-7 w-24" style="animation-delay: {delay}ms;" />
-								<Skeleton class="h-3 w-12" />
-							</div>
-						{/each}
-					</div>
-				{:else if apBuckets.length > 0}
-					<div class="panel overflow-hidden" data-animate="fade-up">
-						<div class="panel-header">
-							<div>
-								<p class="overline">Aging Overview</p>
-								<p class="mt-0.5 text-sm text-muted-foreground">
-									Outstanding payables by age bucket
-								</p>
-							</div>
+				{#if openPOsCount > 0}
+					<div
+						class="glass-soft flex flex-col gap-3 rounded-xl border border-border/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+						data-animate="fade-up"
+					>
+						<div class="flex items-start gap-2.5 text-sm">
+							<Truck class="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+							<p class="text-muted-foreground">
+								<span class="font-semibold text-foreground">{openPOsCount} purchase {openPOsCount === 1 ? 'order' : 'orders'} ({money(openPOsTotal)})</span>
+								awaiting approval or goods receipt — supplier bills post to Inventory & Accounts Payable as soon as goods are received.
+							</p>
 						</div>
-						<div class="px-4 pt-5 pb-4">
-							<BarChart
-								data={apAgingData}
-								x="label"
-								y="amount"
-								c="label"
-								cDomain={apAgingDomain}
-								cRange={apAgingRange}
-								yDomain={[0, apAgingPeak * 1.12]}
-								padding={{ top: 16, right: 8, bottom: 4, left: 8 }}
-								axis="x"
-								grid={{ y: { stroke: 'hsl(var(--border))', dashArray: '2 4' } }}
-								tooltip={agingTip}
-								props={{
-									xAxis: {
-										tickMarks: false,
-										tickLabelProps: { fill: 'hsl(var(--muted-foreground))', fontSize: 11 }
-									}
-								}}
-								class="h-52 w-full"
-							/>
-						</div>
+						<Button
+							variant="outline"
+							size="sm"
+							class="{btnSecondary} shrink-0 gap-1.5 text-xs"
+							onclick={() => goto('/purchase-orders')}
+						>
+							View Purchase Orders
+							<ArrowRight class="h-3.5 w-3.5" />
+						</Button>
 					</div>
+				{/if}
 
-					<div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-animate="fade-up">
-						{#each apBuckets as b, i (b.Label)}
-							{@const tone = bucketTone(b.Label, i)}
-							<div
-								class="panel group border-l-2 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md {toneBorder[
-									tone
-								]}"
-							>
-								<p class="overline">{b.Label}</p>
-								<p class="kpi-num mt-2 text-xl md:text-2xl {toneText[tone]}">
-									{money(b.Amount)}
-								</p>
-								<p class="num-mono mt-1 text-xs text-muted-foreground">
-									{b.Count} bill{b.Count === 1 ? '' : 's'}
-								</p>
+				{#if apLoading}
+					<section class="panel overflow-hidden">
+						<div class="grid grid-cols-2 divide-x divide-y divide-border/50 sm:grid-cols-5 sm:divide-y-0">
+							{#each [0, 80, 160, 240, 320] as delay (delay)}
+								<div class="space-y-2.5 p-4">
+									<Skeleton class="h-3 w-16" />
+									<Skeleton class="h-6 w-24" style="animation-delay: {delay}ms;" />
+									<Skeleton class="h-3 w-12" />
+								</div>
+							{/each}
+						</div>
+					</section>
+				{:else if apBuckets.length > 0}
+					<section class="panel overflow-hidden" data-animate="fade-up">
+						<div class="panel-header flex items-center justify-between gap-3 py-3">
+							<p class="overline">Payables Aging Breakdown</p>
+							<p class="num-mono text-xs font-medium text-muted-foreground">
+								Total Outstanding <span class="ml-1 font-semibold text-foreground">{money(totalAPOutstanding)}</span>
+							</p>
+						</div>
+						{#if hasApAgingActivity && totalAPOutstanding > 0}
+							<div class="flex h-1 w-full overflow-hidden bg-muted/40">
+								{#each apBuckets as b, i (b.Label)}
+									{@const pct = Math.max(0, (num(b.Amount) / totalAPOutstanding) * 100)}
+									{#if pct > 0}
+										<div
+											class={toneDot[bucketTone(b.Label, i)]}
+											style="width: {pct.toFixed(2)}%;"
+											title="{b.Label}: {money(b.Amount)}"
+										></div>
+									{/if}
+								{/each}
 							</div>
-						{/each}
-					</div>
+						{/if}
+						<div class="grid grid-cols-2 divide-y divide-border/50 sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+							{#each apBuckets as b, i (b.Label)}
+								{@const amt = num(b.Amount)}
+								{@const tone = bucketTone(b.Label, i)}
+								<div class="px-4 py-3.5">
+									<div class="flex items-center gap-1.5">
+										<span class="h-1.5 w-1.5 rounded-full {amt > 0 ? toneDot[tone] : 'bg-border'}"></span>
+										<p class="overline">{b.Label}</p>
+									</div>
+									<p class="kpi-num mt-2 text-lg {amt > 0 ? 'text-foreground' : 'text-muted-foreground/60'}">
+										{money(amt)}
+									</p>
+									<p class="num-mono mt-1 text-xs text-muted-foreground">
+										{b.Count} bill{b.Count === 1 ? '' : 's'}
+									</p>
+								</div>
+							{/each}
+						</div>
+					</section>
+
+					{#if hasApAgingActivity}
+						<div class="panel overflow-hidden" data-animate="fade-up">
+							<div class="panel-header">
+								<div>
+									<p class="overline">Aging Overview</p>
+									<p class="mt-0.5 text-sm text-muted-foreground">
+										Outstanding payables by age bucket
+									</p>
+								</div>
+							</div>
+							<div class="px-4 pt-5 pb-4">
+								<BarChart
+									data={apAgingData}
+									x="label"
+									y="amount"
+									c="label"
+									cDomain={apAgingDomain}
+									cRange={apAgingRange}
+									yDomain={[0, apAgingPeak * 1.12]}
+									padding={{ top: 16, right: 8, bottom: 4, left: 8 }}
+									axis="x"
+									grid={{ y: { stroke: 'hsl(var(--border))', dashArray: '2 4' } }}
+									tooltip={agingTip}
+									props={{
+										xAxis: {
+											tickMarks: false,
+											tickLabelProps: { fill: 'hsl(var(--muted-foreground))', fontSize: 11 }
+										}
+									}}
+									class="h-52 w-full"
+								/>
+							</div>
+						</div>
+					{/if}
 				{/if}
 
 				<div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay: 80ms;">
@@ -836,6 +1545,7 @@
 										<option value="UNPAID">Unpaid</option>
 										<option value="PARTIAL">Partial</option>
 										<option value="PAID">Paid</option>
+										<option value="WRITTEN_OFF">Written Off</option>
 									</select>
 								</div>
 							</div>
@@ -881,99 +1591,317 @@
 							onAction={() => (apStatusFilter = '')}
 						/>
 					{:else}
-						<div class="overflow-x-auto">
-							<table class="ledger-table min-w-[56rem]">
-								<thead>
-									<tr>
-										<th>Supplier</th>
-										<th>PO #</th>
-										<th class="text-right">Amount</th>
-										<th class="text-right">Paid</th>
-										<th class="text-right">Outstanding</th>
-										<th>Status</th>
-										<th>Due Date</th>
-										<th class="text-right">Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each filteredPayables as ap (ap.ID)}
-										{@const out = outstandingOfAP(ap)}
-										{@const overdue = isOverdueAP(ap)}
-										<tr>
-											<td>
-												<div class="flex flex-col">
-													<span class="font-semibold text-foreground">{supplierName(ap)}</span>
-													{#if ap.PurchaseOrder?.OrderDate}
-														<span class="text-xs text-muted-foreground">
-															Ordered {formatDate(ap.PurchaseOrder.OrderDate)}
-														</span>
-													{/if}
-												</div>
-											</td>
-											<td class="num-mono text-muted-foreground">
-												{ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}`}
-											</td>
-											<td class="col-num text-foreground">{money(ap.Amount)}</td>
-											<td class="col-num text-muted-foreground">{money(ap.PaidAmount)}</td>
-											<td
-												class="col-num font-semibold {out > 0 ? 'text-foreground' : 'text-success'}"
-											>
-												{money(out)}
-											</td>
-											<td>
-												<span
-													class={cn(
-														statusBadge[ap.Status] ?? 'badge-neutral',
-														'tracking-wide uppercase'
-													)}
-												>
-													{ap.Status}
+						<DataGrid
+							caption="Accounts Payable"
+							rows={filteredPayables}
+							columns={[
+								{ key: 'supplier', label: 'Supplier', type: 'text', hideable: false, accessor: (ap: AccountsPayable) => supplierName(ap) },
+								{ key: 'po', label: 'PO #', type: 'text', accessor: (ap: AccountsPayable) => ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}` },
+								{ key: 'amount', label: 'Amount', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => Number(ap.Amount) || 0 },
+								{ key: 'paid', label: 'Paid', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => Number(ap.PaidAmount) || 0 },
+								{ key: 'outstanding', label: 'Outstanding', type: 'currency', filterType: 'number', accessor: (ap: AccountsPayable) => outstandingOfAP(ap) },
+								{ key: 'status', label: 'Status', type: 'text', filterType: 'select', accessor: (ap: AccountsPayable) => ap.Status },
+								{ key: 'dueDate', label: 'Due Date', type: 'date', accessor: (ap: AccountsPayable) => ap.DueDate ?? '' },
+								{ key: 'actions', label: 'Actions', align: 'right', sortable: false, filterable: false, hideable: false }
+							]}
+							getRowKey={(ap: AccountsPayable) => ap.ID}
+							defaultSort={{ key: 'outstanding', direction: 'descending' }}
+							searchPlaceholder="Search supplier, PO #…"
+							exportFilename="accounts-payable"
+							itemLabel="payables"
+						>
+							{#snippet cell({ row: ap, column })}
+								{@const out = outstandingOfAP(ap)}
+								{@const overdue = isOverdueAP(ap)}
+								{#if column.key === 'supplier'}
+									<div class="flex flex-col">
+										<span class="font-semibold text-foreground">{supplierName(ap)}</span>
+										{#if ap.PurchaseOrder?.OrderDate}
+											<span class="text-xs text-muted-foreground">
+												Ordered {formatDate(ap.PurchaseOrder.OrderDate)}
+											</span>
+										{/if}
+									</div>
+								{:else if column.key === 'po'}
+									<span class="num-mono text-muted-foreground">
+										{ap.PurchaseOrder ? `#${ap.PurchaseOrder.ID}` : `#${ap.PurchaseOrderID}`}
+									</span>
+								{:else if column.key === 'amount'}
+									<span class="text-foreground">{money(ap.Amount)}</span>
+								{:else if column.key === 'paid'}
+									<span class="text-muted-foreground">{money(ap.PaidAmount)}</span>
+								{:else if column.key === 'outstanding'}
+									<span class="font-semibold {out > 0 ? 'text-foreground' : 'text-success'}">{money(out)}</span>
+								{:else if column.key === 'status'}
+									<span class={cn(statusBadge[ap.Status] ?? 'badge-neutral', 'tracking-wide uppercase')}>
+										{ap.Status}
+									</span>
+								{:else if column.key === 'dueDate'}
+									{#if ap.DueDate}
+										<div class="flex flex-col whitespace-nowrap">
+											<span class={cn('text-sm', overdue ? 'font-semibold text-danger' : 'text-muted-foreground')}>
+												{formatDate(ap.DueDate)}
+											</span>
+											{#if overdue}
+												<span class="flex items-center gap-1 text-xs text-danger">
+													<AlertTriangle class="h-3 w-3" />
+													Overdue
 												</span>
-											</td>
-											<td class="whitespace-nowrap">
-												{#if ap.DueDate}
-													<div class="flex flex-col">
-														<span
-															class={cn(
-																'text-sm',
-																overdue ? 'font-semibold text-danger' : 'text-muted-foreground'
-															)}
-														>
-															{formatDate(ap.DueDate)}
-														</span>
-														{#if overdue}
-															<span class="flex items-center gap-1 text-xs text-danger">
-																<AlertTriangle class="h-3 w-3" />
-																Overdue
-															</span>
-														{/if}
-													</div>
-												{:else}
-													<span class="text-muted-foreground">—</span>
-												{/if}
-											</td>
-											<td>
-												<div class="flex justify-end">
-													{#if ap.Status !== 'PAID'}
-														<Button
-															variant="outline"
-															size="sm"
-															class="{btnSecondary} h-7 gap-1 px-2 text-xs"
-															onclick={() => openSupplierPayment(ap)}
-														>
-															<HandCoins class="h-3.5 w-3.5" />
-															Payment
-														</Button>
-													{:else}
-														<span class="text-xs text-muted-foreground">Settled</span>
-													{/if}
-												</div>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
+											{/if}
+										</div>
+									{:else}
+										<span class="text-muted-foreground">—</span>
+									{/if}
+								{:else if column.key === 'actions'}
+									<div class="flex justify-end">
+										{#if ap.Status !== 'PAID'}
+											<Button
+												variant="outline"
+												size="sm"
+												class="{btnSecondary} h-7 gap-1 px-2 text-xs"
+												onclick={() => openSupplierPayment(ap)}
+											>
+												<HandCoins class="h-3.5 w-3.5" />
+												Payment
+											</Button>
+										{:else}
+											<span class="text-xs text-muted-foreground">Settled</span>
+										{/if}
+									</div>
+								{/if}
+							{/snippet}
+						</DataGrid>
+					{/if}
+				</div>
+			</div>
+		{:else if activeTab === 'expenses'}
+			<ExpensesTab onchange={() => void refreshAllFinance()} />
+		{:else if activeTab === 'setup'}
+			<AccountingSetupTab />
+		{:else if activeTab === 'journals'}
+			<section class="panel overflow-hidden">
+				<div class="panel-header flex flex-wrap items-center justify-between gap-3">
+					<div>
+						<p class="overline">Immutable Audit Trail</p>
+						<h2 class="section-title">Journal Entries</h2>
+					</div>
+					<div class="flex items-center gap-2">
+						{#if auth.hasPermission('finance.manage')}
+							<Button size="sm" class="btn-soothe gap-1.5" onclick={() => void openJournalModal()}>
+								<Plus class="h-3.5 w-3.5" />
+								New Journal Entry
+							</Button>
+						{/if}
+						<Button variant="outline" size="sm" onclick={() => void loadJournalEntries()}>
+							Refresh
+						</Button>
+					</div>
+				</div>
+				{#if journalsLoading}
+					<div class="p-6 text-sm text-muted-foreground">Loading journal entries...</div>
+				{:else if journalEntries.length === 0}
+					<EmptyState
+						icon={BookOpen}
+						title="No journal entries yet"
+						description="Sales, PO receipts, expenses, and adjustments post here automatically."
+					/>
+				{:else}
+					<DataGrid
+						caption="Journal Entries"
+						rows={journalEntries}
+						columns={[
+							{ key: 'date', label: 'Date', type: 'date', accessor: (e: JournalEntryRow) => e.Date },
+							{ key: 'reference', label: 'Reference', type: 'text', hideable: false, accessor: (e: JournalEntryRow) => e.Reference },
+							{ key: 'sourceType', label: 'Type', type: 'text', filterType: 'select', accessor: (e: JournalEntryRow) => e.SourceType },
+							{ key: 'description', label: 'Description', type: 'text', accessor: (e: JournalEntryRow) => e.Description },
+							{ key: 'lines', label: 'Lines', type: 'number', filterType: 'number', accessor: (e: JournalEntryRow) => e.Lines?.length || 0 },
+							{ key: 'actions', label: 'Action', align: 'right', sortable: false, filterable: false, hideable: false }
+						]}
+						getRowKey={(e: JournalEntryRow) => e.ID}
+						defaultSort={{ key: 'date', direction: 'descending' }}
+						searchPlaceholder="Search reference, type, description…"
+						exportFilename="journal-entries"
+						itemLabel="entries"
+						onRefresh={() => void loadJournalEntries()}
+					>
+						{#snippet cell({ row: entry, column })}
+							{#if column.key === 'date'}
+								<span class="num-mono text-xs whitespace-nowrap">{formatDate(entry.Date)}</span>
+							{:else if column.key === 'reference'}
+								<span class="num-mono text-xs font-semibold whitespace-nowrap">{entry.Reference}</span>
+							{:else if column.key === 'sourceType'}
+								<span class="badge-neutral text-[11px]">{entry.SourceType}</span>
+							{:else if column.key === 'description'}
+								<span class="block max-w-xs truncate text-sm" title={entry.Description}>{entry.Description}</span>
+							{:else if column.key === 'lines'}
+								<span class="num-mono">{entry.Lines?.length || 0}</span>
+							{:else if column.key === 'actions'}
+								{#if entry.ReversedEntryID}
+									<span class="badge-warning text-xs">Reverses #{entry.ReversedEntryID}</span>
+								{:else if auth.hasPermission('finance.manage')}
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-7 text-xs text-danger"
+										onclick={() => {
+											reverseTarget = entry;
+											reverseReason = '';
+										}}
+									>
+										Reverse
+									</Button>
+								{/if}
+							{/if}
+						{/snippet}
+					</DataGrid>
+				{/if}
+			</section>
+		{:else if activeTab === 'periods'}
+			<div class="space-y-6">
+				<!-- Period status at a glance -->
+				<section class="panel grid grid-cols-1 divide-y divide-border/60 overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0" aria-label="Period summary">
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon"><CalendarCheck class="h-4 w-4" /></span>
+						<div class="min-w-0">
+							<p class="overline">Current period</p>
+							<p class="mt-1 truncate text-base font-semibold text-foreground">{currentPeriod?.Name ?? 'None covers today'}</p>
+							<p class="text-xs text-muted-foreground">
+								{currentPeriod ? `${formatDate(currentPeriod.StartDate)} – ${formatDate(currentPeriod.EndDate)}` : 'Postings today are not inside any period.'}
+							</p>
 						</div>
+					</div>
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon pd-warn"><Lock class="h-4 w-4" /></span>
+						<div>
+							<p class="overline">Books locked through</p>
+							<p class="mt-1 text-base font-semibold text-foreground">{lockedThrough ? formatDate(lockedThrough) : 'Nothing locked yet'}</p>
+							<p class="text-xs text-muted-foreground">No journal can be posted on or before this date.</p>
+						</div>
+					</div>
+					<div class="flex items-start gap-3 px-5 py-4">
+						<span class="pd-icon pd-ok"><LockOpen class="h-4 w-4" /></span>
+						<div>
+							<p class="overline">Periods</p>
+							<p class="mt-1 text-base font-semibold text-foreground">
+								{periods.length - closedPeriods.length} open · {closedPeriods.length} closed
+							</p>
+							<p class="text-xs text-muted-foreground">Close a period once its books are final.</p>
+						</div>
+					</div>
+				</section>
+
+				<div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+					<!-- Period list -->
+					<section class="panel overflow-hidden" aria-label="Accounting periods">
+						<div class="panel-header">
+							<div>
+								<h2 class="section-title">All periods</h2>
+								<p class="text-sm text-muted-foreground">Newest first. Closing a period locks every posting in its dates.</p>
+							</div>
+						</div>
+						{#if periodsLoading && periods.length === 0}
+							<div class="space-y-2 p-5">{#each [0, 1, 2] as i (i)}<Skeleton class="h-16 w-full" />{/each}</div>
+						{:else if periods.length === 0}
+							<EmptyState
+								icon={BookOpen}
+								title="No accounting periods yet"
+								description="Create your first period, for example this month, to start locking finished books."
+							/>
+						{:else}
+							<ul>
+								{#each sortedPeriods as period (period.ID)}
+									{@const isOpen = period.Status === 'OPEN'}
+									{@const isCurrent = currentPeriod?.ID === period.ID}
+									<li class="pd-row" class:pd-row-current={isCurrent}>
+										<span class="pd-icon {isOpen ? 'pd-ok' : 'pd-warn'}">
+											{#if isOpen}<LockOpen class="h-4 w-4" />{:else}<Lock class="h-4 w-4" />{/if}
+										</span>
+										<div class="min-w-0 flex-1">
+											<div class="flex flex-wrap items-center gap-2">
+												<p class="truncate font-semibold text-foreground">{period.Name}</p>
+												{#if isCurrent}<span class="badge-info">Today</span>{/if}
+											</div>
+											<p class="num-mono mt-0.5 text-xs text-muted-foreground">
+												{formatDate(period.StartDate)} – {formatDate(period.EndDate)}
+											</p>
+										</div>
+										<span class={isOpen ? 'badge-success' : 'badge-warning'}>{isOpen ? 'Open' : 'Closed'}</span>
+										{#if auth.hasPermission('finance.manage')}
+											<div class="flex shrink-0 items-center gap-1.5">
+												<Button variant="outline" size="sm" class="h-8 gap-1.5 px-3 text-xs" onclick={() => togglePeriod(period)}>
+													{#if isOpen}<Lock class="h-3.5 w-3.5" /> Close{:else}<LockOpen class="h-3.5 w-3.5" /> Reopen{/if}
+												</Button>
+												{#if isOpen}
+													<Button
+														variant="ghost"
+														size="sm"
+														class="h-8 px-2.5 text-xs text-warning hover:bg-warning/10"
+														title="Close the period and move the year's profit into Retained Earnings (3300)"
+														onclick={() => closeYear(period)}
+													>
+														Year-end close
+													</Button>
+												{/if}
+											</div>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</section>
+
+					<!-- New period -->
+					{#if auth.hasPermission('finance.manage')}
+						<section class="panel overflow-hidden lg:sticky lg:top-24" aria-label="New accounting period">
+							<div class="panel-header">
+								<div class="flex items-center gap-2.5">
+									<span class="pd-icon"><CalendarPlus class="h-4 w-4" /></span>
+									<h2 class="section-title">New period</h2>
+								</div>
+							</div>
+							<div class="space-y-4 p-5">
+								<div>
+									<p class="field-label">Quick fill</p>
+									<div class="flex flex-wrap gap-1.5">
+										{#each periodPresets as preset (preset.label)}
+											<button
+												type="button"
+												class="pd-chip"
+												class:pd-chip-on={periodForm.startDate === preset.start && periodForm.endDate === preset.end}
+												onclick={() => applyPeriodPreset(preset)}
+											>
+												{preset.label}
+											</button>
+										{/each}
+									</div>
+								</div>
+								<div>
+									<label for="period-name" class="field-label">Name</label>
+									<Input id="period-name" placeholder="e.g. December 2026" bind:value={periodForm.name} class="h-10" />
+								</div>
+								<div>
+									<label for="period-start" class="field-label">Starts</label>
+									<DateInput id="period-start" bind:value={periodForm.startDate} placeholder="Choose start date" />
+								</div>
+								<div>
+									<label for="period-end" class="field-label">Ends</label>
+									<DateInput id="period-end" bind:value={periodForm.endDate} min={periodForm.startDate} placeholder="Choose end date" />
+								</div>
+								{#if periodDays > 0 && !periodOverlap}
+									<p class="pd-preview">
+										<CalendarCheck class="h-4 w-4 text-primary" />
+										<span><strong>{periodDays} {periodDays === 1 ? 'day' : 'days'}</strong>, opens immediately for posting.</span>
+									</p>
+								{/if}
+								<p class="text-xs" class:text-warning={!!periodError && !!periodForm.startDate && !!periodForm.endDate} class:text-muted-foreground={!periodError || !periodForm.startDate || !periodForm.endDate}>
+									{periodError || 'Ready to create.'}
+								</p>
+								<Button class="btn-soothe h-10 w-full gap-2" disabled={!!periodError || creatingPeriod} onclick={createPeriod}>
+									{#if creatingPeriod}<Loader2 class="h-4 w-4 animate-spin" />{:else}<Plus class="h-4 w-4" />{/if}
+									Create period
+								</Button>
+							</div>
+						</section>
 					{/if}
 				</div>
 			</div>
@@ -993,19 +1921,24 @@
 						class="overflow-x-auto"
 					/>
 					<div class="flex flex-wrap items-center gap-2">
-						<Input
-							type="date"
-							bind:value={from}
-							class="{inputClass} num-mono w-40"
-							aria-label="From date"
-						/>
-						<span class="text-sm text-muted-foreground">→</span>
-						<Input
-							type="date"
-							bind:value={to}
-							class="{inputClass} num-mono w-40"
-							aria-label="To date"
-						/>
+						{#if stmtTab === 'balance'}
+							<span class="text-xs font-medium text-muted-foreground">As of</span>
+							<DateInput
+								bind:value={to}
+								class="w-48"
+								ariaLabel="As of date"
+								placeholder="Today"
+								onchange={() => loadStatement()}
+							/>
+						{:else}
+							<DateRangeInput
+								bind:from
+								bind:to
+								class="w-64"
+								ariaLabel="Statement period"
+								onchange={() => loadStatement()}
+							/>
+						{/if}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1099,24 +2032,16 @@
 													{money(income.Expenses)}
 												</dd>
 											</div>
-											<div
-												class="mt-3 flex items-center justify-between rounded-md border px-4 py-3 {netPositive
-													? 'border-success/30 bg-success/10'
-													: 'border-danger/30 bg-danger/10'}"
-											>
-												<dt
-													class="font-display text-sm font-bold {netPositive
-														? 'text-success'
-														: 'text-danger'}"
-												>
+											<div class="mt-2 flex items-baseline justify-between border-t-2 border-border pt-3.5">
+												<dt class="font-display text-sm font-bold text-foreground">
 													Net Income
 													{#if netMargin !== null}
-														<span class="num-mono text-xs font-medium"
+														<span class="num-mono text-xs font-medium text-muted-foreground"
 															>· {formatPercent(netMargin)}</span
 														>
 													{/if}
 												</dt>
-												<dd class="kpi-num text-xl {netPositive ? 'text-success' : 'text-danger'}">
+												<dd class="kpi-num text-xl {netPositive ? 'text-foreground' : 'text-danger'}">
 													{money(income.NetIncome)}
 												</dd>
 											</div>
@@ -1143,7 +2068,9 @@
 												<BookOpen class="h-3.5 w-3.5" />
 												Balance Sheet
 											</p>
-											<p class="mt-1 text-sm text-muted-foreground">{periodLabel}</p>
+											<p class="mt-1 text-sm text-muted-foreground">
+												{to ? `As of ${formatDate(to)}` : 'As of today (cumulative)'}
+											</p>
 										</div>
 										{#if sheet.Balanced}
 											<span class="badge-success w-fit">
@@ -1264,74 +2191,65 @@
 								</div>
 							{/if}
 						{:else if trialRows && trialRows.length > 0}
-							<div class="panel overflow-hidden">
-								<div class="overflow-x-auto">
-									<table class="ledger-table min-w-[52rem]">
-										<thead>
-											<tr>
-												<th>Code</th>
-												<th>Account</th>
-												<th>Type</th>
-												<th class="text-right">Debit</th>
-												<th class="text-right">Credit</th>
-												<th class="text-right">Balance</th>
-											</tr>
-										</thead>
-										<tbody>
-											{#each trialRows as row (row.AccountID)}
-												<tr>
-													<td class="num-mono text-muted-foreground">{row.Code}</td>
-													<td class="font-medium text-foreground">{row.Name}</td>
-													<td>
-														<span class={cn(accountBadge(row.Type), 'tracking-wide uppercase')}>
-															{row.Type}
-														</span>
-													</td>
-													<td class="col-num text-foreground">
-														{num(row.TotalDebit) !== 0 ? money(row.TotalDebit) : '—'}
-													</td>
-													<td class="col-num text-foreground">
-														{num(row.TotalCredit) !== 0 ? money(row.TotalCredit) : '—'}
-													</td>
-													<td
-														class="col-num font-semibold {num(row.Balance) < 0
-															? 'text-danger'
-															: 'text-foreground'}"
-													>
-														{money(row.Balance)}
-													</td>
-												</tr>
-											{/each}
-										</tbody>
-										<tfoot>
-											<tr class="border-t-2 border-border bg-muted/60">
-												<td colspan="3" class="px-3.5 py-3 overline">
-													Totals · {trialRows.length} account{trialRows.length === 1 ? '' : 's'}
-												</td>
-												<td
-													class="num-mono px-3.5 py-3 text-right text-sm font-bold text-foreground"
-												>
-													{money(tbTotals.debit)}
-												</td>
-												<td
-													class="num-mono px-3.5 py-3 text-right text-sm font-bold text-foreground"
-												>
-													{money(tbTotals.credit)}
-												</td>
-												<td class="px-3.5 py-3 text-right">
-													{#if tbBalanced}
-														<span class="badge-success">Debits = Credits ✓</span>
-													{:else}
-														<span class="badge-danger">
-															Difference {money(Math.abs(tbTotals.debit - tbTotals.credit))}
-														</span>
-													{/if}
-												</td>
-											</tr>
-										</tfoot>
-									</table>
-								</div>
-							</div>
+							<DataGrid
+								caption="Trial Balance"
+								rows={trialRows}
+								columns={[
+									{ key: 'code', label: 'Code', type: 'text', hideable: false, accessor: (r: TrialBalanceRow) => r.Code },
+									{ key: 'name', label: 'Account', type: 'text', accessor: (r: TrialBalanceRow) => r.Name },
+									{ key: 'type', label: 'Type', type: 'text', filterType: 'select', accessor: (r: TrialBalanceRow) => r.Type },
+									{ key: 'debit', label: 'Debit', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.TotalDebit) },
+									{ key: 'credit', label: 'Credit', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.TotalCredit) },
+									{ key: 'balance', label: 'Balance', type: 'currency', filterType: 'number', accessor: (r: TrialBalanceRow) => num(r.Balance) }
+								]}
+								getRowKey={(r: TrialBalanceRow) => r.AccountID}
+								defaultSort={{ key: 'code', direction: 'ascending' }}
+								pageSize={20}
+								searchPlaceholder="Search account code, name, type…"
+								exportFilename="trial-balance"
+								itemLabel="accounts"
+							>
+								{#snippet cell({ row, column })}
+									{#if column.key === 'code'}
+										<span class="num-mono text-muted-foreground">{row.Code}</span>
+									{:else if column.key === 'name'}
+										<span class="font-medium text-foreground">{row.Name}</span>
+									{:else if column.key === 'type'}
+										<span class={cn(accountBadge(row.Type), 'tracking-wide uppercase')}>{row.Type}</span>
+									{:else if column.key === 'debit'}
+										<span class="text-foreground">{num(row.TotalDebit) !== 0 ? money(row.TotalDebit) : '—'}</span>
+									{:else if column.key === 'credit'}
+										<span class="text-foreground">{num(row.TotalCredit) !== 0 ? money(row.TotalCredit) : '—'}</span>
+									{:else if column.key === 'balance'}
+										<span class="font-semibold {num(row.Balance) < 0 ? 'text-danger' : 'text-foreground'}">
+											{money(row.Balance)}
+										</span>
+									{/if}
+								{/snippet}
+
+								{#snippet footerSummary()}
+									<div class="flex flex-wrap items-center justify-between gap-3">
+										<span class="overline">
+											Totals · {trialRows?.length ?? 0} account{(trialRows?.length ?? 0) === 1 ? '' : 's'}
+										</span>
+										<div class="flex flex-wrap items-center gap-4">
+											<span class="num-mono text-xs text-muted-foreground">
+												Debit: <strong class="text-foreground">{money(tbTotals.debit)}</strong>
+											</span>
+											<span class="num-mono text-xs text-muted-foreground">
+												Credit: <strong class="text-foreground">{money(tbTotals.credit)}</strong>
+											</span>
+											{#if tbBalanced}
+												<span class="badge-success">Debits = Credits ✓</span>
+											{:else}
+												<span class="badge-danger">
+													Difference {money(Math.abs(tbTotals.debit - tbTotals.credit))}
+												</span>
+											{/if}
+										</div>
+									</div>
+								{/snippet}
+							</DataGrid>
 						{:else}
 							<div class="panel">
 								<EmptyState
@@ -1561,6 +2479,234 @@
 	</Dialog.Content>
 </Dialog.Root>
 
+<!-- Bad Debt Write-Off Dialog -->
+<Dialog.Root
+	open={!!writeOffTarget}
+	onOpenChange={(open) => {
+		if (!open) writeOffTarget = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-[440px]">
+		<Dialog.Header>
+			<Dialog.Title>Write Off Uncollectible Debt</Dialog.Title>
+			<Dialog.Description>
+				{writeOffTarget
+					? `Write off ${money(outstandingOf(writeOffTarget))} owed by ${customerName(writeOffTarget)} to 5300 Bad Debt Expense.`
+					: ''}
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="py-3">
+			<Label class="text-xs text-muted-foreground">Write-Off Reason</Label>
+			<Input
+				bind:value={writeOffReason}
+				placeholder="Customer unreachable, disputed, insolvency..."
+				class="glass-input mt-1 h-10"
+			/>
+		</div>
+		<Dialog.Footer>
+			<Button variant="outline" class={btnSecondary} onclick={() => (writeOffTarget = null)}>
+				Cancel
+			</Button>
+			<Button variant="destructive" onclick={handleWriteOff} disabled={writingOff}>
+				{writingOff ? 'Writing Off...' : 'Confirm Write-Off'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Apply Customer Advance Credit Dialog -->
+<Dialog.Root
+	open={!!advanceDialogTarget}
+	onOpenChange={(open) => {
+		if (!open) advanceDialogTarget = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-[440px]">
+		<Dialog.Header>
+			<Dialog.Title>Apply Customer Advance Credit</Dialog.Title>
+			<Dialog.Description>
+				{advanceDialogTarget
+					? `Customer ${customerName(advanceDialogTarget)} has ${money(advanceAvailable)} available in 2200 Customer Advances.`
+					: ''}
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="space-y-3 py-3">
+			<div class="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+				<span>Available Advance Credit:</span>
+				<span class="num-mono font-semibold text-success">{money(advanceAvailable)}</span>
+			</div>
+			<div>
+				<Label class="text-xs text-muted-foreground">Amount to Apply</Label>
+				<Input
+					type="number"
+					step="0.01"
+					min="0"
+					bind:value={advanceApplyAmount}
+					class="glass-input num-mono mt-1 h-10"
+				/>
+			</div>
+		</div>
+		<Dialog.Footer>
+			<Button variant="outline" class={btnSecondary} onclick={() => (advanceDialogTarget = null)}>
+				Cancel
+			</Button>
+			<Button
+				onclick={handleApplyAdvance}
+				disabled={applyingAdvance || advanceAvailable <= 0}
+				class="btn-soothe"
+			>
+				{applyingAdvance ? 'Applying...' : 'Apply Advance'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Reverse Journal Entry Dialog -->
+<Dialog.Root
+	open={!!reverseTarget}
+	onOpenChange={(open) => {
+		if (!open) reverseTarget = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-[440px]">
+		<Dialog.Header>
+			<Dialog.Title>Reverse Journal Entry {reverseTarget?.Reference}</Dialog.Title>
+			<Dialog.Description>
+				Creates an immutable mirror journal entry inverting all debits and credits.
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="py-3">
+			<Label class="text-xs text-muted-foreground">Reason</Label>
+			<Input
+				bind:value={reverseReason}
+				placeholder="Correction, wrong account, cancelled entry..."
+				class="glass-input mt-1 h-10"
+			/>
+		</div>
+		<Dialog.Footer>
+			<Button variant="outline" class={btnSecondary} onclick={() => (reverseTarget = null)}>
+				Cancel
+			</Button>
+			<Button variant="destructive" onclick={handleReverseJournal} disabled={reversing}>
+				{reversing ? 'Reversing...' : 'Confirm Reversal'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Manual Journal Entry Dialog -->
+<Dialog.Root bind:open={journalModalOpen}>
+	<Dialog.Content class="glass-float sm:max-w-[680px]">
+		<Dialog.Header>
+			<Dialog.Title class="flex items-center gap-2 font-display text-lg">
+				<BookOpen class="h-5 w-5 text-primary" />
+				New Manual Journal Entry
+			</Dialog.Title>
+			<Dialog.Description>
+				Post a balanced double-entry adjustment directly to the general ledger.
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="space-y-4 py-2">
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+				<div class="space-y-1">
+					<Label class="text-xs text-muted-foreground">Date</Label>
+					<DateInput bind:value={jDate} ariaLabel="Journal entry date" />
+				</div>
+				<div class="space-y-1">
+					<Label class="text-xs text-muted-foreground">Reference</Label>
+					<Input bind:value={jReference} placeholder="JRN-001" class="glass-input num-mono h-10" />
+				</div>
+				<div class="space-y-1">
+					<Label class="text-xs text-muted-foreground">Description *</Label>
+					<Input
+						bind:value={jDescription}
+						placeholder="Accrual or adjustment reason"
+						class="glass-input h-10"
+					/>
+				</div>
+			</div>
+
+			<div class="space-y-2">
+				<div class="flex items-center justify-between">
+					<span class="overline">Journal Lines</span>
+					<Button type="button" size="sm" variant="outline" class="h-8 gap-1" onclick={addJournalLine}>
+						<Plus class="h-3.5 w-3.5" />
+						Add Line
+					</Button>
+				</div>
+				<div class="max-h-60 space-y-2 overflow-y-auto pr-1">
+					{#each jLines as line, idx (idx)}
+						<div class="glass-soft grid grid-cols-12 items-center gap-2 rounded-xl border border-border/70 p-2">
+							<div class="col-span-5">
+								<select bind:value={line.accountId} class="glass-input h-9 w-full px-2 text-xs">
+									{#each glAccounts as acc (acc.ID)}
+										<option value={String(acc.ID)}>{acc.Code} — {acc.Name}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="col-span-3">
+								<Input
+									type="number"
+									min="0"
+									step="0.01"
+									placeholder="Debit"
+									bind:value={line.debit}
+									class="glass-input num-mono h-9 text-xs"
+								/>
+							</div>
+							<div class="col-span-3">
+								<Input
+									type="number"
+									min="0"
+									step="0.01"
+									placeholder="Credit"
+									bind:value={line.credit}
+									class="glass-input num-mono h-9 text-xs"
+								/>
+							</div>
+							<div class="col-span-1 flex justify-end">
+								<Button
+									type="button"
+									size="icon"
+									variant="ghost"
+									class="h-8 w-8 text-danger"
+									disabled={jLines.length <= 2}
+									onclick={() => removeJournalLine(idx)}
+									aria-label="Remove line"
+								>
+									×
+								</Button>
+							</div>
+						</div>
+					{/each}
+				</div>
+			</div>
+
+			<div class="glass-soft flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 px-4 py-2.5 text-xs">
+				<div class="flex items-center gap-4">
+					<span>Debits: <strong class="num-mono text-foreground">{money(journalTotalDebit)}</strong></span>
+					<span>Credits: <strong class="num-mono text-foreground">{money(journalTotalCredit)}</strong></span>
+				</div>
+				<span class={journalBalanced ? 'badge-success' : 'badge-warning'}>
+					{journalBalanced ? 'Balanced' : 'Unbalanced'}
+				</span>
+			</div>
+		</div>
+		<Dialog.Footer class="gap-2">
+			<Button variant="outline" class={btnSecondary} onclick={() => (journalModalOpen = false)}>
+				Cancel
+			</Button>
+			<Button
+				class="btn-soothe"
+				onclick={() => void submitManualJournal()}
+				disabled={postingJournal || !journalBalanced}
+			>
+				{postingJournal ? 'Posting...' : 'Post Entry'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
 <style>
 	:global(.ledger-tip) {
 		background: hsl(var(--card));
@@ -1590,5 +2736,71 @@
 		font-size: 0.6875rem;
 		font-weight: 500;
 		color: hsl(var(--muted-foreground));
+	}
+	/* Accounting periods */
+	.pd-icon {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		flex: none;
+		border-radius: var(--radius-md);
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.1);
+	}
+	.pd-ok {
+		color: hsl(var(--success));
+		background: hsl(var(--success) / 0.12);
+	}
+	.pd-warn {
+		color: hsl(var(--warning));
+		background: hsl(var(--warning) / 0.13);
+	}
+	.pd-row {
+		display: flex;
+		align-items: center;
+		gap: 0.875rem;
+		padding: 0.875rem 1.25rem;
+		border-bottom: 1px solid hsl(var(--border) / 0.55);
+	}
+	.pd-row:last-child {
+		border-bottom: none;
+	}
+	.pd-row-current {
+		background: hsl(var(--primary) / 0.04);
+		box-shadow: inset 3px 0 0 hsl(var(--primary));
+	}
+	.pd-chip {
+		height: 1.875rem;
+		padding: 0 0.75rem;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: hsl(var(--foreground));
+		box-shadow: inset 0 0 0 1px hsl(var(--border));
+		transition: background-color 150ms ease-out, box-shadow 150ms ease-out;
+	}
+	.pd-chip:hover {
+		background: hsl(var(--muted));
+	}
+	.pd-chip-on {
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.08);
+		box-shadow: inset 0 0 0 1.5px hsl(var(--primary) / 0.55);
+	}
+	.pd-preview {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.625rem 0.75rem;
+		border-radius: var(--radius-md);
+		font-size: 0.8125rem;
+		color: hsl(var(--foreground));
+		background: hsl(var(--primary) / 0.05);
+	}
+	@media (max-width: 640px) {
+		.pd-row {
+			flex-wrap: wrap;
+		}
 	}
 </style>

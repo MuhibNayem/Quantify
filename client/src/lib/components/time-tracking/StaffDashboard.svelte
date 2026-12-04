@@ -13,46 +13,50 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { timeTrackingApi } from '$lib/api/resources';
-	import { page } from '$app/stores';
+	import { auth } from '$lib/stores/auth';
 	import type { TimeClock } from '$lib/types';
 	import { t } from '$lib/i18n';
 
 	// Core state
-	let clockedIn = false;
-	let shiftStartTime: Date | null = null;
-	let elapsedTime = '00:00:00';
+	let clockedIn = $state(false);
+	let shiftStartTime = $state<Date | null>(null);
+	let elapsedTime = $state('00:00:00');
 	let timerInterval: any;
 
 	// Enhanced features
-	let onBreak = false;
-	let breakStartTime: Date | null = null;
-	let breakTime = '00:00:00';
-	let currentTask = '';
-	// let productivityScore = 87; // Removed
+	let onBreak = $state(false);
+	let breakStartTime = $state<Date | null>(null);
+	let breakTime = $state('00:00:00');
+	let currentTask = $state('');
 	let weeklyTarget = 40;
 	let todayTarget = 8;
-	let user = $page.data.user;
+	const userId = $derived($auth.user?.ID);
 
 	// Data
-	let todayHours = '0h 00m';
-	let weeklyHours = '0h 00m';
-	let weeklyProgress = 0;
+	let todayHours = $state('0h 00m');
+	let weeklyHours = $state('0h 00m');
+	let weeklyProgress = $state(0);
 
-	let recentShifts: any[] = [];
+	let recentShifts = $state<any[]>([]);
 
-	let dailyStats = {
+	let dailyStats = $state({
 		goals: [
 			{ name: 'Focus Time', current: 0, target: 8, unit: 'h' },
 			{ name: 'Breaks Taken', current: 0, target: 4, unit: '' }
 		]
-	};
+	});
 
 	async function loadData() {
-		if (!user?.id) return;
+		if (!userId) return;
 
 		try {
-			// 1. Get Status
-			const lastEntry = await timeTrackingApi.getLastEntry(user.id);
+			// 1. Get Status (404 simply means the user has no prior shift yet)
+			let lastEntry: TimeClock | null = null;
+			try {
+				lastEntry = await timeTrackingApi.getLastEntry(userId);
+			} catch (err: any) {
+				if (err?.response?.status !== 404) throw err;
+			}
 			if (lastEntry) {
 				if (lastEntry.Status === 'CLOCKED_IN') {
 					clockedIn = true;
@@ -72,7 +76,7 @@
 			}
 
 			// 2. Get History
-			const history = await timeTrackingApi.getHistory(user.id);
+			const history = await timeTrackingApi.getHistory(userId);
 			if (history && history.length > 0) {
 				recentShifts = history.map((h) => {
 					const start = new Date(h.ClockIn);
@@ -94,7 +98,7 @@
 			}
 
 			// 3. Get Weekly Summary
-			const summary = await timeTrackingApi.getWeeklySummary(user.id);
+			const summary = await timeTrackingApi.getWeeklySummary(userId);
 			if (summary) {
 				weeklyHours = summary.weeklyHours;
 				weeklyProgress = summary.weeklyProgress;
@@ -132,11 +136,14 @@
 	}
 
 	const handleClockToggle = async () => {
-		if (!user?.id) return;
+		if (!userId) {
+			toast.error('User session not ready');
+			return;
+		}
 		try {
 			if (!clockedIn) {
 				const entry = await timeTrackingApi.clockIn(
-					user.id,
+					userId,
 					currentTask ? `Task: ${currentTask}` : ''
 				);
 				clockedIn = true;
@@ -147,7 +154,7 @@
 				});
 				loadData();
 			} else {
-				await timeTrackingApi.clockOut(user.id, currentTask ? `Task: ${currentTask}` : '');
+				await timeTrackingApi.clockOut(userId, currentTask ? `Task: ${currentTask}` : '');
 				clockedIn = false;
 				stopTimer();
 				if (onBreak) {
@@ -166,10 +173,10 @@
 	};
 
 	const handleBreakToggle = async () => {
-		if (!user?.id) return;
+		if (!userId) return;
 		try {
 			if (!onBreak) {
-				const entry = await timeTrackingApi.startBreak(user.id);
+				const entry = await timeTrackingApi.startBreak(userId);
 				onBreak = true;
 				breakStartTime = new Date(entry.BreakStart!);
 				startBreakTimer();
@@ -177,7 +184,7 @@
 					description: $t('time_tracking.toasts.break_start_desc')
 				});
 			} else {
-				await timeTrackingApi.endBreak(user.id);
+				await timeTrackingApi.endBreak(userId);
 				onBreak = false;
 				stopBreakTimer();
 				toast.success($t('time_tracking.toasts.break_end'), {
@@ -239,8 +246,14 @@
 		}
 	};
 
+	$effect(() => {
+		if (userId) {
+			void loadData();
+		}
+	});
+
 	onMount(() => {
-		loadData();
+		if (userId) void loadData();
 	});
 
 	onDestroy(() => {

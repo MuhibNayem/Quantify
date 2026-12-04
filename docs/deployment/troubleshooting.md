@@ -46,7 +46,7 @@ kubectl logs <pod> -n quantify --previous
 
 Required secrets that trigger fail-fast:
 
-- `JWT_SECRET`, `REFRESH_TOKEN_SECRET`
+- `SESSION_SECRET`
 - `MINIO_ACCESS_KEY_ID`, `MINIO_SECRET_ACCESS_KEY`
 - `SSLCOMMERZ_STORE_PASSWORD`
 - `RABBITMQ_URL`

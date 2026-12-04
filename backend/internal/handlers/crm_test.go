@@ -38,7 +38,6 @@ func seedUser(t *testing.T, db *gorm.DB, username, email, phone string) domain.U
 		Username:    username,
 		Email:       email,
 		PhoneNumber: phone,
-		Password:    "secret-hash",
 		RoleID:      role.ID,
 	}
 	require.NoError(t, db.Create(&user).Error)
@@ -81,7 +80,6 @@ func TestGetCustomer_ValidLookupsStillWork(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		assert.Equal(t, 200, w.Code, "identifier %s should be 200", id)
-		assert.NotContains(t, w.Body.String(), alice.Password)
 	}
 
 	// The internal ID is only available through the explicit /id route.
@@ -89,7 +87,6 @@ func TestGetCustomer_ValidLookupsStillWork(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	assert.Equal(t, 200, w.Code)
-	assert.NotContains(t, w.Body.String(), alice.Password)
 
 	// A bare numeric ID must not resolve through the natural-key route.
 	req = httptest.NewRequest("GET", fmt.Sprintf("/crm/customers/%d", alice.ID), nil)

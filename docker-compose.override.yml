@@ -11,6 +11,7 @@ services:
     environment:
       - GIN_MODE=debug
       - GO_ENV=development
+      - APP_ENV=dev
     ports:
       - "8080:8080"
       - "2345:2345"
@@ -24,6 +25,13 @@ services:
     ports:
       - "8001:8000"
       - "5678:5678"
+
+  keycloak:
+    volumes:
+      # Live theme/realm edits in development. Realm changes require a fresh
+      # identity database to re-import.
+      - ./docker/keycloak/themes/quantify:/opt/keycloak/themes/quantify:ro
+      - ./docker/keycloak/realm-quantify.json:/opt/keycloak/data/import/realm-quantify.json:ro
 
   prometheus:
     ports:

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"inventory/backend/internal/domain"
+	"inventory/backend/internal/units"
 )
 
 type StockTransferRequest struct {
@@ -16,6 +18,7 @@ type StockTransferRequest struct {
 	SourceLocationID uint
 	DestLocationID   uint
 	Quantity         float64
+	UnitID           *uint
 	Reason           string
 	UserID           uint
 }
@@ -50,32 +53,46 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 			return err
 		}
 
-		remaining := req.Quantity
-		transferCost := 0.0
+		reqQtyDec := units.RoundQtyDec(units.Dec(req.Quantity))
+		if req.UnitID != nil && *req.UnitID > 0 {
+			pu, uerr := ResolveProductUnit(tx, product, *req.UnitID)
+			if uerr != nil {
+				return uerr
+			}
+			reqQtyDec = units.StockDeductionDec(units.Dec(req.Quantity), units.Dec(pu.Factor))
+			if !reqQtyDec.IsPositive() {
+				return errors.New("converted transfer quantity must be positive")
+			}
+		}
+		remainingDec := reqQtyDec
+		transferCostDec := decimal.Zero
+		fallbackCost := units.RoundPrice(units.Dec(product.PurchasePrice))
 		for i := range srcBatches {
-			if remaining <= 0 {
+			if !remainingDec.IsPositive() {
 				break
 			}
-			take := srcBatches[i].Quantity
-			if take > remaining {
-				take = remaining
+			srcQtyDec := units.Dec(srcBatches[i].Quantity)
+			takeDec := srcQtyDec
+			if takeDec.GreaterThan(remainingDec) {
+				takeDec = remainingDec
 			}
-			unitCost := srcBatches[i].UnitCost
-			if unitCost <= 0 {
-				unitCost = product.PurchasePrice
-			}
-			transferCost += take * unitCost
+			movedCostDec := ConsumeBatchCost(&srcBatches[i], srcQtyDec, takeDec, fallbackCost)
+			transferCostDec = transferCostDec.Add(movedCostDec)
 
-			srcBatches[i].Quantity -= take
+			srcBatches[i].Quantity = units.SubQtyDec(srcQtyDec, takeDec).InexactFloat64()
 			if err := tx.Save(&srcBatches[i]).Error; err != nil {
 				return err
 			}
-			remaining -= take
+			remainingDec = units.SubQtyDec(remainingDec, takeDec)
 		}
-		if remaining > 0 {
+		if remainingDec.IsPositive() {
 			return errors.New("insufficient stock at source")
 		}
-		transferUnitCost := transferCost / req.Quantity
+		transferCostDec = transferCostDec.Round(4)
+		transferUnitCostDec := decimal.Zero
+		if reqQtyDec.IsPositive() {
+			transferUnitCostDec = units.RoundPrice(transferCostDec.Div(reqQtyDec))
+		}
 
 		var dstBatch domain.Batch
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -86,27 +103,39 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 			return err
 		}
 		if dstBatch.ID == 0 {
+			dstRemVal := transferCostDec
 			dstBatch = domain.Batch{
-				ProductID:  req.ProductID,
-				LocationID: req.DestLocationID,
-				Quantity:   req.Quantity,
-				UnitCost:   transferUnitCost,
+				ProductID:      req.ProductID,
+				LocationID:     req.DestLocationID,
+				Quantity:       reqQtyDec.InexactFloat64(),
+				UnitCost:       transferUnitCostDec.InexactFloat64(),
+				RemainingValue: &dstRemVal,
 			}
 			if err := tx.Create(&dstBatch).Error; err != nil {
 				return err
 			}
 		} else {
 			// Weighted-average the destination batch's cost so mixed receipts
-			// retain a defensible valuation.
-			existingUnitCost := dstBatch.UnitCost
-			if existingUnitCost <= 0 {
-				existingUnitCost = product.PurchasePrice
+			// retain a defensible valuation, and always track exact carrying
+			// value so repeating weighted-average divisions reconcile to $0.0000.
+			existingQtyDec := units.Dec(dstBatch.Quantity)
+			existingUnitCostDec := units.Dec(dstBatch.UnitCost)
+			if !existingUnitCostDec.IsPositive() {
+				existingUnitCostDec = fallbackCost
 			}
-			newQty := dstBatch.Quantity + req.Quantity
-			if newQty > 0 {
-				dstBatch.UnitCost = (dstBatch.Quantity*existingUnitCost + transferCost) / newQty
+			var existingValDec decimal.Decimal
+			if dstBatch.RemainingValue != nil {
+				existingValDec = dstBatch.RemainingValue.Round(4)
+			} else {
+				existingValDec = existingQtyDec.Mul(existingUnitCostDec).Round(4)
 			}
-			dstBatch.Quantity = newQty
+			newQtyDec := units.AddQtyDec(existingQtyDec, reqQtyDec)
+			newValDec := existingValDec.Add(transferCostDec).Round(4)
+			if newQtyDec.IsPositive() {
+				dstBatch.UnitCost = units.RoundPrice(newValDec.Div(newQtyDec)).InexactFloat64()
+			}
+			dstBatch.Quantity = newQtyDec.InexactFloat64()
+			dstBatch.RemainingValue = &newValDec
 			if err := tx.Save(&dstBatch).Error; err != nil {
 				return err
 			}
@@ -116,7 +145,7 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 			ProductID:        req.ProductID,
 			SourceLocationID: req.SourceLocationID,
 			DestLocationID:   req.DestLocationID,
-			Quantity:         req.Quantity,
+			Quantity:         reqQtyDec.InexactFloat64(),
 			TransferredBy:    req.UserID,
 			TransferredAt:    time.Now(),
 		}
@@ -130,8 +159,8 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 			LocationID: req.SourceLocationID,
 			Type:       "STOCK_OUT",
 			ReasonCode: "TRANSFER",
-			Quantity:   req.Quantity,
-			UnitCost:   transferUnitCost,
+			Quantity:   reqQtyDec.InexactFloat64(),
+			UnitCost:   transferUnitCostDec.InexactFloat64(),
 			AdjustedBy: req.UserID,
 			AdjustedAt: now,
 		}

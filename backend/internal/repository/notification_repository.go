@@ -2,18 +2,33 @@ package repository
 
 import (
 	"inventory/backend/internal/domain"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
 
+// NotificationFilter captures filter and pagination options for user notifications.
+type NotificationFilter struct {
+	IsRead *bool
+	Type   string
+	Search string
+	Limit  int
+	Offset int
+}
+
 // NotificationRepository defines methods for interacting with notifications.
 type NotificationRepository interface {
 	CreateNotification(notification *domain.Notification) error
 	GetNotificationsByUserID(userID uint, isRead *bool, limit, offset int) ([]domain.Notification, error)
+	QueryNotificationsByUserID(userID uint, filter NotificationFilter) ([]domain.Notification, int64, error)
+	GetNotificationTypesByUserID(userID uint) ([]string, error)
 	GetUnreadNotificationCountByUserID(userID uint) (int64, error)
 	MarkNotificationAsRead(notificationID uint, userID uint) error
+	MarkNotificationAsUnread(notificationID uint, userID uint) error
 	MarkAllNotificationsAsRead(userID uint) error
+	DeleteNotification(notificationID uint, userID uint) error
+	DeleteReadNotifications(userID uint) (int64, error)
 	CreateNotificationsForPermission(permission string, notification domain.Notification) error
 }
 
@@ -34,22 +49,56 @@ func (r *notificationRepository) CreateNotification(notification *domain.Notific
 
 // GetNotificationsByUserID retrieves notifications for a specific user.
 func (r *notificationRepository) GetNotificationsByUserID(userID uint, isRead *bool, limit, offset int) ([]domain.Notification, error) {
-	var notifications []domain.Notification
-	query := r.db.Where("user_id = ?", userID).Order("created_at DESC")
+	notifications, _, err := r.QueryNotificationsByUserID(userID, NotificationFilter{
+		IsRead: isRead,
+		Limit:  limit,
+		Offset: offset,
+	})
+	return notifications, err
+}
 
-	if isRead != nil {
-		query = query.Where("is_read = ?", *isRead)
+// QueryNotificationsByUserID retrieves filtered, paginated notifications and total count for a user.
+func (r *notificationRepository) QueryNotificationsByUserID(userID uint, filter NotificationFilter) ([]domain.Notification, int64, error) {
+	base := r.db.Model(&domain.Notification{}).Where("user_id = ?", userID)
+
+	if filter.IsRead != nil {
+		base = base.Where("is_read = ?", *filter.IsRead)
+	}
+	if t := strings.TrimSpace(filter.Type); t != "" {
+		base = base.Where("type = ?", t)
+	}
+	if q := strings.TrimSpace(filter.Search); q != "" {
+		pattern := "%" + strings.ToLower(q) + "%"
+		base = base.Where("LOWER(title) LIKE ? OR LOWER(message) LIKE ?", pattern, pattern)
 	}
 
-	if limit > 0 {
-		query = query.Limit(limit)
+	var total int64
+	if err := base.Count(&total).Error; err != nil {
+		return nil, 0, err
 	}
-	if offset >= 0 {
-		query = query.Offset(offset)
+
+	notifications := make([]domain.Notification, 0)
+	query := base.Order("triggered_at DESC, id DESC")
+	if filter.Limit > 0 {
+		query = query.Limit(filter.Limit)
+	}
+	if filter.Offset >= 0 {
+		query = query.Offset(filter.Offset)
 	}
 
 	err := query.Find(&notifications).Error
-	return notifications, err
+	return notifications, total, err
+}
+
+// GetNotificationTypesByUserID returns distinct notification types present in a user's inbox.
+func (r *notificationRepository) GetNotificationTypesByUserID(userID uint) ([]string, error) {
+	types := make([]string, 0)
+	err := r.db.Model(&domain.Notification{}).
+		Where("user_id = ?", userID).
+		Distinct("type").
+		Order("type ASC").
+		Pluck("type", &types).Error
+	return types, err
 }
 
 // GetUnreadNotificationCountByUserID retrieves the count of unread notifications for a user.
@@ -66,11 +115,31 @@ func (r *notificationRepository) MarkNotificationAsRead(notificationID uint, use
 		Updates(map[string]interface{}{"is_read": true, "read_at": time.Now()}).Error
 }
 
+// MarkNotificationAsUnread marks a specific notification as unread.
+func (r *notificationRepository) MarkNotificationAsUnread(notificationID uint, userID uint) error {
+	return r.db.Model(&domain.Notification{}).
+		Where("id = ? AND user_id = ?", notificationID, userID).
+		Updates(map[string]interface{}{"is_read": false, "read_at": nil}).Error
+}
+
 // MarkAllNotificationsAsRead marks all unread notifications for a user as read.
 func (r *notificationRepository) MarkAllNotificationsAsRead(userID uint) error {
 	return r.db.Model(&domain.Notification{}).
 		Where("user_id = ? AND is_read = ?", userID, false).
 		Updates(map[string]interface{}{"is_read": true, "read_at": time.Now()}).Error
+}
+
+// DeleteNotification deletes a single notification belonging to the user.
+func (r *notificationRepository) DeleteNotification(notificationID uint, userID uint) error {
+	return r.db.Where("id = ? AND user_id = ?", notificationID, userID).
+		Delete(&domain.Notification{}).Error
+}
+
+// DeleteReadNotifications deletes all read notifications belonging to the user and returns the deleted count.
+func (r *notificationRepository) DeleteReadNotifications(userID uint) (int64, error) {
+	res := r.db.Where("user_id = ? AND is_read = ?", userID, true).
+		Delete(&domain.Notification{})
+	return res.RowsAffected, res.Error
 }
 
 // CreateNotificationsForPermission creates a notification for all users with a specific permission.

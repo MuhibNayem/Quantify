@@ -67,7 +67,15 @@
 		loyalty_tier_silver: '500',
 		loyalty_tier_gold: '2500',
 		loyalty_tier_platinum: '10000',
-		tax_rate_percentage: '0'
+		tax_rate_percentage: '0',
+		price_override_enabled: 'true',
+		price_override_require_reason: 'true',
+		price_override_allow_below_cost: 'false',
+		price_override_max_discount_percent: '25',
+		price_override_min_margin_percent: '0',
+		manual_discount_enabled: 'true',
+		manual_discount_require_reason: 'true',
+		manual_discount_max_percent: '10'
 	});
 	let activeTab = $state('general');
 
@@ -284,168 +292,148 @@
 		</div>
 
 		<!-- General Settings -->
-		<Tabs.Content value="general" class="space-y-4 pt-1 outline-none">
-			<div in:fly={{ y: 16, duration: 300 }} class="grid gap-4">
-				<!-- Business Profile Card -->
-				<section class="panel overflow-hidden">
-					<div class="panel-header items-start">
-						<div class="flex items-start gap-3.5">
-							<span
-								class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
-							>
-								<Building2 size={18} />
-							</span>
-							<div class="space-y-0.5">
-								<h2 class="section-title">{$t('settings.general.business_profile')}</h2>
-								<p class="text-sm text-muted-foreground">
-									{$t('settings.general.business_profile_desc')}
-								</p>
-							</div>
+		<Tabs.Content value="general" class="space-y-6 pt-1 outline-none">
+			<section in:fly={{ y: 12, duration: 260 }} class="panel overflow-hidden">
+				<div class="panel-header items-start">
+					<div class="flex items-center gap-3.5">
+						<span
+							class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary ring-1 ring-primary/20"
+						>
+							<Building2 size={18} />
+						</span>
+						<div>
+							<h2 class="section-title">{$t('settings.general.business_profile')}</h2>
+							<p class="mt-0.5 text-sm text-muted-foreground">
+								{$t('settings.general.business_profile_desc')}
+							</p>
 						</div>
 					</div>
-
-					<div class="panel-body">
-						<div class="max-w-xl space-y-2">
-							<Label class="ml-1" for="business-name">{$t('settings.general.business_name')}</Label>
-							<div class="flex gap-3">
-								<Input
-									id="business-name"
-									class={inputClass}
-									bind:value={settings['business_name']}
-									placeholder="e.g. Acme Corp"
-								/>
-								<Button
-									class="btn-soothe h-11 shrink-0 px-5"
-									onclick={() => saveSetting('business_name', settings['business_name'])}
-								>
-									<Save size={16} />
-									{$t('common.save')}
-								</Button>
-							</div>
-						</div>
-					</div>
-				</section>
-
-				<!-- Localization -->
-				<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Globe size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.currency')}</h2>
-									<p class="text-xs text-muted-foreground">Symbol updates with the code.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={currencyOptions}
-										bind:value={settings['currency_code']}
-										placeholder={$t('settings.general.select_currency')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => {
-										const selected = currencyOptions.find(
-											(c) => c.value === settings['currency_code']
-										);
-										if (selected) {
-											saveSetting('currency_code', selected.value);
-											saveSetting('currency_symbol', selected.symbol);
-											settings['currency_symbol'] = selected.symbol; // Update local state
-										}
-									}}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
-
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Clock size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.timezone')}</h2>
-									<p class="text-xs text-muted-foreground">Used for all timestamps.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={timezoneOptions}
-										bind:value={settings['timezone']}
-										placeholder={$t('settings.general.select_timezone')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => saveSetting('timezone', settings['timezone'])}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
-
-					<section class="panel overflow-hidden">
-						<div class="panel-header items-start">
-							<div class="flex items-start gap-3">
-								<span
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-border"
-								>
-									<Globe size={16} />
-								</span>
-								<div class="space-y-0.5">
-									<h2 class="section-title">{$t('settings.general.locale')}</h2>
-									<p class="text-xs text-muted-foreground">Interface language.</p>
-								</div>
-							</div>
-						</div>
-						<div class="panel-body">
-							<div class="flex items-end gap-3">
-								<div class="flex-1">
-									<Select
-										options={localeOptions}
-										bind:value={settings['locale']}
-										placeholder={$t('settings.general.select_locale')}
-										style={selectClass}
-									/>
-								</div>
-								<Button
-									size="icon"
-									class="btn-soothe h-11 w-11 shrink-0"
-									aria-label={$t('common.save')}
-									onclick={() => saveSetting('locale', settings['locale'])}
-								>
-									<Save size={16} />
-								</Button>
-							</div>
-						</div>
-					</section>
 				</div>
-			</div>
+
+				<div class="divide-y divide-border/60">
+					<!-- Business Name -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<Label class="text-sm font-semibold text-foreground" for="business-name">
+								{$t('settings.general.business_name')}
+							</Label>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Shown in the workspace sidebar, browser title, and printed receipts.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<Input
+								id="business-name"
+								class="glass-input h-10 w-full flex-1 px-3.5 text-sm"
+								bind:value={settings['business_name']}
+								placeholder="e.g. Matin Enterprise"
+							/>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('business_name', settings['business_name'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Currency -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.currency')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Formats prices, invoices, POS checkout, and financial statements.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={currencyOptions}
+									bind:value={settings['currency_code']}
+									placeholder={$t('settings.general.select_currency')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => {
+									const selected = currencyOptions.find(
+										(c) => c.value === settings['currency_code']
+									);
+									if (selected) {
+										saveSetting('currency_code', selected.value);
+										saveSetting('currency_symbol', selected.symbol);
+										settings['currency_symbol'] = selected.symbol;
+									}
+								}}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Timezone -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.timezone')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Used across orders, audit logs, and reporting date boundaries.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={timezoneOptions}
+									bind:value={settings['timezone']}
+									placeholder={$t('settings.general.select_timezone')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('timezone', settings['timezone'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+
+					<!-- Locale -->
+					<div
+						class="grid grid-cols-1 gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] md:items-center md:gap-8"
+					>
+						<div>
+							<p class="text-sm font-semibold text-foreground">{$t('settings.general.locale')}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								Controls interface language and regional number formatting.
+							</p>
+						</div>
+						<div class="flex items-center gap-2.5">
+							<div class="min-w-0 flex-1">
+								<Select
+									options={localeOptions}
+									bind:value={settings['locale']}
+									placeholder={$t('settings.general.select_locale')}
+								/>
+							</div>
+							<Button
+								class="btn-soothe h-10 shrink-0 gap-1.5 px-4 text-sm"
+								onclick={() => saveSetting('locale', settings['locale'])}
+							>
+								<Save size={15} />
+								{$t('common.save')}
+							</Button>
+						</div>
+					</div>
+				</div>
+			</section>
 		</Tabs.Content>
 
 		<!-- Business Rules -->
@@ -649,12 +637,202 @@
 						</div>
 					</div>
 				</section>
+
+				<!-- POS Bargaining & Price Override Policy -->
+				<section class="panel overflow-hidden">
+					<div class="panel-header items-start">
+						<div class="flex items-start gap-3.5">
+							<span
+								class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
+							>
+								<Shield size={18} />
+							</span>
+							<div class="space-y-0.5">
+								<h2 class="section-title">POS Bargaining & Price Override Guardrails</h2>
+								<p class="text-sm text-muted-foreground">
+									Control cashier per-line price bargaining caps, minimum margin floors, below-cost
+									policy, and order-level manual discounts.
+								</p>
+							</div>
+						</div>
+					</div>
+
+					<div class="panel-body space-y-5">
+						<div class="grid gap-3 md:grid-cols-3">
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-enabled" class="cursor-pointer text-sm font-medium text-foreground">
+										Per-Line Bargaining
+									</label>
+									<p class="text-xs text-muted-foreground">Allow POS line price overrides</p>
+								</div>
+								<Switch
+									id="set-override-enabled"
+									checked={settings['price_override_enabled'] !== 'false'}
+									onCheckedChange={(v) => {
+										settings['price_override_enabled'] = v ? 'true' : 'false';
+										void saveSetting('price_override_enabled', settings['price_override_enabled']);
+									}}
+								/>
+							</div>
+
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-reason" class="cursor-pointer text-sm font-medium text-foreground">
+										Require Override Reason
+									</label>
+									<p class="text-xs text-muted-foreground">Audit note required on every bargain</p>
+								</div>
+								<Switch
+									id="set-override-reason"
+									checked={settings['price_override_require_reason'] !== 'false'}
+									onCheckedChange={(v) => {
+										settings['price_override_require_reason'] = v ? 'true' : 'false';
+										void saveSetting(
+											'price_override_require_reason',
+											settings['price_override_require_reason']
+										);
+									}}
+								/>
+							</div>
+
+							<div class="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/40 px-3.5 py-3">
+								<div>
+									<label for="set-override-below" class="cursor-pointer text-sm font-medium text-foreground">
+										Allow Below-Cost (Manager)
+									</label>
+									<p class="text-xs text-muted-foreground">Requires manager role or OVR code</p>
+								</div>
+								<Switch
+									id="set-override-below"
+									checked={settings['price_override_allow_below_cost'] === 'true'}
+									onCheckedChange={(v) => {
+										settings['price_override_allow_below_cost'] = v ? 'true' : 'false';
+										void saveSetting(
+											'price_override_allow_below_cost',
+											settings['price_override_allow_below_cost']
+										);
+									}}
+								/>
+							</div>
+						</div>
+
+						<div class="grid gap-4 md:grid-cols-3">
+							<div class="space-y-1.5">
+								<Label class="ml-1">Cashier Max Line Discount (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="100"
+										step="1"
+										class="{inputClass} num-mono"
+										bind:value={settings['price_override_max_discount_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save max line discount"
+										onclick={() =>
+											saveSetting(
+												'price_override_max_discount_percent',
+												String(settings['price_override_max_discount_percent'] ?? '25')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Discounts beyond this require manager approval or an OVR code.
+								</p>
+							</div>
+
+							<div class="space-y-1.5">
+								<Label class="ml-1">Minimum Margin Floor (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="99"
+										step="0.5"
+										class="{inputClass} num-mono"
+										bind:value={settings['price_override_min_margin_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save minimum margin floor"
+										onclick={() =>
+											saveSetting(
+												'price_override_min_margin_percent',
+												String(settings['price_override_min_margin_percent'] ?? '0')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Enforces minimum gross margin over FEFO batch landed cost.
+								</p>
+							</div>
+
+							<div class="space-y-1.5">
+								<Label class="ml-1">Max Order Manual Discount (%)</Label>
+								<div class="flex gap-2">
+									<Input
+										type="number"
+										min="0"
+										max="100"
+										step="1"
+										class="{inputClass} num-mono"
+										bind:value={settings['manual_discount_max_percent']}
+									/>
+									<Button
+										size="icon"
+										class="btn-soothe h-11 w-11 shrink-0"
+										aria-label="Save max order discount"
+										onclick={() =>
+											saveSetting(
+												'manual_discount_max_percent',
+												String(settings['manual_discount_max_percent'] ?? '10')
+											)}
+									>
+										<Save size={16} />
+									</Button>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									Applies to POS F4 cart-level manual discounts.
+								</p>
+							</div>
+						</div>
+					</div>
+				</section>
 			</div>
 		</Tabs.Content>
 
 		<!-- Security / RBAC -->
 		<Tabs.Content value="security" class="pt-1 outline-none">
-			<div in:fly={{ y: 16, duration: 300 }}>
+			<div in:fly={{ y: 16, duration: 300 }} class="space-y-4">
+				<section class="panel overflow-hidden">
+					<div class="panel-header items-start">
+						<div class="flex items-start gap-3">
+							<span
+								class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground ring-1 ring-accent-foreground/10"
+							>
+								<ShieldCheck size={16} />
+							</span>
+							<div class="space-y-0.5">
+								<h2 class="section-title">Two-step verification</h2>
+								<p class="text-sm text-muted-foreground">
+									Add an authenticator app as a second factor after your password.
+								</p>
+							</div>
+						</div>
+						<Button variant="outline" class="h-10 px-4" onclick={() => goto('/mfa/setup')}>
+							Manage
+						</Button>
+					</div>
+				</section>
 				<RoleManager />
 			</div>
 		</Tabs.Content>

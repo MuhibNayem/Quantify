@@ -28,10 +28,7 @@ func (r *reportsRepository) GetCustomerInsightsReport(startDate, endDate time.Ti
 		SELECT
 			u.id,
 			u.username,
-			CASE
-				WHEN u.first_name IS NOT NULL AND u.first_name != '' THEN u.first_name || ' ' || COALESCE(u.last_name, '')
-				ELSE u.username
-			END as full_name,
+			u.username as full_name,
 			COALESCE(SUM(o.total_amount), 0) as gross_revenue,
 			COALESCE((
 				SELECT SUM(ri.quantity * oi.unit_price)
@@ -59,7 +56,7 @@ func (r *reportsRepository) GetCustomerInsightsReport(startDate, endDate time.Ti
 		JOIN orders o ON o.customer_id = u.id
 		WHERE o.status = 'COMPLETED'
 		AND o.order_date BETWEEN ? AND ?
-		GROUP BY u.id, u.username, u.first_name, u.last_name
+		GROUP BY u.id, u.username
 		ORDER BY net_revenue DESC
 		LIMIT 50
 	`

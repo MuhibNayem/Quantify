@@ -11,11 +11,14 @@
 	import { settings } from '$lib/stores/settings';
 	import { addRecent } from '$lib/recent';
 	import ActivityHistory from '$lib/components/activity-history.svelte';
-	import { Calendar, Package } from 'lucide-svelte';
+	import ThermalReceiptModal from '$lib/components/pos/ThermalReceiptModal.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Calendar, Package, Printer } from 'lucide-svelte';
 
 	let orderId = $page.params.orderNumber;
 
 	let order = $state<any>(null);
+	let receiptOpen = $state(false);
 	let loading = $state(true);
 	let showReturnModal = $state(false);
 	let returnReason = $state('');
@@ -193,7 +196,16 @@
 						</div>
 					</div>
 
-					<div class="flex flex-col items-end">
+					<div class="flex flex-col items-end gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={() => (receiptOpen = true)}
+							class="h-8 gap-1.5 text-xs"
+						>
+							<Printer class="h-3.5 w-3.5" />
+							Print Thermal Receipt
+						</Button>
 						<span class="overline">Total Amount</span>
 						<div class="flex flex-col items-end">
 							{#if order.AdjustedTotal !== undefined && order.AdjustedTotal < order.TotalAmount}
@@ -484,3 +496,5 @@
 		</div>
 	{/if}
 </div>
+
+<ThermalReceiptModal bind:open={receiptOpen} {order} />

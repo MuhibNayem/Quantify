@@ -18,6 +18,11 @@ export interface SystemSettings {
     manual_discount_max_percent: string;
     manual_discount_max_amount: string;
     manual_discount_require_reason: string;
+    price_override_enabled: string;
+    price_override_require_reason: string;
+    price_override_max_discount_percent: string;
+    price_override_min_margin_percent: string;
+    price_override_allow_below_cost: string;
 }
 
 const defaultSettings: SystemSettings = {
@@ -36,7 +41,12 @@ const defaultSettings: SystemSettings = {
     manual_discount_enabled: 'false',
     manual_discount_max_percent: '10',
     manual_discount_max_amount: '0',
-    manual_discount_require_reason: 'true'
+    manual_discount_require_reason: 'true',
+    price_override_enabled: 'true',
+    price_override_require_reason: 'true',
+    price_override_max_discount_percent: '25',
+    price_override_min_margin_percent: '0',
+    price_override_allow_below_cost: 'false'
 };
 
 function createSettingsStore() {
@@ -67,7 +77,12 @@ function createSettingsStore() {
                     manual_discount_enabled: data.manual_discount_enabled ?? defaultSettings.manual_discount_enabled,
                     manual_discount_max_percent: data.manual_discount_max_percent ?? defaultSettings.manual_discount_max_percent,
                     manual_discount_max_amount: data.manual_discount_max_amount ?? defaultSettings.manual_discount_max_amount,
-                    manual_discount_require_reason: data.manual_discount_require_reason ?? defaultSettings.manual_discount_require_reason
+                    manual_discount_require_reason: data.manual_discount_require_reason ?? defaultSettings.manual_discount_require_reason,
+                    price_override_enabled: data.price_override_enabled ?? defaultSettings.price_override_enabled,
+                    price_override_require_reason: data.price_override_require_reason ?? defaultSettings.price_override_require_reason,
+                    price_override_max_discount_percent: data.price_override_max_discount_percent ?? defaultSettings.price_override_max_discount_percent,
+                    price_override_min_margin_percent: data.price_override_min_margin_percent ?? defaultSettings.price_override_min_margin_percent,
+                    price_override_allow_below_cost: data.price_override_allow_below_cost ?? defaultSettings.price_override_allow_below_cost
                 };
 
                 set(newSettings);

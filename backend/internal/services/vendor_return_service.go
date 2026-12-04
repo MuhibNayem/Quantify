@@ -3,14 +3,18 @@ package services
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
-	"net/http"
+	"inventory/backend/internal/units"
 )
 
 // Vendor return status values. Approve does NOT change state — it only
@@ -147,7 +151,7 @@ func (s *vendorReturnService) CompletePurchaseReturn(ctx context.Context, id uin
 				http.StatusConflict, nil)
 		}
 
-		var totalRefund float64
+		totalRefundDec := decimal.Zero
 
 		for _, item := range ret.PurchaseReturnItems {
 			if item.BatchID == nil {
@@ -167,53 +171,127 @@ func (s *vendorReturnService) CompletePurchaseReturn(ctx context.Context, id uin
 					"batch does not match product",
 					http.StatusBadRequest, nil)
 			}
-			if batch.Quantity < item.Quantity {
+			batchQtyDec := units.Dec(batch.Quantity)
+			itemQtyDec := units.Dec(item.Quantity)
+			if batchQtyDec.LessThan(itemQtyDec) {
 				return appErrors.NewAppError(
 					fmt.Sprintf("insufficient quantity in batch %s", batch.BatchNumber),
 					http.StatusBadRequest, nil)
-			}
-
-			batch.Quantity -= item.Quantity
-			if err := tx.Save(&batch).Error; err != nil {
-				return appErrors.NewAppError("failed to update batch quantity", http.StatusInternalServerError, err)
 			}
 
 			var product domain.Product
 			if err := tx.First(&product, item.ProductID).Error; err != nil {
 				return appErrors.NewAppError("failed to load product for refund", http.StatusInternalServerError, err)
 			}
-			unitCost := batch.UnitCost
-			if unitCost <= 0 {
-				unitCost = product.PurchasePrice
+			lineCostDec := ConsumeBatchCost(&batch, batchQtyDec, itemQtyDec, units.Dec(product.PurchasePrice))
+			unitCostDec := decimal.Zero
+			if itemQtyDec.IsPositive() {
+				unitCostDec = units.RoundPrice(lineCostDec.Div(itemQtyDec))
 			}
-			lineCost := unitCost * item.Quantity
-			totalRefund += lineCost
+
+			newBatchQtyDec := units.SubQtyDec(batchQtyDec, itemQtyDec)
+			batch.Quantity = newBatchQtyDec.InexactFloat64()
+			if err := tx.Save(&batch).Error; err != nil {
+				return appErrors.NewAppError("failed to update batch quantity", http.StatusInternalServerError, err)
+			}
+			totalRefundDec = totalRefundDec.Add(lineCostDec)
 
 			adj := domain.StockAdjustment{
 				ProductID:        item.ProductID,
 				LocationID:       batch.LocationID,
 				Type:             "STOCK_OUT",
-				Quantity:         item.Quantity,
-				UnitCost:         unitCost,
+				Quantity:         itemQtyDec.InexactFloat64(),
+				UnitCost:         unitCostDec.InexactFloat64(),
 				ReasonCode:       "VENDOR_RETURN",
 				Notes:            fmt.Sprintf("Vendor Return ID: %d", ret.ID),
 				AdjustedBy:       derefUint(ret.ApprovedBy),
 				AdjustedAt:       time.Now(),
-				PreviousQuantity: batch.Quantity + item.Quantity,
-				NewQuantity:      batch.Quantity,
+				PreviousQuantity: batchQtyDec.InexactFloat64(),
+				NewQuantity:      newBatchQtyDec.InexactFloat64(),
 			}
 			if err := tx.Create(&adj).Error; err != nil {
 				return appErrors.NewAppError("failed to create stock adjustment log", http.StatusInternalServerError, err)
 			}
 		}
 
+		totalRefundDec = totalRefundDec.Round(4)
 		now := time.Now()
 		ret.Status = vrStatusCompleted
 		ret.CompletedAt = &now
-		ret.RefundAmount = totalRefund
+		ret.RefundAmount = totalRefundDec.InexactFloat64()
+
+		// Reconcile AP subledger with GL: credit open AccountsPayable rows
+		// (matching PurchaseOrderID first, then FIFO for SupplierID) up to
+		// totalRefundDec. Any excess becomes a Vendor Prepayment asset (1300)
+		// so GL 2000 AP always equals SUM(AP.Outstanding()).
+		apDebit := decimal.Zero
+		prepaymentDebit := decimal.Zero
+		if totalRefundDec.IsPositive() {
+			if tx.Migrator().HasTable(&domain.AccountsPayable{}) {
+				remaining := totalRefundDec
+				applyCredit := func(aps []domain.AccountsPayable) error {
+					for i := range aps {
+						if !remaining.IsPositive() {
+							break
+						}
+						outstanding := aps[i].Outstanding()
+						if !outstanding.IsPositive() {
+							continue
+						}
+						credit := outstanding
+						if credit.GreaterThan(remaining) {
+							credit = remaining
+						}
+						aps[i].CreditedAmount = aps[i].CreditedAmount.Add(credit).Round(4)
+						if !aps[i].Outstanding().IsPositive() {
+							aps[i].Status = "PAID"
+						} else {
+							aps[i].Status = "PARTIAL"
+						}
+						if err := tx.Save(&aps[i]).Error; err != nil {
+							return err
+						}
+						apDebit = apDebit.Add(credit)
+						remaining = remaining.Sub(credit)
+					}
+					return nil
+				}
+
+				if ret.PurchaseOrderID != 0 {
+					var poAPs []domain.AccountsPayable
+					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Where("purchase_order_id = ? AND status != ?", ret.PurchaseOrderID, "PAID").
+						Order("created_at ASC, id ASC").Find(&poAPs).Error; err != nil {
+						return appErrors.NewAppError("failed to load accounts payable for PO", http.StatusInternalServerError, err)
+					}
+					if err := applyCredit(poAPs); err != nil {
+						return appErrors.NewAppError("failed to credit accounts payable", http.StatusInternalServerError, err)
+					}
+				}
+				if remaining.IsPositive() && ret.SupplierID != 0 {
+					var supplierAPs []domain.AccountsPayable
+					q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Where("supplier_id = ? AND status != ?", ret.SupplierID, "PAID")
+					if ret.PurchaseOrderID != 0 {
+						q = q.Where("purchase_order_id != ?", ret.PurchaseOrderID)
+					}
+					if err := q.Order("created_at ASC, id ASC").Find(&supplierAPs).Error; err != nil {
+						return appErrors.NewAppError("failed to load supplier accounts payable", http.StatusInternalServerError, err)
+					}
+					if err := applyCredit(supplierAPs); err != nil {
+						return appErrors.NewAppError("failed to credit supplier accounts payable", http.StatusInternalServerError, err)
+					}
+				}
+				prepaymentDebit = remaining.Round(4)
+			} else {
+				// Minimal test fixtures that omit the accounts_payables table
+				// retain legacy AP debit behavior.
+				apDebit = totalRefundDec
+			}
+		}
 
 		ledger := NewLedgerService(s.db)
-		entry, err := ledger.PostVendorReturn(tx, &ret, totalRefund, derefUint(ret.ApprovedBy))
+		entry, err := ledger.PostVendorReturnWithCredit(tx, &ret, apDebit, prepaymentDebit, derefUint(ret.ApprovedBy))
 		if err != nil {
 			return appErrors.NewAppError(fmt.Sprintf("failed to post vendor return to ledger: %v", err), http.StatusInternalServerError, err)
 		}
@@ -253,6 +331,115 @@ func (s *vendorReturnService) GetPurchaseReturn(ctx context.Context, id uint) (*
 		return nil, appErrors.NewAppError(fmt.Sprintf("Vendor return %d not found", id), http.StatusNotFound, err)
 	}
 	return &ret, nil
+}
+
+// PurchaseReturnFilter constrains server-side paginated/filtered/sorted vendor return queries.
+type PurchaseReturnFilter struct {
+	Page         int
+	Limit        int
+	Search       string
+	ReturnNumber string
+	Supplier     string
+	Status       string
+	Total        string
+	SortBy       string
+	SortDir      string
+}
+
+// QueryPurchaseReturns returns a filtered, sorted, paginated slice of vendor returns plus total count.
+func (s *vendorReturnService) QueryPurchaseReturns(filter PurchaseReturnFilter) ([]domain.PurchaseReturn, int64, error) {
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 || limit > 200 {
+		limit = 20
+	}
+
+	q := s.db.Model(&domain.PurchaseReturn{})
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		conds := []string{
+			"LOWER(purchase_returns.status) LIKE ?",
+			"LOWER(COALESCE(purchase_returns.reason, '')) LIKE ?",
+			"EXISTS (SELECT 1 FROM suppliers sup WHERE sup.id = purchase_returns.supplier_id AND LOWER(sup.name) LIKE ?)",
+		}
+		args := []interface{}{like, like, like}
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(search), "RET-"), "PR-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			conds = append(conds, "purchase_returns.id = ?")
+			args = append(args, idNum)
+		}
+		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
+	}
+	if retNum := strings.TrimSpace(filter.ReturnNumber); retNum != "" {
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(retNum), "RET-"), "PR-"), "0")
+		if idNum, err := strconv.ParseUint(digits, 10, 64); err == nil && idNum > 0 {
+			q = q.Where("purchase_returns.id = ?", idNum)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+	if sup := strings.TrimSpace(filter.Supplier); sup != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM suppliers s2 WHERE s2.id = purchase_returns.supplier_id AND LOWER(s2.name) LIKE ?)", "%"+strings.ToLower(sup)+"%")
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		q = q.Where("UPPER(purchase_returns.status) = ?", strings.ToUpper(status))
+	}
+	if totalStr := strings.TrimSpace(filter.Total); totalStr != "" {
+		op := "="
+		numStr := totalStr
+		switch {
+		case strings.HasPrefix(totalStr, ">="):
+			op, numStr = ">=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, "<="):
+			op, numStr = "<=", strings.TrimSpace(totalStr[2:])
+		case strings.HasPrefix(totalStr, ">"):
+			op, numStr = ">", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "<"):
+			op, numStr = "<", strings.TrimSpace(totalStr[1:])
+		case strings.HasPrefix(totalStr, "="):
+			op, numStr = "=", strings.TrimSpace(totalStr[1:])
+		}
+		if v, err := strconv.ParseFloat(numStr, 64); err == nil {
+			q = q.Where("purchase_returns.refund_amount "+op+" ?", v)
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to count vendor returns", http.StatusInternalServerError, err)
+	}
+
+	orderCol := "purchase_returns.created_at"
+	switch strings.ToLower(strings.TrimSpace(filter.SortBy)) {
+	case "returnnumber", "return_number", "id":
+		orderCol = "purchase_returns.id"
+	case "status":
+		orderCol = "purchase_returns.status"
+	case "total", "totalamount", "total_amount", "refundamount", "refund_amount":
+		orderCol = "purchase_returns.refund_amount"
+	case "returndate", "return_date", "returnedat", "returned_at", "date":
+		orderCol = "purchase_returns.returned_at"
+	}
+	orderDir := "DESC"
+	if strings.EqualFold(filter.SortDir, "asc") || strings.EqualFold(filter.SortDir, "ascending") {
+		orderDir = "ASC"
+	}
+
+	var returns []domain.PurchaseReturn
+	if err := q.Preload("Supplier").
+		Preload("PurchaseReturnItems.Product").
+		Order(orderCol + " " + orderDir).
+		Limit(limit).
+		Offset((page - 1) * limit).
+		Find(&returns).Error; err != nil {
+		return nil, 0, appErrors.NewAppError("Failed to fetch vendor returns", http.StatusInternalServerError, err)
+	}
+	return returns, total, nil
 }
 
 func (s *vendorReturnService) ListPurchaseReturns() ([]domain.PurchaseReturn, error) {

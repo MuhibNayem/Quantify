@@ -4,18 +4,21 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"inventory/backend/internal/domain"
+	"inventory/backend/internal/units"
 )
 
-func (s *SalesService) handleLoyalty(tx *gorm.DB, customerID *uint, pointsToRedeem int, totalAmount float64) (float64, int, error) {
+func (s *SalesService) handleLoyalty(tx *gorm.DB, customerID *uint, pointsToRedeem int, totalAmount decimal.Decimal, redemptionRate, earningRate decimal.Decimal) (decimal.Decimal, int, error) {
 	if customerID == nil || *customerID == 0 {
 		if pointsToRedeem > 0 {
-			return 0, 0, fmt.Errorf("cannot redeem points without a customer selected")
+			return decimal.Zero, 0, fmt.Errorf("cannot redeem points without a customer selected")
 		}
-		return 0, 0, nil
+		return decimal.Zero, 0, nil
 	}
 
 	var loyalty domain.LoyaltyAccount
@@ -28,67 +31,64 @@ func (s *SalesService) handleLoyalty(tx *gorm.DB, customerID *uint, pointsToRede
 				Tier:   "Bronze",
 			}
 			if err := tx.Create(&loyalty).Error; err != nil {
-				return 0, 0, fmt.Errorf("failed to create loyalty account: %w", err)
+				return decimal.Zero, 0, fmt.Errorf("failed to create loyalty account: %w", err)
 			}
 		} else {
-			return 0, 0, fmt.Errorf("failed to fetch loyalty account: %w", result.Error)
+			return decimal.Zero, 0, fmt.Errorf("failed to fetch loyalty account: %w", result.Error)
 		}
 	}
 
-	discountAmount := 0.0
+	discountAmount := decimal.Zero
 	pointsRedeemed := 0
 
 	if pointsToRedeem > 0 {
 		if loyalty.Points < pointsToRedeem {
-			return 0, 0, fmt.Errorf("insufficient loyalty points (Available: %d, Requested: %d)", loyalty.Points, pointsToRedeem)
+			return decimal.Zero, 0, fmt.Errorf("insufficient loyalty points (Available: %d, Requested: %d)", loyalty.Points, pointsToRedeem)
 		}
 
-		redemptionRate := 0.01
-		if val, err := s.Settings.GetSetting("loyalty_points_redemption_rate"); err == nil {
-			if v, err := strconv.ParseFloat(val, 64); err == nil {
-				redemptionRate = v
-			}
+		if redemptionRate.IsNegative() {
+			redemptionRate = decimal.New(1, -2) // 0.01
 		}
 
-		discountAmount = float64(pointsToRedeem) * redemptionRate
-		if discountAmount > totalAmount {
-			return 0, 0, fmt.Errorf("loyalty discount amount (%.2f) exceeds order total (%.2f)", discountAmount, totalAmount)
+		discountAmount = units.RoundMoney(decimal.NewFromInt(int64(pointsToRedeem)).Mul(redemptionRate))
+		if discountAmount.GreaterThan(totalAmount) {
+			return decimal.Zero, 0, fmt.Errorf("loyalty discount amount (%s) exceeds order total (%s)", discountAmount.StringFixed(2), totalAmount.StringFixed(2))
 		}
 
 		loyalty.Points -= pointsToRedeem
 		pointsRedeemed = pointsToRedeem
 	}
 
-	earningRate, _ := strconv.ParseFloat(getSetting(context.Background(), tx, "loyalty.earning_rate", "0.01"), 64)
-	if earningRate == 0 {
-		if val, err := s.Settings.GetSetting("loyalty_points_earning_rate"); err == nil {
-			if v, err := strconv.ParseFloat(val, 64); err == nil {
-				earningRate = v
-			}
+	if raw := strings.TrimSpace(getSetting(context.Background(), tx, "loyalty.earning_rate", "")); raw != "" {
+		if v, err := decimal.NewFromString(raw); err == nil && !v.IsNegative() {
+			earningRate = v
 		}
 	}
-
-	netAmount := totalAmount - discountAmount
-	if netAmount < 0 {
-		netAmount = 0
+	if earningRate.IsZero() {
+		earningRate = decimal.New(1, -2) // 0.01 default
 	}
 
-	pointsEarned := int(netAmount * earningRate)
+	netAmount := totalAmount.Sub(discountAmount)
+	if netAmount.IsNegative() {
+		netAmount = decimal.Zero
+	}
+
+	pointsEarned := int(netAmount.Mul(earningRate).IntPart())
 	loyalty.Points += pointsEarned
 
-	s.updateLoyaltyTier(&loyalty)
+	s.updateLoyaltyTier(tx, &loyalty)
 
 	if err := tx.Save(&loyalty).Error; err != nil {
-		return 0, 0, fmt.Errorf("failed to update loyalty points: %w", err)
+		return decimal.Zero, 0, fmt.Errorf("failed to update loyalty points: %w", err)
 	}
 
 	return discountAmount, pointsRedeemed, nil
 }
 
-func (s *SalesService) updateLoyaltyTier(loyalty *domain.LoyaltyAccount) {
-	silverThreshold, _ := strconv.Atoi(getSetting(context.Background(), s.DB, "loyalty.tier_silver", "500"))
-	goldThreshold, _ := strconv.Atoi(getSetting(context.Background(), s.DB, "loyalty.tier_gold", "2500"))
-	platinumThreshold, _ := strconv.Atoi(getSetting(context.Background(), s.DB, "loyalty.tier_platinum", "10000"))
+func (s *SalesService) updateLoyaltyTier(tx *gorm.DB, loyalty *domain.LoyaltyAccount) {
+	silverThreshold, _ := strconv.Atoi(getSetting(context.Background(), tx, "loyalty.tier_silver", "500"))
+	goldThreshold, _ := strconv.Atoi(getSetting(context.Background(), tx, "loyalty.tier_gold", "2500"))
+	platinumThreshold, _ := strconv.Atoi(getSetting(context.Background(), tx, "loyalty.tier_platinum", "10000"))
 
 	if loyalty.Points >= platinumThreshold {
 		loyalty.Tier = "Platinum"

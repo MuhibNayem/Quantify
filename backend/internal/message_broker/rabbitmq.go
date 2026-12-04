@@ -166,6 +166,15 @@ func Close() {
 	}
 }
 
+func Healthy() bool {
+	if rabbitMQManager == nil {
+		return false
+	}
+	rabbitMQManager.mu.Lock()
+	defer rabbitMQManager.mu.Unlock()
+	return rabbitMQManager.connected && rabbitMQManager.conn != nil && !rabbitMQManager.conn.IsClosed()
+}
+
 // Publish publishes a message to RabbitMQ.
 func Publish(ctx context.Context, exchange, routingKey string, body interface{}) error {
 	if err := rabbitMQManager.waitReady(ctx); err != nil {

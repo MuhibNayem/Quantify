@@ -1,11 +1,15 @@
 package handlers
 
 import (
+	"bytes"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"inventory/backend/internal/domain"
 	appErrors "inventory/backend/internal/errors"
 	"inventory/backend/internal/services"
 )
@@ -38,7 +42,24 @@ func (h *BarcodeHandler) GenerateBarcode(c *gin.Context) {
 		return
 	}
 
-	buf, err := h.barcodeService.GenerateBarcode(sku)
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "code128")))
+	var buf *bytes.Buffer
+	var err error
+	if format == "qr" {
+		var unitID *uint
+		if rawUnit := strings.TrimSpace(c.Query("unitId")); rawUnit != "" {
+			parsed, parseErr := strconv.ParseUint(rawUnit, 10, 64)
+			if parseErr != nil || parsed == 0 {
+				c.Error(appErrors.NewAppError("Invalid unitId parameter", http.StatusBadRequest, parseErr))
+				return
+			}
+			uid := uint(parsed)
+			unitID = &uid
+		}
+		buf, err = h.barcodeService.GenerateQRCode(sku, unitID)
+	} else {
+		buf, err = h.barcodeService.GenerateBarcode(sku)
+	}
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Product not found", http.StatusNotFound, err))
@@ -71,7 +92,9 @@ func (h *BarcodeHandler) LookupProductByBarcode(c *gin.Context) {
 		return
 	}
 
-	product, err := h.barcodeService.LookupProductByBarcode(barcodeValue)
+	var product *domain.Product
+	var err error
+	product, err = h.barcodeService.LookupProductByBarcode(barcodeValue)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Product not found with provided barcode", http.StatusNotFound, err))

@@ -40,8 +40,7 @@ This syncs these keys from `quantify/backend` in the secret store:
 | Secret key | Purpose |
 | :--- | :--- |
 | `DB_PASSWORD` | PostgreSQL |
-| `JWT_SECRET` | Access token signing |
-| `REFRESH_TOKEN_SECRET` | Refresh token signing |
+| `PII_ENCRYPTION_KEY` | AES-256-GCM key for business-database PII |
 | `REDIS_PASSWORD` | Redis cluster auth |
 | `RABBITMQ_URL` | Broker connection |
 | `MINIO_ACCESS_KEY_ID` / `MINIO_SECRET_ACCESS_KEY` | Object storage |

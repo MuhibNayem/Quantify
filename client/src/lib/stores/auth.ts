@@ -1,5 +1,8 @@
 import { writable } from 'svelte/store';
 import api from '$lib/api';
+import { checkUserPermission, extractRoleName } from './permissions';
+
+export { checkUserPermission, extractRoleName };
 
 interface User {
 	ID: number;
@@ -10,6 +13,7 @@ interface User {
 	PhoneNumber?: string;
 	Address?: string;
 	Role: { Name: string; Permissions?: { Name: string }[] } | string;
+	role?: string;
 	IsActive: boolean;
 	Permissions?: string[];
 	LegacyRole?: string;
@@ -88,11 +92,13 @@ const createAuthStore = () => {
 	}
 
 	function hasPermission(permission: string): boolean {
+		let currentUser: User | null = null;
 		let currentPermissions: string[] = [];
 		subscribe((state) => {
+			currentUser = state.user;
 			currentPermissions = state.permissions;
 		})();
-		return currentPermissions.includes(permission);
+		return checkUserPermission(currentUser, currentPermissions, permission);
 	}
 
 	return {
@@ -110,9 +116,14 @@ const createAuthStore = () => {
 				const { data } = await api.get('/users/me');
 				setAuthData(data.user, data.permissions || []);
 				return true;
-			} catch (error: any) {
-				if (error?.response?.status === 401) {
+			} catch (error: unknown) {
+				const status = (error as { response?: { status?: number } })?.response?.status;
+				if (status === 401) {
 					clearAuthData();
+					if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+						const returnTo = `${window.location.pathname}${window.location.search}`;
+						window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+					}
 					return false;
 				}
 				// Offline/network errors must not destroy a valid local session.
@@ -121,7 +132,7 @@ const createAuthStore = () => {
 		},
 		logout: async () => {
 			try {
-				await api.post('/users/logout');
+				await api.post('/auth/logout');
 			} catch (error) {
 				console.error('Logout API call failed:', error);
 			} finally {

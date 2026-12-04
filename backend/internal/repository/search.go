@@ -53,9 +53,14 @@ func DeleteFromSearchIndex(tx *gorm.DB, entityType string, entityID uint) error 
 type SearchResult struct {
 	EntityType string      `json:"entity_type"`
 	EntityID   uint        `json:"entity_id"`
+	Title      string      `json:"title"`
+	Subtitle   string      `json:"subtitle,omitempty"`
+	Badge      string      `json:"badge,omitempty"`
+	Meta       string      `json:"meta,omitempty"`
+	Route      string      `json:"route"`
 	Content    string      `json:"content"`
 	Rank       float32     `json:"-"` // For internal sorting, not exposed
-	Entity     interface{} `json:"entity"`
+	Entity     interface{} `json:"entity,omitempty"`
 }
 
 // searchRepository performs search operations.

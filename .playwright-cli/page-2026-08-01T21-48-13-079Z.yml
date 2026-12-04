@@ -1,0 +1,86 @@
+- generic [ref=f1e2]:
+  - link "Skip to main content" [ref=f1e3] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=f1e4]:
+    - complementary [ref=f1e5]:
+      - generic [ref=f1e9]:
+        - generic [ref=f1e10]: Quantify
+        - generic [ref=f1e11]: Inventory OS
+      - navigation [ref=f1e12]:
+        - generic [ref=f1e13]:
+          - generic [ref=f1e14]:
+            - paragraph [ref=f1e15]: Core
+            - link "Overview" [ref=f1e17] [cursor=pointer]:
+              - /url: /
+          - generic [ref=f1e20]:
+            - paragraph [ref=f1e21]: Workspace
+            - generic [ref=f1e22]:
+              - link "Catalog" [ref=f1e23] [cursor=pointer]:
+                - /url: /catalog
+              - link "Operations" [ref=f1e26] [cursor=pointer]:
+                - /url: /operations
+              - link "Time Tracking" [ref=f1e29] [cursor=pointer]:
+                - /url: /time-tracking
+              - link "Intelligence" [ref=f1e32] [cursor=pointer]:
+                - /url: /intelligence
+              - link "POS" [ref=f1e35] [cursor=pointer]:
+                - /url: /pos
+              - link "Orders" [ref=f1e38] [cursor=pointer]:
+                - /url: /orders
+              - link "Purchase Orders" [ref=f1e41] [cursor=pointer]:
+                - /url: /purchase-orders
+              - link "Purchase Returns" [ref=f1e44] [cursor=pointer]:
+                - /url: /purchase-returns
+          - generic [ref=f1e47]:
+            - paragraph [ref=f1e48]: Business
+            - generic [ref=f1e49]:
+              - link "Reports" [ref=f1e50] [cursor=pointer]:
+                - /url: /reports
+              - link "CRM" [ref=f1e53] [cursor=pointer]:
+                - /url: /crm
+              - link "Promotions" [ref=f1e56] [cursor=pointer]:
+                - /url: /promotions
+          - generic [ref=f1e59]:
+            - paragraph [ref=f1e60]: Control
+            - generic [ref=f1e61]:
+              - link "Alerts & Notifications" [ref=f1e62] [cursor=pointer]:
+                - /url: /alerts
+              - link "Bulk Ops" [ref=f1e65] [cursor=pointer]:
+                - /url: /bulk
+              - link "User Access" [ref=f1e68] [cursor=pointer]:
+                - /url: /users
+              - link "Finance" [ref=f1e71] [cursor=pointer]:
+                - /url: /finance
+              - link "Audit Trail" [ref=f1e74] [cursor=pointer]:
+                - /url: /audit
+              - link "Settings" [ref=f1e77] [cursor=pointer]:
+                - /url: /settings
+        - generic [ref=f1e81]:
+          - generic [ref=f1e82]: "N"
+          - generic [ref=f1e83]:
+            - paragraph [ref=f1e84]: nayem.drmc@gmail.com
+            - paragraph [ref=f1e85]: admin
+          - button "Sign out" [ref=f1e86]
+    - generic [ref=f1e88]:
+      - banner [ref=f1e89]:
+        - generic [ref=f1e90]:
+          - textbox "Search products, suppliers, users…" [ref=f1e91]
+          - generic: ⌘K
+        - generic [ref=f1e92]:
+          - button "Refresh data" [ref=f1e93]
+          - button "Toggle table density" [ref=f1e95]
+          - button "Toggle dark mode" [ref=f1e97]
+          - button "Notifications" [ref=f1e99]
+          - generic [ref=f1e101]:
+            - generic [ref=f1e102]: NA
+            - generic [ref=f1e103]:
+              - paragraph [ref=f1e104]: nayem.drmc@gmail.com
+              - paragraph [ref=f1e105]: Online
+      - main [ref=f1e107]:
+        - alert [ref=f1e109]:
+          - heading "404" [level=1] [ref=f1e110]
+          - paragraph [ref=f1e111]: Not Found
+          - link "Go Home" [ref=f1e112] [cursor=pointer]:
+            - /url: /
+  - generic:
+    - region "Notifications alt+T"

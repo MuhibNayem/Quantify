@@ -292,9 +292,19 @@ func (h *CategoryHandler) CreateSubCategory(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /categories/{categoryId}/subcategories [get]
 func (h *CategoryHandler) ListSubCategories(c *gin.Context) {
-	categoryID := c.Param("categoryId")
-	var subCategories []domain.SubCategory
-	if err := h.db.Where("category_id = ?", categoryID).Find(&subCategories).Error; err != nil {
+	categoryID, err := strconv.ParseUint(c.Param("categoryId"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid category ID", http.StatusBadRequest, err))
+		return
+	}
+
+	subCategories := make([]domain.SubCategory, 0)
+	if categoryID == 0 {
+		c.JSON(http.StatusOK, subCategories)
+		return
+	}
+
+	if err := h.db.Where("category_id = ?", uint(categoryID)).Order("name ASC").Find(&subCategories).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch sub-categories", http.StatusInternalServerError, err))
 		return
 	}
@@ -316,7 +326,7 @@ func (h *CategoryHandler) ListSubCategories(c *gin.Context) {
 func (h *CategoryHandler) GetSubCategory(c *gin.Context) {
 	id := c.Param("id")
 	var subCategory domain.SubCategory
-	if err := h.db.First(&subCategory, id).Error; err != nil {
+	if err := h.db.Preload("Category").First(&subCategory, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Sub-Category not found", http.StatusNotFound, err))
 			return

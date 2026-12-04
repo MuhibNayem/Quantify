@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { superForm } from 'sveltekit-superforms';
 	import { zod4 } from 'sveltekit-superforms/adapters';
 	import { productSchema } from '$lib/schemas/product';
-	import { productsApi, subCategoriesApi, unitsApi } from '$lib/api/resources';
+	import { financeApi, productsApi, subCategoriesApi, unitsApi } from '$lib/api/resources';
 	import type {
 		Category,
 		Location,
@@ -11,16 +12,24 @@
 		ProductUnit,
 		SubCategory,
 		Supplier,
-		Unit
+		TaxClass,
+		Unit,
+		UnitDimension
 	} from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
 	import { toast } from 'svelte-sonner';
 	import { t } from '$lib/i18n';
+	import { settings } from '$lib/stores/settings';
+	import { formatCurrency } from '$lib/utils';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
+	import { Select } from '$lib/components/ui/select';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { Loader2, Package, Plus, Sparkles, Trash2 } from 'lucide-svelte';
 
 	type Props = {
+		open?: boolean;
 		editing: Product | null;
 		categories: Category[];
 		suppliers: Supplier[];
@@ -37,6 +46,7 @@
 	};
 
 	let {
+		open = $bindable(false),
 		editing = null,
 		categories = [],
 		suppliers = [],
@@ -48,11 +58,16 @@
 	}: Props = $props();
 
 	let subCategories = $state<SubCategory[]>([]);
+	let subCategoryReqSeq = 0;
 
 	let units = $state<Unit[]>([]);
+	let dimensions = $state<UnitDimension[]>([]);
 	let productUnits = $state<ProductUnit[]>([]);
 	let baseUnitId = $state<string>('');
 	let allowFractional = $state(false);
+	let taxClasses = $state<TaxClass[]>([]);
+	let taxClassId = $state<string>('');
+	let saving = $state(false);
 
 	let newUnitId = $state('');
 	let newFactor = $state<number | undefined>(undefined);
@@ -61,16 +76,26 @@
 	let newBarcode = $state('');
 	let newIsActive = $state(true);
 	let savingUnit = $state(false);
+	let editingUnitId = $state<number | null>(null);
+	let applyingPreset = $state(false);
 
+	let showCustomUnitForm = $state(false);
+	let customUnitCode = $state('');
+	let customUnitName = $state('');
+	let customUnitSymbol = $state('');
+	let customUnitDimensionCode = $state('packaging');
+	let customUnitFactor = $state<number>(1);
+	let creatingCustomUnit = $state(false);
+
+	const formId = 'catalog-product-form';
 	const inputClass =
 		'glass-input h-10 w-full px-3 text-sm text-foreground placeholder:text-muted-foreground';
-	const btnPrimary = 'btn-soothe h-10 px-4 text-sm font-semibold';
 	const btnSecondary = 'btn-soft h-10 px-4 text-sm font-medium';
 
 	const baseUnit = $derived(units.find((u) => String(u.ID) === baseUnitId));
 
 	const dimensionGroups = $derived.by(() => {
-		const map = new Map<number, { name: string; units: Unit[] }>();
+		const map = new SvelteMap<number, { name: string; units: Unit[] }>();
 		for (const unit of units) {
 			const name = unit.Dimension?.Name ?? 'Other';
 			const group = map.get(unit.DimensionID);
@@ -83,27 +108,146 @@
 		return [...map.values()];
 	});
 
+	const categoryOptions = $derived([
+		{ value: '', label: $t('catalog.products.form.select_category') },
+		...categories.map((c) => ({ value: String(c.ID), label: c.Name }))
+	]);
+
+	const supplierOptions = $derived([
+		{ value: '', label: $t('catalog.products.form.select_supplier') },
+		...suppliers.map((s) => ({ value: String(s.ID), label: s.Name }))
+	]);
+
+	const locationOptions = $derived([
+		{ value: '', label: $t('catalog.products.form.default_location') },
+		...locations.map((l) => ({ value: String(l.ID), label: l.Name }))
+	]);
+
+	const taxClassOptions = $derived([
+		{ value: '', label: 'Global Default Tax' },
+		...taxClasses.map((tc) => ({
+			value: String(tc.ID),
+			label: `${tc.Name} (${tc.Rate}% ${tc.IsInclusive ? 'Incl.' : 'Excl.'})`
+		}))
+	]);
+
+	const statusOptions = [
+		{ value: 'Active', label: 'Active' },
+		{ value: 'Archived', label: 'Archived' },
+		{ value: 'Discontinued', label: 'Discontinued' }
+	];
+
+	const baseUnitOptions = $derived([
+		{ value: '', label: 'Select base unit' },
+		...dimensionGroups.flatMap((group) =>
+			group.units.map((u) => ({
+				value: String(u.ID),
+				label: `${group.name} · ${u.Name} (${u.Symbol})`
+			}))
+		)
+	]);
+
+	const sellingUnitOptions = $derived([
+		{ value: '', label: 'Select unit' },
+		...dimensionGroups.flatMap((group) =>
+			group.units.map((u) => ({
+				value: String(u.ID),
+				label: `${group.name} · ${u.Name} (${u.Symbol})`
+			}))
+		)
+	]);
+
+	const dimensionOptions = $derived([
+		{ value: 'packaging', label: 'Packaging / Container (maps to any base unit)' },
+		...dimensions
+			.filter((d) => d.Code !== 'packaging')
+			.map((d) => ({ value: d.Code, label: d.Name }))
+	]);
+
+	function apiErrorMessage(error: unknown, fallback: string): string {
+		const respErr = error as { response?: { data?: { error?: string; message?: string } } };
+		return respErr?.response?.data?.error || respErr?.response?.data?.message || fallback;
+	}
+
 	const loadSubCategories = async (categoryId: number) => {
-		if (!categoryId) {
+		if (!categoryId || !Number.isFinite(categoryId) || categoryId <= 0) {
 			subCategories = [];
 			return;
 		}
+		const preloaded = (
+			categories.find((c) => c.ID === categoryId)?.SubCategories ?? []
+		).filter((sc): sc is SubCategory => Boolean(sc && typeof sc === 'object' && sc.ID));
+		subCategories = preloaded;
+		const reqId = ++subCategoryReqSeq;
 		try {
 			const list = await subCategoriesApi.list(categoryId);
-			subCategories = Array.isArray(list) ? list : [list];
-		} catch (error) {
-			const errorMessage = (error as any)?.response?.data?.error || 'Unable to load sub-categories';
-			toast.error('Failed to Load Sub-Categories', { description: errorMessage });
+			if (reqId !== subCategoryReqSeq) return;
+			subCategories = Array.isArray(list)
+				? list.filter((sc): sc is SubCategory => Boolean(sc && typeof sc === 'object' && sc.ID))
+				: preloaded;
+		} catch (error: unknown) {
+			if (reqId !== subCategoryReqSeq) return;
+			subCategories = preloaded;
+			const status = (error as { response?: { status?: number } })?.response?.status;
+			if (status !== 403 && status !== 404 && preloaded.length === 0) {
+				console.warn('Unable to refresh sub-categories for category', categoryId, error);
+			}
 		}
 	};
 
 	const loadUnits = async () => {
 		try {
-			const list = await unitsApi.list();
+			const [list, dims] = await Promise.all([unitsApi.list(), unitsApi.dimensions()]);
 			units = Array.isArray(list) ? list : [];
-		} catch (error) {
-			const errorMessage = (error as any)?.response?.data?.error || 'Unable to load units';
-			toast.error('Failed to Load Units', { description: errorMessage });
+			dimensions = Array.isArray(dims) ? dims : [];
+		} catch (error: unknown) {
+			toast.error('Failed to Load Units', {
+				description: apiErrorMessage(error, 'Unable to load units')
+			});
+		}
+		try {
+			const tcRes = await financeApi.taxClasses();
+			taxClasses = (tcRes.taxClasses || []).filter((t) => t.IsActive !== false);
+		} catch {
+			// Optional when user lacks catalog/tax permission.
+		}
+	};
+
+	const generateBarcode = () => {
+		const stamp = Date.now().toString().slice(-10);
+		$form.barCodeUPC = `890${stamp}`;
+	};
+
+	const createCustomUnit = async () => {
+		const code = customUnitCode.trim();
+		const name = customUnitName.trim();
+		if (!code || !name) {
+			toast.error('Unit code and name are required');
+			return;
+		}
+		creatingCustomUnit = true;
+		try {
+			const created = await unitsApi.create({
+				code,
+				name,
+				symbol: customUnitSymbol.trim() || code,
+				dimensionCode: customUnitDimensionCode || 'packaging',
+				factor: customUnitDimensionCode === 'packaging' ? 1 : customUnitFactor || 1
+			});
+			toast.success(`Custom unit "${created.Name}" created`);
+			await loadUnits();
+			onNewUnitSelect(String(created.ID));
+			customUnitCode = '';
+			customUnitName = '';
+			customUnitSymbol = '';
+			customUnitDimensionCode = 'packaging';
+			customUnitFactor = 1;
+			showCustomUnitForm = false;
+		} catch (error: unknown) {
+			const backendMessage = apiErrorMessage(error, 'Unable to create custom unit');
+			toast.error('Failed to Create Custom Unit', { description: backendMessage });
+		} finally {
+			creatingCustomUnit = false;
 		}
 	};
 
@@ -123,13 +267,64 @@
 		newPurchasePrice = undefined;
 		newBarcode = '';
 		newIsActive = true;
+		editingUnitId = null;
+	};
+
+	const editSellingUnit = (pu: ProductUnit) => {
+		editingUnitId = pu.UnitID;
+		newUnitId = String(pu.UnitID);
+		newFactor = pu.Factor;
+		newPrice = pu.Price > 0 ? pu.Price : undefined;
+		newPurchasePrice = pu.PurchasePrice > 0 ? pu.PurchasePrice : undefined;
+		newBarcode = pu.Barcode || '';
+		newIsActive = pu.IsActive !== false;
+	};
+
+	const applyDimensionPreset = async (codes: Array<{ code: string; factor?: number }>) => {
+		if (!editing || !baseUnit || applyingPreset) return;
+		applyingPreset = true;
+		let added = 0;
+		try {
+			for (const spec of codes) {
+				const target = units.find((u) => u.Code === spec.code);
+				if (!target || target.ID === baseUnit.ID) continue;
+				if (productUnits.some((pu) => pu.UnitID === target.ID)) continue;
+				const factor =
+					spec.factor ??
+					(baseUnit.Factor > 0 ? Math.round((target.Factor / baseUnit.Factor) * 1000000) / 1000000 : 1);
+				if (!(factor > 0)) continue;
+				await unitsApi.saveProductUnit(editing.ID, {
+					unitId: target.ID,
+					factor,
+					price: 0,
+					purchasePrice: 0,
+					barcode: '',
+					isActive: true
+				});
+				added++;
+			}
+			await loadProductUnits(editing.ID);
+			if (added > 0) toast.success(`Added ${added} dynamic unit${added === 1 ? '' : 's'}`);
+			else toast.info('Preset units are already configured');
+		} catch (error: unknown) {
+			toast.error('Failed to add preset units', {
+				description: apiErrorMessage(error, 'Unable to apply unit preset')
+			});
+		} finally {
+			applyingPreset = false;
+		}
 	};
 
 	const onNewUnitSelect = (unitIdStr: string) => {
 		newUnitId = unitIdStr;
 		const selected = units.find((u) => String(u.ID) === unitIdStr);
-		if (selected && baseUnit && selected.DimensionID === baseUnit.DimensionID && baseUnit.Factor) {
-			newFactor = Math.round((selected.Factor / baseUnit.Factor) * 10000) / 10000;
+		if (!selected) return;
+		if (selected.Dimension?.Code === 'packaging') {
+			if (!newFactor || newFactor <= 0) newFactor = 1;
+			return;
+		}
+		if (baseUnit && selected.DimensionID === baseUnit.DimensionID && baseUnit.Factor) {
+			newFactor = Math.round((selected.Factor / baseUnit.Factor) * 1000000) / 1000000;
 		}
 	};
 
@@ -148,12 +343,10 @@
 			toast.success('Selling unit saved');
 			resetNewUnit();
 			await loadProductUnits(editing.ID);
-		} catch (error: any) {
-			const backendMessage =
-				error?.response?.data?.error ||
-				error?.response?.data?.message ||
-				'Unable to save selling unit';
-			toast.error('Failed to Save Selling Unit', { description: backendMessage });
+		} catch (error: unknown) {
+			toast.error('Failed to Save Selling Unit', {
+				description: apiErrorMessage(error, 'Unable to save selling unit')
+			});
 		} finally {
 			savingUnit = false;
 		}
@@ -165,12 +358,10 @@
 			await unitsApi.deleteProductUnit(editing.ID, unitId);
 			toast.success('Selling unit removed');
 			await loadProductUnits(editing.ID);
-		} catch (error: any) {
-			const backendMessage =
-				error?.response?.data?.error ||
-				error?.response?.data?.message ||
-				'Unable to remove selling unit';
-			toast.error('Failed to Remove Selling Unit', { description: backendMessage });
+		} catch (error: unknown) {
+			toast.error('Failed to Remove Selling Unit', {
+				description: apiErrorMessage(error, 'Unable to remove selling unit')
+			});
 		}
 	};
 
@@ -211,17 +402,23 @@
 					name: data.name,
 					description: data.description,
 					categoryId: data.categoryId ? Number(data.categoryId) : undefined,
-					subCategoryId: data.subCategoryId ? Number(data.subCategoryId) : undefined,
+					subCategoryId: data.subCategoryId
+						? Number(data.subCategoryId)
+						: editing
+							? 0
+							: undefined,
 					supplierId: data.supplierId ? Number(data.supplierId) : undefined,
 					locationId: data.locationId ? Number(data.locationId) : undefined,
 					purchasePrice: data.purchasePrice || undefined,
 					sellingPrice: data.sellingPrice || undefined,
 					status: data.status,
 					BarcodeUPC: data.barCodeUPC.trim(),
-					baseUnitId: baseUnitId ? Number(baseUnitId) : undefined,
-					allowFractional
+					baseUnitId: baseUnitId ? Number(baseUnitId) : editing ? 0 : undefined,
+					allowFractional,
+					taxClassId: taxClassId ? Number(taxClassId) : editing ? 0 : undefined
 				};
 
+				saving = true;
 				try {
 					if (editing) {
 						await productsApi.update(editing.ID, payload);
@@ -231,17 +428,45 @@
 					toast.success($t('catalog.toasts.product_saved'));
 					reset();
 					subCategories = [];
+					open = false;
 					onsaved();
-				} catch (error: any) {
-					const backendMessage =
-						error?.response?.data?.error ||
-						error?.response?.data?.message ||
-						'Unable to save product';
-					toast.error($t('catalog.toasts.product_save_fail'), { description: backendMessage });
+				} catch (error: unknown) {
+					toast.error($t('catalog.toasts.product_save_fail'), {
+						description: apiErrorMessage(error, 'Unable to save product')
+					});
+				} finally {
+					saving = false;
 				}
 			}
 		}
 	);
+
+	const availableSubCategories = $derived(
+		subCategories.filter((sc) => sc && sc.CategoryID === Number($form.categoryId))
+	);
+
+	const subCategoryPlaceholder = $derived(
+		!$form.categoryId
+			? 'No sub-category (optional)'
+			: availableSubCategories.length === 0
+				? 'No sub-categories in this category (optional)'
+				: `${$t('catalog.products.form.select_sub_category')} (optional)`
+	);
+
+	const subCategoryOptions = $derived([
+		{ value: '', label: subCategoryPlaceholder },
+		...availableSubCategories.map((sc) => ({ value: String(sc.ID), label: sc.Name }))
+	]);
+
+	const marginPreview = $derived.by(() => {
+		const buy = Number($form.purchasePrice);
+		const sell = Number($form.sellingPrice);
+		if (!Number.isFinite(sell) || sell <= 0) return null;
+		const cost = Number.isFinite(buy) && buy > 0 ? buy : 0;
+		const profit = sell - cost;
+		const marginPct = (profit / sell) * 100;
+		return { profit, marginPct };
+	});
 
 	$effect(() => {
 		loadUnits();
@@ -261,7 +486,9 @@
 
 	$effect(() => {
 		const current = editing;
+		const isOpen = open;
 		untrack(() => {
+			if (!isOpen) return;
 			if (current) {
 				const withUnits = current as ProductWithUnits;
 				$form.sku = current.SKU;
@@ -277,323 +504,619 @@
 				$form.barCodeUPC = current.BarcodeUPC ?? '';
 				baseUnitId = withUnits.BaseUnitID ? String(withUnits.BaseUnitID) : '';
 				allowFractional = Boolean(withUnits.AllowFractional);
+				taxClassId = current.TaxClassID ? String(current.TaxClassID) : '';
 				resetNewUnit();
-				if (current.CategoryID) loadSubCategories(current.CategoryID);
+				if (current.CategoryID) {
+					loadSubCategories(current.CategoryID);
+				} else {
+					subCategories = [];
+				}
 				loadProductUnits(current.ID);
 			} else {
 				reset();
 				subCategories = [];
 				productUnits = [];
 				allowFractional = false;
+				taxClassId = '';
+				const fallback =
+					units.find((u) => u.Name.toLowerCase() === 'each') ?? units.find((u) => u.IsBase);
+				baseUnitId = fallback ? String(fallback.ID) : '';
 				resetNewUnit();
 			}
 		});
 	});
 </script>
 
-<div class="flex flex-col gap-6">
-	<div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay:240ms">
-		<div class="panel-header flex-col items-start gap-1">
-			<h3 class="section-title">
-				{editing
-					? $t('catalog.products.form.update_title')
-					: $t('catalog.products.form.create_title')}
-			</h3>
-			<p class="text-sm text-muted-foreground">{$t('catalog.products.form.subtitle')}</p>
-		</div>
-		<div class="panel-body">
-			<form method="POST" use:enhance class="space-y-4">
-				<div class="space-y-1">
-					<Input
-						class="{inputClass} num-mono"
-						placeholder={$t('catalog.products.form.sku')}
-						bind:value={$form.sku}
-					/>
-					{#if $errors.sku}
-						<p class="text-xs font-medium text-danger">{$errors.sku}</p>
-					{/if}
+<FormDrawer
+	bind:open
+	size="xl"
+	overline="Catalog · Product"
+	title={editing ? $t('catalog.products.form.update_title') : $t('catalog.products.form.create_title')}
+	subtitle={$t('catalog.products.form.subtitle')}
+	icon={Package}
+>
+	<div class="space-y-6">
+		<form id={formId} method="POST" use:enhance class="space-y-5">
+			<!-- Section 1: Product Identity -->
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Product Identity</legend>
+
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="prod-sku" class="field-label">
+							{$t('catalog.products.form.sku')} <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="prod-sku"
+							name="sku"
+							required
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							class="{inputClass} num-mono"
+							placeholder="e.g. WIRE-2.5MM-RED"
+							aria-invalid={$errors.sku ? 'true' : undefined}
+							bind:value={$form.sku}
+						/>
+						{#if $errors.sku}
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.sku}</p>
+						{/if}
+					</div>
+
+					<div>
+						<label for="prod-barcode" class="field-label">
+							{$t('catalog.products.form.barcode')}
+							<span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<div class="flex items-center gap-2">
+							<Input
+								id="prod-barcode"
+								name="barCodeUPC"
+								required
+								autocorrect="off"
+								autocapitalize="none"
+								spellcheck="false"
+								class="{inputClass} num-mono flex-1"
+								placeholder="8901234567890"
+								aria-invalid={$errors.barCodeUPC ? 'true' : undefined}
+								bind:value={$form.barCodeUPC}
+							/>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								class="h-10 shrink-0 gap-1 px-2.5 text-xs"
+								onclick={generateBarcode}
+								title="Generate unique EAN-style barcode"
+							>
+								<Sparkles class="h-3.5 w-3.5 text-primary" />
+								Gen
+							</Button>
+						</div>
+						{#if $errors.barCodeUPC}
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">
+								{$errors.barCodeUPC}
+							</p>
+						{/if}
+					</div>
 				</div>
-				<div class="space-y-1">
+
+				<div>
+					<label for="prod-name" class="field-label">
+						{$t('catalog.products.form.name')} <span class="text-danger" aria-hidden="true">*</span>
+					</label>
 					<Input
+						id="prod-name"
+						name="name"
+						required
 						class={inputClass}
-						placeholder={$t('catalog.products.form.name')}
+						placeholder="e.g. BRB PVC Insulated Copper Cable 2.5mm"
+						aria-invalid={$errors.name ? 'true' : undefined}
 						bind:value={$form.name}
 					/>
 					{#if $errors.name}
-						<p class="text-xs font-medium text-danger">{$errors.name}</p>
+						<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.name}</p>
 					{/if}
 				</div>
-				<Input
-					class={inputClass}
-					placeholder={$t('catalog.products.form.description')}
-					bind:value={$form.description}
-				/>
-				<div class="space-y-1">
-					<Input
-						class="{inputClass} num-mono"
-						placeholder={$t('catalog.products.form.barcode')}
-						bind:value={$form.barCodeUPC}
+
+				<div>
+					<label for="prod-desc" class="field-label">{$t('catalog.products.form.description')}</label>
+					<textarea
+						id="prod-desc"
+						name="description"
+						rows="2"
+						class="glass-textarea w-full px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
+						placeholder="Specifications, pack size, warranty notes..."
+						bind:value={$form.description}
+					></textarea>
+				</div>
+			</fieldset>
+
+			<!-- Section 2: Classification & Sourcing -->
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Classification & Sourcing</legend>
+
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label class="field-label">Category</label>
+						<Select
+							bind:value={$form.categoryId}
+							options={categoryOptions}
+							placeholder={$t('catalog.products.form.select_category')}
+							style="h-10"
+							onchange={(val) => {
+								$form.subCategoryId = '';
+								loadSubCategories(Number(val));
+							}}
+						/>
+					</div>
+
+					<div>
+						<div class="mb-1.5 flex items-center justify-between gap-2">
+							<label class="field-label mb-0">Sub-Category</label>
+							{#if onNavigate}
+								<button
+									type="button"
+									class="text-[11px] font-semibold text-primary hover:underline"
+									onclick={() => {
+										open = false;
+										onNavigate('sub-categories');
+									}}
+								>
+									+ Manage
+								</button>
+							{/if}
+						</div>
+						<Select
+							bind:value={$form.subCategoryId}
+							options={subCategoryOptions}
+							placeholder={subCategoryPlaceholder}
+							style="h-10"
+						/>
+					</div>
+
+					<div>
+						<label class="field-label">Supplier</label>
+						<Select
+							bind:value={$form.supplierId}
+							options={supplierOptions}
+							placeholder={$t('catalog.products.form.select_supplier')}
+							style="h-10"
+						/>
+					</div>
+
+					<div>
+						<label class="field-label">Default Location</label>
+						<Select
+							bind:value={$form.locationId}
+							options={locationOptions}
+							placeholder={$t('catalog.products.form.default_location')}
+							style="h-10"
+						/>
+					</div>
+				</div>
+
+				<div>
+					<label class="field-label">Catalog Status</label>
+					<Select
+						bind:value={$form.status}
+						options={statusOptions}
+						placeholder="Active"
+						style="h-10"
 					/>
-					{#if $errors.barCodeUPC}
-						<p class="text-xs font-medium text-danger">{$errors.barCodeUPC}</p>
+				</div>
+			</fieldset>
+
+			<!-- Section 3: Pricing & Tax -->
+			<fieldset class="form-section space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<legend class="form-legend mb-0">Pricing & Tax</legend>
+					{#if marginPreview}
+						<span
+							class="badge-{marginPreview.profit >= 0 ? 'success' : 'danger'} num-mono text-[11px]"
+						>
+							Margin: {formatCurrency(marginPreview.profit)} ({marginPreview.marginPct.toFixed(1)}%)
+						</span>
 					{/if}
 				</div>
 
-				<div class="select-wrapper">
-					<select
-						bind:value={$form.categoryId}
-						onchange={(e) => {
-							$form.subCategoryId = '';
-							loadSubCategories(Number(e.currentTarget.value));
-						}}
-					>
-						<option value="">{$t('catalog.products.form.select_category')}</option>
-						{#each categories as category (category.ID)}
-							<option value={String(category.ID)}>{category.Name}</option>
-						{/each}
-					</select>
-				</div>
-
-				<div class="flex items-center gap-3">
-					<div class="select-wrapper">
-						<select bind:value={$form.subCategoryId}>
-							<option value="">{$t('catalog.products.form.select_sub_category')}</option>
-							{#each subCategories.filter((sc) => sc.CategoryID === Number($form.categoryId)) as subCategory (subCategory.ID)}
-								<option value={String(subCategory.ID)}>{subCategory.Name}</option>
-							{/each}
-						</select>
-					</div>
-
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						class="{btnSecondary} h-10 shrink-0"
-						onclick={() => onNavigate?.('sub-categories')}
-					>
-						{$t('catalog.common.new')}</Button
-					>
-				</div>
-
-				<div class="select-wrapper">
-					<select bind:value={$form.supplierId}>
-						<option value="">{$t('catalog.products.form.select_supplier')}</option>
-						{#each suppliers as supplier (supplier.ID)}
-							<option value={String(supplier.ID)}>{supplier.Name}</option>
-						{/each}
-					</select>
-				</div>
-
-				<div class="select-wrapper">
-					<select bind:value={$form.locationId}>
-						<option value="">{$t('catalog.products.form.default_location')}</option>
-						{#each locations as location (location.ID)}
-							<option value={String(location.ID)}>{location.Name}</option>
-						{/each}
-					</select>
-				</div>
-
-				<div class="surface-1 space-y-4 p-4">
-					<p class="overline">Units of Measure</p>
-					<div class="space-y-1">
-						<label class="text-xs font-medium text-muted-foreground" for="base-unit"
-							>Base Unit</label
-						>
-						<div class="select-wrapper">
-							<select id="base-unit" bind:value={baseUnitId}>
-								<option value="">Select base unit</option>
-								{#each dimensionGroups as group (group.name)}
-									<optgroup label={group.name}>
-										{#each group.units as unit (unit.ID)}
-											<option value={String(unit.ID)}>{unit.Name} ({unit.Symbol})</option>
-										{/each}
-									</optgroup>
-								{/each}
-							</select>
-						</div>
-						<p class="text-xs text-muted-foreground">The unit stock is tracked in.</p>
-					</div>
-					<div class="flex items-center justify-between gap-3">
-						<div class="space-y-0.5">
-							<label
-								class="cursor-pointer text-sm font-medium text-foreground"
-								for="allow-fractional"
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="prod-purchase-price" class="field-label">
+							{$t('catalog.products.form.purchase_price')}
+						</label>
+						<div class="relative">
+							<span
+								class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-semibold text-muted-foreground"
 							>
-								Allow fractional quantities
-							</label>
-							<p class="text-xs text-muted-foreground">For measured goods like wire or fabric.</p>
+								{$settings.currency_symbol}
+							</span>
+							<Input
+								id="prod-purchase-price"
+								name="purchasePrice"
+								type="number"
+								inputmode="decimal"
+								min="0"
+								step="any"
+								class="{inputClass} num-mono pl-9"
+								placeholder="0.00"
+								bind:value={$form.purchasePrice}
+							/>
 						</div>
-						<Switch id="allow-fractional" bind:checked={allowFractional} />
-					</div>
-				</div>
-
-				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-					<div class="space-y-1">
-						<Input
-							type="number"
-							min="0"
-							step="0.01"
-							class="{inputClass} num-mono"
-							placeholder={$t('catalog.products.form.purchase_price')}
-							bind:value={$form.purchasePrice}
-						/>
 						{#if $errors.purchasePrice}
-							<p class="text-xs font-medium text-danger">{$errors.purchasePrice}</p>
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">
+								{$errors.purchasePrice}
+							</p>
 						{/if}
 					</div>
-					<div class="space-y-1">
-						<Input
-							type="number"
-							min="0"
-							step="0.01"
-							class="{inputClass} num-mono"
-							placeholder={$t('catalog.products.form.selling_price')}
-							bind:value={$form.sellingPrice}
-						/>
+
+					<div>
+						<label for="prod-selling-price" class="field-label">
+							{$t('catalog.products.form.selling_price')}
+							<span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<div class="relative">
+							<span
+								class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-semibold text-muted-foreground"
+							>
+								{$settings.currency_symbol}
+							</span>
+							<Input
+								id="prod-selling-price"
+								name="sellingPrice"
+								type="number"
+								inputmode="decimal"
+								min="0"
+								step="any"
+								required
+								class="{inputClass} num-mono pl-9 font-semibold"
+								placeholder="0.00"
+								bind:value={$form.sellingPrice}
+							/>
+						</div>
 						{#if $errors.sellingPrice}
-							<p class="text-xs font-medium text-danger">{$errors.sellingPrice}</p>
+							<p class="mt-1 text-xs font-medium text-danger" role="alert">
+								{$errors.sellingPrice}
+							</p>
 						{/if}
 					</div>
 				</div>
 
-				<div class="select-wrapper">
-					<select bind:value={$form.status}>
-						<option value="Active">Active</option>
-						<option value="Archived">Archived</option>
-						<option value="Discontinued">Discontinued</option>
-					</select>
+				<div>
+					<label class="field-label">Tax Profile</label>
+					<Select
+						bind:value={taxClassId}
+						options={taxClassOptions}
+						placeholder="Global Default Tax"
+						style="h-10"
+					/>
 				</div>
-				<div class="flex flex-col gap-3 pt-1 sm:flex-row">
-					<Button type="submit" class="{btnPrimary} w-full sm:flex-1">
-						{editing ? $t('catalog.common.update') : $t('catalog.common.create')}
-					</Button>
-					<Button
-						type="button"
-						variant="secondary"
-						class="{btnSecondary} w-full sm:flex-1"
-						onclick={() => {
-							reset();
-							oncancel?.();
-						}}
-					>
-						{$t('catalog.common.reset')}
-					</Button>
-				</div>
-			</form>
-		</div>
-	</div>
+			</fieldset>
 
-	{#if editing}
-		<div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay:300ms">
-			<div class="panel-header flex-col items-start gap-1">
-				<h3 class="section-title">Selling Units</h3>
-				<p class="text-sm text-muted-foreground">
-					Units this product can be sold in. 1 selling unit = factor ×
-					{baseUnit?.Name?.toLowerCase() ?? 'base unit'}.
+			<!-- Section 4: Units of Measure -->
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">Units of Measure</legend>
+				<div>
+					<label class="field-label">Base Stock Unit</label>
+					<Select
+						bind:value={baseUnitId}
+						options={baseUnitOptions}
+						placeholder="Select base unit"
+						style="h-10"
+					/>
+					<p class="field-hint">The unit stock levels are tracked in (e.g. Pieces, Meters, Feet).</p>
+				</div>
+
+				<div
+					class="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/40 px-3.5 py-3"
+				>
+					<div class="space-y-0.5">
+						<label
+							class="cursor-pointer text-sm font-medium text-foreground"
+							for="allow-fractional"
+						>
+							Allow fractional quantities
+						</label>
+						<p class="text-xs text-muted-foreground">Enable decimal checkout for wire, cable, or weight.</p>
+					</div>
+					<Switch id="allow-fractional" bind:checked={allowFractional} />
+				</div>
+			</fieldset>
+		</form>
+
+		<!-- Selling & Purchasing Units Section (when editing existing product) -->
+		{#if editing}
+			<fieldset class="form-section space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<legend class="form-legend mb-0">Dynamic Selling & Purchasing Units ({productUnits.length})</legend>
+					{#if baseUnit?.Dimension?.Code === 'length'}
+						<div class="flex flex-wrap items-center gap-1.5">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="h-7 px-2 text-[11px]"
+								disabled={applyingPreset}
+								onclick={() =>
+									applyDimensionPreset([
+										{ code: 'millimeter' },
+										{ code: 'centimeter' },
+										{ code: 'foot' }
+									])}
+							>
+								+ mm / cm / ft
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="h-7 px-2 text-[11px]"
+								disabled={applyingPreset}
+								onclick={() =>
+									applyDimensionPreset([
+										{ code: 'coil', factor: 100 },
+										{ code: 'roll', factor: 50 }
+									])}
+							>
+								+ Coil (100) & Roll (50)
+							</Button>
+						</div>
+					{:else if baseUnit?.Dimension?.Code === 'mass'}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 px-2 text-[11px]"
+							disabled={applyingPreset}
+							onclick={() =>
+								applyDimensionPreset([{ code: 'gram' }, { code: 'pound' }])}
+						>
+							+ g / lb
+						</Button>
+					{:else if baseUnit?.Dimension?.Code === 'volume'}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 px-2 text-[11px]"
+							disabled={applyingPreset}
+							onclick={() => applyDimensionPreset([{ code: 'milliliter' }])}
+						>
+							+ mL
+						</Button>
+					{/if}
+				</div>
+				<p class="text-xs text-muted-foreground">
+					Configure packaging (e.g. 1 coil = 100 {baseUnit?.Symbol ?? 'm'}), custom unit prices, or barcodes.
+					{#if baseUnit?.Dimension?.Code && ['length', 'mass', 'volume', 'area'].includes(baseUnit.Dimension.Code)}
+						Physical units in <strong>{baseUnit.Dimension.Name}</strong> also auto-convert across POS, POs & stock ops.
+					{/if}
 				</p>
-			</div>
-			<div class="panel-body space-y-4">
-				<div class="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-					Example: stocked in {baseUnit?.Name?.toLowerCase() ?? 'feet'}, a coil with factor 100
-					means 1 coil = 100 {baseUnit?.Symbol ?? 'ft'}; set its price accordingly (e.g. 45).
-				</div>
 
-				<div class="surface-1 custom-scrollbar overflow-x-auto overflow-y-hidden">
-					<table class="glass-table min-w-[40rem]">
-						<thead>
-							<tr>
-								<th>Unit</th>
-								<th class="text-right">Factor</th>
-								<th class="text-right">Price</th>
-								<th class="text-right">Purchase</th>
-								<th>Barcode</th>
-								<th>Active</th>
-								<th class="w-16"></th>
-							</tr>
-						</thead>
-						<tbody>
-							{#if productUnits.length === 0}
+				{#if productUnits.length > 0}
+					<div class="custom-scrollbar overflow-x-auto rounded-lg border border-border/70">
+						<table class="glass-table min-w-[34rem]">
+							<thead>
 								<tr>
-									<td colspan="7" class="py-10 text-center text-sm text-muted-foreground">
-										No selling units yet.
-									</td>
+									<th>Unit</th>
+									<th class="text-right">Factor</th>
+									<th class="text-right">Sell Price</th>
+									<th class="text-right">Cost Price</th>
+									<th>Barcode</th>
+									<th class="w-24 text-right">Actions</th>
 								</tr>
-							{:else}
+							</thead>
+							<tbody>
 								{#each productUnits as pu (pu.UnitID)}
 									<tr>
 										<td>
-											<span class="text-sm font-medium text-foreground">{pu.Unit?.Name ?? '—'}</span
-											>
+											<span class="text-sm font-medium text-foreground">{pu.Unit?.Name ?? '—'}</span>
 											<span class="text-xs text-muted-foreground"> ({pu.Unit?.Symbol ?? ''})</span>
 										</td>
-										<td class="col-num">{pu.Factor}</td>
-										<td class="col-num">{pu.Price}</td>
-										<td class="col-num">{pu.PurchasePrice}</td>
-										<td class="num-mono text-xs text-muted-foreground">{pu.Barcode || '—'}</td>
-										<td>
-											<span class="badge-{pu.IsActive ? 'success' : 'neutral'}">
-												{pu.IsActive ? 'Active' : 'Inactive'}
-											</span>
+										<td class="col-num">
+											{pu.Factor}
+											{#if baseUnit?.Symbol}
+												<span class="text-[11px] text-muted-foreground">{baseUnit.Symbol}</span>
+											{/if}
 										</td>
+										<td class="col-num">
+											{#if pu.Price > 0}
+												{formatCurrency(pu.Price)}
+											{:else}
+												<span class="text-xs text-muted-foreground">
+													Auto ({formatCurrency((Number($form.sellingPrice) || 0) * pu.Factor)})
+												</span>
+											{/if}
+										</td>
+										<td class="col-num">
+											{#if pu.PurchasePrice > 0}
+												{formatCurrency(pu.PurchasePrice)}
+											{:else}
+												<span class="text-xs text-muted-foreground">
+													Auto ({formatCurrency((Number($form.purchasePrice) || 0) * pu.Factor)})
+												</span>
+											{/if}
+										</td>
+										<td class="num-mono text-xs text-muted-foreground">{pu.Barcode || '—'}</td>
 										<td class="text-right">
-											<Button
-												type="button"
-												size="sm"
-												variant="ghost"
-												class="h-8 px-2 text-danger hover:bg-danger/10 hover:text-danger"
-												onclick={() => deleteSellingUnit(pu.UnitID)}
-											>
-												Delete
-											</Button>
+											<div class="inline-flex items-center gap-1">
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													class="h-7 px-2 text-xs text-primary hover:bg-primary/10"
+													onclick={() => editSellingUnit(pu)}
+												>
+													Edit
+												</Button>
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													class="h-7 w-7 p-0 text-danger hover:bg-danger/10"
+													aria-label="Delete selling unit"
+													onclick={() => deleteSellingUnit(pu.UnitID)}
+												>
+													<Trash2 class="h-3.5 w-3.5" />
+												</Button>
+											</div>
 										</td>
 									</tr>
 								{/each}
-							{/if}
-						</tbody>
-					</table>
-				</div>
+							</tbody>
+						</table>
+					</div>
+				{/if}
 
-				<div class="surface-1 space-y-3 p-4">
-					<p class="overline">Add selling unit</p>
-					<div class="select-wrapper">
-						<select value={newUnitId} onchange={(e) => onNewUnitSelect(e.currentTarget.value)}>
-							<option value="">Select unit</option>
-							{#each dimensionGroups as group (group.name)}
-								<optgroup label={group.name}>
-									{#each group.units as unit (unit.ID)}
-										<option value={String(unit.ID)}>{unit.Name} ({unit.Symbol})</option>
-									{/each}
-								</optgroup>
-							{/each}
-						</select>
+				<div class="space-y-3 rounded-xl border border-border/70 bg-background/45 p-3.5">
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-xs font-semibold text-foreground">
+							{editingUnitId ? 'Edit Unit Configuration' : 'Add Selling / Purchase Unit'}
+						</span>
+						<div class="flex items-center gap-3">
+							{#if editingUnitId}
+								<button
+									type="button"
+									class="text-xs font-medium text-muted-foreground hover:text-foreground"
+									onclick={resetNewUnit}
+								>
+									Cancel edit
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="text-xs font-semibold text-primary hover:underline"
+								onclick={() => (showCustomUnitForm = !showCustomUnitForm)}
+							>
+								{showCustomUnitForm ? 'Hide custom unit' : '+ Create custom unit'}
+							</button>
+						</div>
 					</div>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<Input
-							type="number"
-							min="0"
-							step="any"
-							class="{inputClass} num-mono"
-							placeholder="Factor (1 unit = X base)"
-							bind:value={newFactor}
-						/>
-						<Input
-							type="number"
-							min="0"
-							step="0.01"
-							class="{inputClass} num-mono"
-							placeholder="Price"
-							bind:value={newPrice}
-						/>
-						<Input
-							type="number"
-							min="0"
-							step="0.01"
-							class="{inputClass} num-mono"
-							placeholder="Purchase price"
-							bind:value={newPurchasePrice}
-						/>
-						<Input class="{inputClass} num-mono" placeholder="Barcode" bind:value={newBarcode} />
+
+					{#if showCustomUnitForm}
+						<div class="space-y-3 rounded-lg border border-border/70 bg-muted/40 p-3">
+							<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+								<Input
+									class="{inputClass} h-9 text-xs"
+									placeholder="Code (coil_100)"
+									bind:value={customUnitCode}
+								/>
+								<Input
+									class="{inputClass} h-9 text-xs"
+									placeholder="Name (100m Coil)"
+									bind:value={customUnitName}
+								/>
+								<Input
+									class="{inputClass} h-9 text-xs"
+									placeholder="Symbol (coil)"
+									bind:value={customUnitSymbol}
+								/>
+							</div>
+							<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+								<Select
+									bind:value={customUnitDimensionCode}
+									options={dimensionOptions}
+									style="h-9 text-xs"
+								/>
+								{#if customUnitDimensionCode !== 'packaging'}
+									<Input
+										type="number"
+										min="0"
+										step="any"
+										class="{inputClass} num-mono h-9 text-xs"
+										placeholder="Dimension factor"
+										bind:value={customUnitFactor}
+									/>
+								{/if}
+							</div>
+							<div class="flex justify-end gap-2">
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									class="h-8 px-3 text-xs"
+									onclick={() => (showCustomUnitForm = false)}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									class="btn-soothe h-8 px-3 text-xs font-semibold"
+									disabled={creatingCustomUnit || !customUnitCode.trim() || !customUnitName.trim()}
+									onclick={createCustomUnit}
+								>
+									{creatingCustomUnit ? 'Creating...' : 'Create unit'}
+								</Button>
+							</div>
+						</div>
+					{/if}
+
+					<Select
+						value={newUnitId}
+						options={sellingUnitOptions}
+						placeholder="Select unit"
+						style="h-10"
+						onchange={(val) => onNewUnitSelect(val)}
+					/>
+
+					<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+						<div>
+							<label class="field-label" for="unit-factor">Factor</label>
+							<Input
+								id="unit-factor"
+								type="number"
+								min="0"
+								step="any"
+								class="{inputClass} num-mono"
+								placeholder="100"
+								bind:value={newFactor}
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="unit-price">Sell Price</label>
+							<Input
+								id="unit-price"
+								type="number"
+								min="0"
+								step="any"
+								class="{inputClass} num-mono"
+								placeholder="0.00"
+								bind:value={newPrice}
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="unit-buy">Cost Price</label>
+							<Input
+								id="unit-buy"
+								type="number"
+								min="0"
+								step="any"
+								class="{inputClass} num-mono"
+								placeholder="0.00"
+								bind:value={newPurchasePrice}
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="unit-barcode">Barcode</label>
+							<Input
+								id="unit-barcode"
+								class="{inputClass} num-mono"
+								placeholder="Optional"
+								bind:value={newBarcode}
+							/>
+						</div>
 					</div>
+
+					{#if newUnitId && newFactor && newFactor > 0}
+						{@const selU = units.find((u) => String(u.ID) === newUnitId)}
+						<p class="rounded-lg bg-sky-500/8 px-3 py-1.5 font-mono text-[11px] text-sky-800">
+							1 {selU?.Symbol || selU?.Name || 'unit'} = {newFactor} {baseUnit?.Symbol ?? 'base'} ·
+							Derived sell: {formatCurrency((Number($form.sellingPrice) || 0) * newFactor)} ·
+							Derived cost: {formatCurrency((Number($form.purchasePrice) || 0) * newFactor)}
+						</p>
+					{/if}
+
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
 							<Switch id="new-unit-active" bind:checked={newIsActive} />
@@ -603,15 +1126,61 @@
 						</div>
 						<Button
 							type="button"
-							class={btnPrimary}
+							variant="outline"
+							size="sm"
+							class="h-9 gap-1.5"
 							disabled={savingUnit || !newUnitId}
 							onclick={saveSellingUnit}
 						>
-							{savingUnit ? 'Saving...' : 'Add selling unit'}
+							<Plus class="h-3.5 w-3.5" />
+							{savingUnit ? 'Saving...' : editingUnitId ? 'Update Unit' : 'Save Unit'}
 						</Button>
 					</div>
 				</div>
+			</fieldset>
+		{/if}
+	</div>
+
+	{#snippet footer()}
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div class="flex items-center gap-2">
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => {
+						open = false;
+						oncancel?.();
+					}}
+				>
+					Cancel
+				</Button>
+				<Button
+					type="button"
+					variant="secondary"
+					class={btnSecondary}
+					onclick={() => {
+						reset();
+						baseUnitId = '';
+						allowFractional = false;
+						taxClassId = '';
+						resetNewUnit();
+					}}
+				>
+					{$t('catalog.common.reset')}
+				</Button>
 			</div>
+
+			<Button
+				type="submit"
+				form={formId}
+				class="btn-soothe h-10 px-6 text-sm font-semibold"
+				disabled={saving}
+			>
+				{#if saving}
+					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+				{/if}
+				{editing ? $t('catalog.common.update') : $t('catalog.common.create')}
+			</Button>
 		</div>
-	{/if}
-</div>
+	{/snippet}
+</FormDrawer>

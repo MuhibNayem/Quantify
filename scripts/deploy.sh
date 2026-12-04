@@ -53,12 +53,12 @@ spec:
       containers:
         - name: migrate
           image: ${REGISTRY}/${IMAGE_PREFIX}-backend:${VERSION}
-          command: ["/app/inventory-backend", "-migrate"]
+          command: ["/app/inventory-migrator", "-dir", "/app/migrations/sql", "-cmd", "up"]
           envFrom:
             - configMapRef:
-                name: quantify-backend
+                name: ${BACKEND_CONFIG_MAP:-quantify-backend-config}
             - secretRef:
-                name: quantify-backend
+                name: ${BACKEND_SECRET:-quantify-backend-secret}
 EOF
 
 echo "Waiting for migration job..."
@@ -67,6 +67,11 @@ kubectl wait --for=condition=complete \
   -n "$NAMESPACE" --timeout=300s
 
 echo "Deploying Helm charts..."
+helm upgrade --install quantify-identity "$ROOT_DIR/deploy/helm/quantify-identity" \
+  --namespace "$NAMESPACE" \
+  --values "$ROOT_DIR/deploy/helm/quantify-identity/values-${ENVIRONMENT}.yaml" \
+  --wait --timeout 15m
+
 helm upgrade --install quantify-backend "$ROOT_DIR/deploy/helm/quantify-backend" \
   --namespace "$NAMESPACE" \
   --values "$ROOT_DIR/deploy/helm/quantify-backend/values-${ENVIRONMENT}.yaml" \
@@ -82,6 +87,7 @@ helm upgrade --install quantify-ai-service "$ROOT_DIR/deploy/helm/quantify-ai-se
   --wait --timeout 10m
 
 echo "Waiting for rollout..."
+kubectl rollout status deployment/quantify-identity -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/quantify-backend -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/quantify-ai-service -n "$NAMESPACE" --timeout=300s
 

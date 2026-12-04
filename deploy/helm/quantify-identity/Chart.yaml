@@ -1,0 +1,17 @@
+apiVersion: v2
+name: quantify-identity
+description: Quantify identity platform (Keycloak) for a single-tenant installation
+type: application
+version: 0.1.0
+appVersion: "26.8.1"
+kubeVersion: ">=1.26.0-0"
+keywords:
+  - quantify
+  - keycloak
+  - identity
+  - oidc
+home: https://github.com/your-username/quantify
+sources:
+  - https://github.com/your-username/quantify
+maintainers:
+  - name: Quantify Team

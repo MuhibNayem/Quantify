@@ -1,0 +1,241 @@
+- generic [ref=f9e2]:
+  - link "Skip to main content" [ref=f9e3] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=f9e4]:
+    - complementary [ref=f9e5]:
+      - generic [ref=f9e9]:
+        - generic [ref=f9e10]: Quantify
+        - generic [ref=f9e11]: Atelier · v9
+      - navigation [ref=f9e12]:
+        - generic [ref=f9e13]:
+          - generic [ref=f9e14]:
+            - paragraph [ref=f9e15]: Core
+            - link "Overview" [ref=f9e17] [cursor=pointer]:
+              - /url: /
+          - generic [ref=f9e20]:
+            - paragraph [ref=f9e21]: Workspace
+            - generic [ref=f9e22]:
+              - link "Catalog" [ref=f9e23] [cursor=pointer]:
+                - /url: /catalog
+              - link "Operations" [ref=f9e27] [cursor=pointer]:
+                - /url: /operations
+              - link "Time Tracking" [ref=f9e30] [cursor=pointer]:
+                - /url: /time-tracking
+              - link "Intelligence" [ref=f9e33] [cursor=pointer]:
+                - /url: /intelligence
+              - link "POS" [ref=f9e36] [cursor=pointer]:
+                - /url: /pos
+              - link "Orders" [ref=f9e39] [cursor=pointer]:
+                - /url: /orders
+              - link "Purchase Orders" [ref=f9e42] [cursor=pointer]:
+                - /url: /purchase-orders
+              - link "Purchase Returns" [ref=f9e45] [cursor=pointer]:
+                - /url: /purchase-returns
+          - generic [ref=f9e48]:
+            - paragraph [ref=f9e49]: Business
+            - generic [ref=f9e50]:
+              - link "Reports" [ref=f9e51] [cursor=pointer]:
+                - /url: /reports
+              - link "CRM" [ref=f9e54] [cursor=pointer]:
+                - /url: /crm
+              - link "Promotions" [ref=f9e57] [cursor=pointer]:
+                - /url: /promotions
+          - generic [ref=f9e60]:
+            - paragraph [ref=f9e61]: Control
+            - generic [ref=f9e62]:
+              - link "Alerts & Notifications" [ref=f9e63] [cursor=pointer]:
+                - /url: /alerts
+              - link "Bulk Ops" [ref=f9e66] [cursor=pointer]:
+                - /url: /bulk
+              - link "User Access" [ref=f9e69] [cursor=pointer]:
+                - /url: /users
+              - link "Finance" [ref=f9e72] [cursor=pointer]:
+                - /url: /finance
+              - link "Audit Trail" [ref=f9e75] [cursor=pointer]:
+                - /url: /audit
+              - link "Settings" [ref=f9e78] [cursor=pointer]:
+                - /url: /settings
+        - generic [ref=f9e82]:
+          - generic [ref=f9e83]: "N"
+          - generic [ref=f9e84]:
+            - paragraph [ref=f9e85]: nayem.drmc@gmail.com
+            - paragraph [ref=f9e86]: admin
+          - button "Sign out" [ref=f9e87]
+    - generic [ref=f9e89]:
+      - banner [ref=f9e90]:
+        - generic [ref=f9e91]:
+          - textbox "Search products, suppliers, users…" [ref=f9e92]
+          - generic: ⌘K
+        - generic [ref=f9e93]:
+          - button "Refresh data" [ref=f9e94]
+          - button "Toggle table density" [ref=f9e96]
+          - button "Toggle dark mode" [ref=f9e98]
+          - button "Notifications" [ref=f9e100]
+          - generic [ref=f9e102]:
+            - generic [ref=f9e103]: NA
+            - generic [ref=f9e104]:
+              - paragraph [ref=f9e105]: nayem.drmc@gmail.com
+              - paragraph [ref=f9e106]: Online
+      - main [ref=f9e108]:
+        - generic [ref=f9e111]:
+          - generic [ref=f9e112]:
+            - paragraph [ref=f9e113]: CATALOG COCKPIT
+            - heading "Products, Categories & Partners" [level=1] [ref=f9e116]
+            - paragraph [ref=f9e117]: Unified control center for your catalog data
+          - generic [ref=f9e118]:
+            - button "Sync data" [ref=f9e119]
+            - link "Bulk import" [ref=f9e120] [cursor=pointer]:
+              - /url: /bulk
+        - generic [ref=f9e121]:
+          - generic [ref=f9e122]:
+            - button "Products" [ref=f9e124]
+            - button "Categories" [ref=f9e128]
+            - button "Sub Categories" [ref=f9e131]
+            - button "Suppliers" [ref=f9e134]
+            - button "Locations" [ref=f9e137]
+          - generic [ref=f9e140]:
+            - generic [ref=f9e141]:
+              - generic [ref=f9e142]:
+                - generic [ref=f9e143]:
+                  - heading "SKU Registry" [level=2] [ref=f9e144]
+                  - paragraph [ref=f9e145]: Manage items synced with the warehouse
+                - generic [ref=f9e146]:
+                  - textbox "Search products..." [ref=f9e149]
+                  - generic [ref=f9e150]:
+                    - button "Search" [ref=f9e151]
+                    - button "Add Product" [ref=f9e152]
+              - table [ref=f9e156]:
+                - rowgroup [ref=f9e157]:
+                  - row [ref=f9e158]:
+                    - columnheader [ref=f9e159]:
+                      - checkbox [ref=f9e160]
+                    - columnheader "SKU" [ref=f9e161]
+                    - columnheader "Name" [ref=f9e162]
+                    - columnheader "Selling Price" [ref=f9e163]
+                    - columnheader "Purchase Price" [ref=f9e164]
+                    - columnheader "Status" [ref=f9e165]
+                    - columnheader "Actions" [ref=f9e166]
+                - rowgroup [ref=f9e167]:
+                  - row [ref=f9e168]:
+                    - cell [ref=f9e169]
+                    - cell [ref=f9e170]
+                    - cell [ref=f9e172]
+                    - cell [ref=f9e174]
+                    - cell [ref=f9e176]
+                    - cell [ref=f9e178]
+                    - cell [ref=f9e180]
+                  - row [ref=f9e182]:
+                    - cell [ref=f9e183]
+                    - cell [ref=f9e184]
+                    - cell [ref=f9e186]
+                    - cell [ref=f9e188]
+                    - cell [ref=f9e190]
+                    - cell [ref=f9e192]
+                    - cell [ref=f9e194]
+                  - row [ref=f9e196]:
+                    - cell [ref=f9e197]
+                    - cell [ref=f9e198]
+                    - cell [ref=f9e200]
+                    - cell [ref=f9e202]
+                    - cell [ref=f9e204]
+                    - cell [ref=f9e206]
+                    - cell [ref=f9e208]
+                  - row [ref=f9e210]:
+                    - cell [ref=f9e211]
+                    - cell [ref=f9e212]
+                    - cell [ref=f9e214]
+                    - cell [ref=f9e216]
+                    - cell [ref=f9e218]
+                    - cell [ref=f9e220]
+                    - cell [ref=f9e222]
+                  - row [ref=f9e224]:
+                    - cell [ref=f9e225]
+                    - cell [ref=f9e226]
+                    - cell [ref=f9e228]
+                    - cell [ref=f9e230]
+                    - cell [ref=f9e232]
+                    - cell [ref=f9e234]
+                    - cell [ref=f9e236]
+                  - row [ref=f9e238]:
+                    - cell [ref=f9e239]
+                    - cell [ref=f9e240]
+                    - cell [ref=f9e242]
+                    - cell [ref=f9e244]
+                    - cell [ref=f9e246]
+                    - cell [ref=f9e248]
+                    - cell [ref=f9e250]
+                  - row [ref=f9e252]:
+                    - cell [ref=f9e253]
+                    - cell [ref=f9e254]
+                    - cell [ref=f9e256]
+                    - cell [ref=f9e258]
+                    - cell [ref=f9e260]
+                    - cell [ref=f9e262]
+                    - cell [ref=f9e264]
+                  - row [ref=f9e266]:
+                    - cell [ref=f9e267]
+                    - cell [ref=f9e268]
+                    - cell [ref=f9e270]
+                    - cell [ref=f9e272]
+                    - cell [ref=f9e274]
+                    - cell [ref=f9e276]
+                    - cell [ref=f9e278]
+                  - row [ref=f9e280]:
+                    - cell [ref=f9e281]
+                    - cell [ref=f9e282]
+                    - cell [ref=f9e284]
+                    - cell [ref=f9e286]
+                    - cell [ref=f9e288]
+                    - cell [ref=f9e290]
+                    - cell [ref=f9e292]
+                  - row [ref=f9e294]:
+                    - cell [ref=f9e295]
+                    - cell [ref=f9e296]
+                    - cell [ref=f9e298]
+                    - cell [ref=f9e300]
+                    - cell [ref=f9e302]
+                    - cell [ref=f9e304]
+                    - cell [ref=f9e306]
+            - generic [ref=f9e309]:
+              - generic [ref=f9e310]:
+                - heading "Create product" [level=3] [ref=f9e311]
+                - paragraph [ref=f9e312]: SKU-level metadata
+              - generic [ref=f9e314]:
+                - textbox "SKU" [ref=f9e316]
+                - textbox "Name" [ref=f9e318]
+                - textbox "Description" [ref=f9e319]
+                - textbox "Barcode / UPC (must be unique)" [ref=f9e321]
+                - combobox [ref=f9e323]:
+                  - option "Select category" [selected]
+                - generic [ref=f9e324]:
+                  - combobox [ref=f9e326]:
+                    - option "Select sub-category" [selected]
+                  - button "New" [ref=f9e327]
+                - combobox [ref=f9e329]:
+                  - option "Select supplier" [selected]
+                - combobox [ref=f9e331]:
+                  - option "Default location" [selected]
+                - generic [ref=f9e332]:
+                  - paragraph [ref=f9e333]: Units of Measure
+                  - generic [ref=f9e334]:
+                    - text: Base Unit
+                    - combobox "Base Unit" [ref=f9e336]:
+                      - option "Select base unit" [selected]
+                    - paragraph [ref=f9e337]: The unit stock is tracked in.
+                  - generic [ref=f9e338]:
+                    - generic [ref=f9e339]:
+                      - text: Allow fractional quantities
+                      - paragraph [ref=f9e340]: For measured goods like wire or fabric.
+                    - switch "Allow fractional quantities" [ref=f9e341] [cursor=pointer]
+                - generic [ref=f9e342]:
+                  - spinbutton "Purchase price" [ref=f9e344]
+                  - spinbutton "Selling price" [ref=f9e346]
+                - combobox [ref=f9e348]:
+                  - option "Active" [selected]
+                  - option "Archived"
+                  - option "Discontinued"
+                - generic [ref=f9e349]:
+                  - button "Create" [ref=f9e350]
+                  - button "Reset" [ref=f9e351]
+  - generic:
+    - region "Notifications alt+T"

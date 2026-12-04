@@ -25,7 +25,7 @@ schema_config:
         period: 24h
 
 limits_config:
-  retention_period: 168h
+  retention_period: 720h
   max_query_length: 721h
   max_query_parallelism: 2
 

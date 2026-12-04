@@ -62,7 +62,11 @@
 
 	// Update selected label when value changes externally
 	$effect(() => {
-		if (value && !selectedProduct) {
+		if (!value) {
+			selectedProduct = null;
+			return;
+		}
+		if (String(selectedProduct?.ID) !== String(value)) {
 			// If we have a value but no object, we might need to fetch it or find it
 			// For now, we rely on the list. If not in list, label might be missing.
 			// Ideally we fetch the specific product if missing.
@@ -83,11 +87,11 @@
 	<PopoverTrigger>
 		{#snippet child({ props })}
 			<Button
+				{...props}
 				variant="outline"
 				role="combobox"
 				aria-expanded={open}
-				class={cn('h-12 w-full justify-between rounded-md', className)}
-				{...props}
+				class={cn('h-12 w-full justify-between rounded-md', className, props.class as string)}
 			>
 				{#if selectedProduct}
 					<span class="truncate">{selectedProduct.Name}</span>

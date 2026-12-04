@@ -7,6 +7,8 @@ import (
 	"inventory/backend/internal/config"
 	"inventory/backend/internal/handlers"
 	"inventory/backend/internal/integrations"
+	"inventory/backend/internal/keycloak"
+	"inventory/backend/internal/oidc"
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/services"
 	"inventory/backend/internal/storage"
@@ -23,9 +25,12 @@ type Container struct {
 	AMQP     *amqp.Connection
 	Hub      *websocket.Hub
 	Uploader storage.Uploader
+	Identity *keycloak.Client
+	OIDC     *oidc.Provider
 
 	Roles         repository.RoleRepository
 	Users         repository.UserRepository
+	UserMFA       repository.UserMFARepository
 	Products      repository.ProductRepository
 	Categories    repository.CategoryRepository
 	Suppliers     repository.SupplierRepository
@@ -47,6 +52,8 @@ type Container struct {
 	SettingsSvc      services.SettingsService
 	Reporting        *services.ReportingService
 	Sales            *services.SalesService
+	Pricing          *services.PricingService
+	InventoryDepth   *services.InventoryDepthService
 	StockTransfer    *services.StockTransferService
 	SearchSvc        *services.SearchService
 	BulkImport       *services.BulkImportService
@@ -61,24 +68,33 @@ type Container struct {
 	PurchaseOrder    services.PurchaseOrderService
 	TimeTrackingSvc  services.TimeTrackingService
 
-	User                 *handlers.UserHandler
-	Product              *handlers.ProductHandler
-	Category             *handlers.CategoryHandler
-	Supplier             *handlers.SupplierHandler
-	RoleHandler          *handlers.RoleHandler
-	Report               *handlers.ReportHandler
-	Notification         *handlers.NotificationHandler
-	SettingsHandler      *handlers.SettingsHandler
-	PaymentHandler       *handlers.PaymentHandler
-	TimeTrackingHandler  *handlers.TimeTrackingHandler
-	BarcodeHandler       *handlers.BarcodeHandler
-	SearchHandler        *handlers.SearchHandler
-	CRMHandler           *handlers.CRMHandler
-	ReplenishmentHandler *handlers.ReplenishmentHandler
-	Bulk                 *handlers.BulkHandler
-	SalesHandler         *handlers.SalesHandler
-	Return               *handlers.ReturnHandler
-	Promotion            *handlers.PromotionHandler
-	DashboardHandler     *handlers.DashboardHandler
-	Integrations         *integrations.Registry
+	IdentityService *services.IdentityService
+	RoleSync        *services.RoleSyncService
+	RetentionSvc    *services.RetentionService
+	Retention       *handlers.RetentionHandler
+
+	User                  *handlers.UserHandler
+	Auth                  *handlers.AuthHandler
+	Feature               *handlers.FeatureHandler
+	Product               *handlers.ProductHandler
+	Category              *handlers.CategoryHandler
+	Supplier              *handlers.SupplierHandler
+	RoleHandler           *handlers.RoleHandler
+	Report                *handlers.ReportHandler
+	Notification          *handlers.NotificationHandler
+	SettingsHandler       *handlers.SettingsHandler
+	PaymentHandler        *handlers.PaymentHandler
+	TimeTrackingHandler   *handlers.TimeTrackingHandler
+	BarcodeHandler        *handlers.BarcodeHandler
+	SearchHandler         *handlers.SearchHandler
+	CRMHandler            *handlers.CRMHandler
+	ReplenishmentHandler  *handlers.ReplenishmentHandler
+	Bulk                  *handlers.BulkHandler
+	SalesHandler          *handlers.SalesHandler
+	PricingHandler        *handlers.PricingHandler
+	InventoryDepthHandler *handlers.InventoryDepthHandler
+	Return                *handlers.ReturnHandler
+	Promotion             *handlers.PromotionHandler
+	DashboardHandler      *handlers.DashboardHandler
+	Integrations          *integrations.Registry
 }

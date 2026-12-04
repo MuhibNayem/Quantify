@@ -54,18 +54,12 @@ func Convert(qty, fromFactor, toFactor float64) float64 {
 //	Sell 1 coil (coil.Factor = 100 ft): StockDeduction(1, 100) = 100 ft
 //	Sell 1.2 ft (foot.Factor = 1):      StockDeduction(1.2, 1) = 1.2 ft
 func StockDeduction(qty, productUnitFactor float64) float64 {
-	if productUnitFactor == 0 {
-		productUnitFactor = 1
-	}
-	return RoundQty(qty * productUnitFactor)
+	return StockDeductionDec(Dec(qty), Dec(productUnitFactor)).InexactFloat64()
 }
 
 // EffectivePrice returns the price for one selling unit. If the ProductUnit has
 // an explicit price (> 0) it wins; otherwise the price is derived from the
 // per-base-unit price scaled by the unit factor (price per coil = price/ft × 100).
 func EffectivePrice(unitPrice, baseUnitPrice, productUnitFactor float64) float64 {
-	if unitPrice > 0 {
-		return unitPrice
-	}
-	return RoundQty(baseUnitPrice * productUnitFactor)
+	return EffectivePriceDec(Dec(unitPrice), Dec(baseUnitPrice), Dec(productUnitFactor)).InexactFloat64()
 }

@@ -14,6 +14,7 @@ func RegisterSales(rg *gin.RouterGroup, c *app.Container, roleRepo repository.Ro
 	sales := rg.Group("/sales")
 	{
 		sales.POST("/checkout", middleware.RequirePermission(roleRepo, "pos.access"), salesHandler.Checkout)
+		sales.POST("/price-override/approve", middleware.RequirePermission(roleRepo, "pos.price_override_below_cost"), salesHandler.ApprovePriceOverride)
 		sales.GET("/products", middleware.RequirePermission(roleRepo, "pos.access"), salesHandler.ListProducts)
 		sales.GET("/orders", middleware.RequirePermission(roleRepo, "pos.view"), salesHandler.ListOrders)
 		sales.GET("/orders/:orderNumber", middleware.RequirePermission(roleRepo, "pos.view"), salesHandler.GetOrderByNumber)

@@ -1,59 +1,120 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
-
-	"inventory/backend/internal/auth"
-	appErrors "inventory/backend/internal/errors"
-	"inventory/backend/internal/repository"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"inventory/backend/internal/auth"
+	"inventory/backend/internal/domain"
+	appErrors "inventory/backend/internal/errors"
+	"inventory/backend/internal/oidc"
+	"inventory/backend/internal/services"
 )
 
-// AuthMiddleware authenticates requests using the httpOnly session cookie
-// (browser) or a Bearer token (API clients).
-func AuthMiddleware() gin.HandlerFunc {
+type IdentityResolver interface {
+	Resolve(context.Context, services.IdentityClaims) (*domain.User, error)
+}
+
+type OIDCVerifier interface {
+	VerifyAccessToken(context.Context, string) (*oidc.Claims, error)
+}
+
+func AuthMiddleware(sessionSecret string, identity IdentityResolver, verifier OIDCVerifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		tokenString := auth.AccessTokenFromRequest(c)
-		if tokenString == "" {
+		if sessionID := auth.OpaqueSessionIDFromRequest(c); sessionID != "" {
+			session, err := auth.GetOpaqueSession(sessionID, sessionSecret)
+			if err != nil {
+				c.Error(appErrors.NewAppError("Session store unavailable", http.StatusServiceUnavailable, err))
+				c.Abort()
+				return
+			}
+			if session == nil {
+				c.Error(appErrors.NewAppError("Session expired", http.StatusUnauthorized, nil))
+				c.Abort()
+				return
+			}
+			if session.MFASetupRequired && !mfaSetupPath(c.Request.URL.Path) {
+				c.Error(appErrors.NewAppError("Two-factor setup is required", http.StatusForbidden, nil))
+				c.Abort()
+				return
+			}
+			c.Set("user_id", session.UserID)
+			c.Set("role", session.Role)
+			c.Set("keycloak_sub", session.KeycloakSub)
+			c.Set("session_id", sessionID)
+			c.Set("auth_method", "session")
+			c.Next()
+			return
+		}
+
+		header := c.GetHeader("Authorization")
+		if header == "" || !strings.HasPrefix(header, "Bearer ") {
 			c.Error(appErrors.NewAppError("Authentication required", http.StatusUnauthorized, nil))
 			c.Abort()
 			return
 		}
+		tokenString := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		if tokenString == "" || verifier == nil {
+			c.Error(appErrors.NewAppError("Invalid token", http.StatusUnauthorized, nil))
+			c.Abort()
+			return
+		}
 
-		claims, err := auth.ValidateJWT(tokenString)
+		claims, err := verifier.VerifyAccessToken(c.Request.Context(), tokenString)
 		if err != nil {
 			c.Error(appErrors.NewAppError("Invalid token", http.StatusUnauthorized, err))
 			c.Abort()
 			return
 		}
-
-		// Check if token is in Redis (Whitelist) using JTI
-		if claims.ID == "" {
-			c.Error(appErrors.NewAppError("Invalid token claims", http.StatusUnauthorized, nil))
+		if identity == nil {
+			c.Error(appErrors.NewAppError("Identity resolver unavailable", http.StatusServiceUnavailable, nil))
 			c.Abort()
 			return
 		}
-
-		userID, err := repository.GetCache("access_token:" + claims.ID)
+		user, err := identity.Resolve(c.Request.Context(), services.IdentityClaims{
+			Subject:           claims.Subject,
+			PreferredUsername: claims.PreferredUsername,
+			Email:             claims.Email,
+			GivenName:         claims.GivenName,
+			FamilyName:        claims.FamilyName,
+			RealmRoles:        claims.RealmRoles,
+		})
 		if err != nil {
-			c.Error(appErrors.NewAppError("Failed to check access token", http.StatusInternalServerError, err))
+			c.Error(appErrors.NewAppError("Invalid identity", http.StatusUnauthorized, err))
 			c.Abort()
 			return
 		}
-		if userID == "" {
-			c.Error(appErrors.NewAppError("Invalid or expired access token", http.StatusUnauthorized, nil))
+		if !user.IsActive {
+			c.Error(appErrors.NewAppError("Account is not active", http.StatusForbidden, nil))
 			c.Abort()
 			return
 		}
-
-		c.Set("user_id", claims.UserID)
-		c.Set("role", claims.Role)
+		c.Set("user_id", user.ID)
+		c.Set("role", user.Role.Name)
+		c.Set("keycloak_sub", claims.Subject)
+		c.Set("auth_method", "keycloak_bearer")
 		c.Next()
 	}
 }
 
-// AuthorizeMiddleware checks if the user has one of the required roles.
+func mfaSetupPath(path string) bool {
+	switch path {
+	case "/api/v1/auth/mfa/status",
+		"/api/v1/auth/mfa/setup",
+		"/api/v1/auth/mfa/enable",
+		"/api/v1/auth/refresh",
+		"/api/v1/auth/logout",
+		"/api/v1/users/me",
+		"/api/v1/settings/configurations":
+		return true
+	default:
+		return false
+	}
+}
+
 func AuthorizeMiddleware(requiredRoles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
@@ -82,17 +143,14 @@ func AuthorizeMiddleware(requiredRoles ...string) gin.HandlerFunc {
 	}
 }
 
-// AdminOnly checks if the user has the "Admin" role.
 func AdminOnly() gin.HandlerFunc {
 	return AuthorizeMiddleware("Admin")
 }
 
-// ManagerOnly checks if the user has the "Manager" role.
 func ManagerOnly() gin.HandlerFunc {
 	return AuthorizeMiddleware("Manager")
 }
 
-// StaffOnly checks if the user has the "Staff" role.
 func StaffOnly() gin.HandlerFunc {
 	return AuthorizeMiddleware("Staff")
 }

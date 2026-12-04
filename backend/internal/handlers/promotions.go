@@ -6,6 +6,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,17 @@ type PromotionHandler struct {
 
 func NewPromotionHandler(db *gorm.DB) *PromotionHandler {
 	return &PromotionHandler{DB: db}
+}
+
+// promotionID parses the :id path parameter. GORM treats a string primary-key
+// argument as a raw SQL condition, so the ID must be an integer before use.
+func promotionID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.Error(appErrors.NewAppError("Invalid promotion ID", http.StatusBadRequest, err))
+		return 0, false
+	}
+	return uint(id), true
 }
 
 // CreatePromotion godoc
@@ -65,10 +77,12 @@ func (h *PromotionHandler) CreatePromotion(c *gin.Context) {
 
 // ListPromotions godoc
 // @Summary List promotions
-// @Description Get a list of all promotions
+// @Description Get promotions. Archived promotions are excluded unless archived=true, which returns only archived ones.
 // @Tags promotions
 // @Accept json
 // @Produce json
+// @Param active query bool false "Only promotions running right now"
+// @Param archived query bool false "Return archived promotions instead of the working list"
 // @Security BearerAuth
 // @Success 200 {array} domain.Promotion
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
@@ -77,6 +91,12 @@ func (h *PromotionHandler) ListPromotions(c *gin.Context) {
 	var promotions []domain.Promotion
 
 	query := h.DB.Preload("Product").Preload("Category").Preload("SubCategory").Order("priority desc, created_at desc")
+
+	if c.Query("archived") == "true" {
+		query = query.Where("archived_at IS NOT NULL").Order("archived_at desc")
+	} else {
+		query = query.Where("archived_at IS NULL")
+	}
 
 	if active := c.Query("active"); active == "true" {
 		now := time.Now()
@@ -106,7 +126,10 @@ func (h *PromotionHandler) ListPromotions(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /promotions/{id} [put]
 func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
 	var req requests.PromotionUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
@@ -114,7 +137,7 @@ func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
 	}
 
 	var promotion domain.Promotion
-	if err := h.DB.First(&promotion, id).Error; err != nil {
+	if err := h.DB.First(&promotion, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.Error(appErrors.NewAppError("Promotion not found", http.StatusNotFound, err))
 			return
@@ -147,9 +170,82 @@ func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
 	if req.IsActive != nil {
 		updates["IsActive"] = *req.IsActive
 	}
+	if req.ProductID != nil || req.CategoryID != nil || req.SubCategoryID != nil {
+		updates["product_id"] = req.ProductID
+		updates["category_id"] = req.CategoryID
+		updates["sub_category_id"] = req.SubCategoryID
+	}
 
 	if err := h.DB.Model(&promotion).Updates(updates).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to update promotion", http.StatusInternalServerError, err))
+		return
+	}
+
+	repository.DeleteCache("promotions:*")
+
+	c.JSON(http.StatusOK, promotion)
+}
+
+// ArchivePromotion godoc
+// @Summary Archive a promotion
+// @Description Retire a promotion from the working list and stop it applying at checkout. It is kept for history and can be restored.
+// @Tags promotions
+// @Produce json
+// @Param id path int true "Promotion ID"
+// @Security BearerAuth
+// @Success 200 {object} domain.Promotion
+// @Failure 404 {object} map[string]interface{} "Not Found"
+// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Router /promotions/{id}/archive [post]
+func (h *PromotionHandler) ArchivePromotion(c *gin.Context) {
+	h.setArchived(c, true)
+}
+
+// RestorePromotion godoc
+// @Summary Restore an archived promotion
+// @Description Return an archived promotion to the working list. It comes back paused so it does not start applying unexpectedly.
+// @Tags promotions
+// @Produce json
+// @Param id path int true "Promotion ID"
+// @Security BearerAuth
+// @Success 200 {object} domain.Promotion
+// @Failure 404 {object} map[string]interface{} "Not Found"
+// @Failure 500 {object} map[string]interface{} "Internal Server Error"
+// @Router /promotions/{id}/restore [post]
+func (h *PromotionHandler) RestorePromotion(c *gin.Context) {
+	h.setArchived(c, false)
+}
+
+func (h *PromotionHandler) setArchived(c *gin.Context, archive bool) {
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
+	var promotion domain.Promotion
+	if err := h.DB.First(&promotion, "id = ?", id).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			c.Error(appErrors.NewAppError("Promotion not found", http.StatusNotFound, err))
+			return
+		}
+		c.Error(appErrors.NewAppError("Failed to fetch promotion", http.StatusInternalServerError, err))
+		return
+	}
+
+	// Both directions leave the promotion paused: archiving takes it out of
+	// checkout, and restoring must not silently start discounting again.
+	updates := map[string]interface{}{"is_active": false}
+	if archive {
+		now := time.Now()
+		updates["archived_at"] = now
+	} else {
+		updates["archived_at"] = nil
+	}
+	if err := h.DB.Model(&promotion).Updates(updates).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to update promotion", http.StatusInternalServerError, err))
+		return
+	}
+	if err := h.DB.Preload("Product").Preload("Category").Preload("SubCategory").First(&promotion, promotion.ID).Error; err != nil {
+		c.Error(appErrors.NewAppError("Failed to reload promotion", http.StatusInternalServerError, err))
 		return
 	}
 
@@ -170,8 +266,11 @@ func (h *PromotionHandler) UpdatePromotion(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /promotions/{id} [delete]
 func (h *PromotionHandler) DeletePromotion(c *gin.Context) {
-	id := c.Param("id")
-	if err := h.DB.Delete(&domain.Promotion{}, id).Error; err != nil {
+	id, ok := promotionID(c)
+	if !ok {
+		return
+	}
+	if err := h.DB.Delete(&domain.Promotion{}, "id = ?", id).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to delete promotion", http.StatusInternalServerError, err))
 		return
 	}

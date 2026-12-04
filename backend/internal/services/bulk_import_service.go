@@ -184,13 +184,19 @@ func (s *BulkImportService) validateAndParseProduct(row []string, cache *entityC
 		return nil, errors
 	}
 
+	var subCatPtr *uint
+	if subCategoryID > 0 {
+		sid := subCategoryID
+		subCatPtr = &sid
+	}
+
 	// Return a temporary product object. IDs will be filled in after creation.
 	return &domain.Product{
 		SKU:           sku,
 		Name:          name,
 		Description:   description,
-		CategoryID:    categoryID,    // Will be 0 for new categories
-		SubCategoryID: subCategoryID, // Will be 0 for new sub-categories
+		CategoryID:    categoryID, // Will be 0 for new categories
+		SubCategoryID: subCatPtr,  // Nil when omitted or new sub-category
 		SupplierID:    supplierID,    // Will be 0 for new suppliers
 		LocationID:    locationID,    // Will be 0 for new locations
 		Brand:         brand,

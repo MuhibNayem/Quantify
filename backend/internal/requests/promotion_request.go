@@ -24,4 +24,9 @@ type PromotionUpdateRequest struct {
 	EndDate       time.Time `json:"endDate" binding:"omitempty,gtfield=StartDate"`
 	IsActive      *bool     `json:"isActive"`
 	Priority      int       `json:"priority"`
+	// Targeting: when any of these is sent, the promotion is retargeted to
+	// exactly what was sent (the others are cleared).
+	ProductID     *uint `json:"productId"`
+	CategoryID    *uint `json:"categoryId"`
+	SubCategoryID *uint `json:"subCategoryId"`
 }

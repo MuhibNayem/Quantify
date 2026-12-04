@@ -2,13 +2,17 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/message_broker"
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"inventory/backend/internal/services"
 	"net/http"
+	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,6 +21,13 @@ import (
 
 	appErrors "inventory/backend/internal/errors"
 )
+
+func nonNilSlice[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
 
 type ReportHandler struct {
 	reportingService *services.ReportingService
@@ -76,10 +87,40 @@ func (h *ReportHandler) GetSalesTrendsReport(c *gin.Context) {
 // @Failure 500 {object} map[string]interface{} "Internal Server Error"
 // @Router /reports/sales-trends/export [post]
 func (h *ReportHandler) ExportSalesTrendsReport(c *gin.Context) {
-	var req requests.SalesTrendsReportRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	type exportSalesTrendsBody struct {
+		StartDate  *time.Time `json:"startDate"`
+		EndDate    *time.Time `json:"endDate"`
+		CategoryID *uint      `json:"categoryId"`
+		LocationID *uint      `json:"locationId"`
+		ProductID  *uint      `json:"productId"`
+		GroupBy    string     `json:"groupBy"`
+	}
+
+	var body exportSalesTrendsBody
+	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
 		c.Error(appErrors.NewAppError("Invalid request payload", http.StatusBadRequest, err))
 		return
+	}
+
+	var req requests.SalesTrendsReportRequest
+	if body.StartDate != nil && body.EndDate != nil {
+		req.StartDate = *body.StartDate
+		req.EndDate = *body.EndDate
+	} else {
+		start, end, err := parseDateRange(c)
+		if err != nil {
+			c.Error(err)
+			return
+		}
+		req.StartDate = start
+		req.EndDate = end
+	}
+	req.CategoryID = body.CategoryID
+	req.LocationID = body.LocationID
+	req.ProductID = body.ProductID
+	req.GroupBy = body.GroupBy
+	if req.GroupBy == "" {
+		req.GroupBy = c.DefaultQuery("groupBy", "daily")
 	}
 
 	if err := validateDateRange(req.StartDate, req.EndDate); err != nil {
@@ -175,7 +216,42 @@ func (h *ReportHandler) DownloadReportFile(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusFound, job.Result)
+	if strings.HasPrefix(job.Result, "http://") || strings.HasPrefix(job.Result, "https://") {
+		c.Redirect(http.StatusFound, job.Result)
+		return
+	}
+
+	objectName := strings.TrimSpace(job.Result)
+	if objectName == "" {
+		ext := "csv"
+		if strings.HasSuffix(job.Type, "_pdf") {
+			ext = "pdf"
+		} else if strings.HasSuffix(job.Type, "_excel") {
+			ext = "xlsx"
+		}
+		objectName = "report-" + strconv.FormatUint(uint64(job.ID), 10) + "." + ext
+	}
+
+	obj, err := h.reportingService.DownloadReportObject(objectName)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Failed to retrieve report file", http.StatusInternalServerError, err))
+		return
+	}
+	defer obj.Close()
+
+	filename := path.Base(objectName)
+	contentType := "application/octet-stream"
+	switch strings.ToLower(path.Ext(filename)) {
+	case ".csv":
+		contentType = "text/csv; charset=utf-8"
+	case ".pdf":
+		contentType = "application/pdf"
+	case ".xlsx":
+		contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	}
+
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.DataFromReader(http.StatusOK, -1, contentType, obj, nil)
 }
 
 // CancelJob godoc
@@ -329,7 +405,7 @@ func (h *ReportHandler) GetDeadStockReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get dead stock report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetSupplierPerformanceReport godoc
@@ -354,7 +430,7 @@ func (h *ReportHandler) GetSupplierPerformanceReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get supplier performance report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetHourlySalesHeatmap godoc
@@ -379,7 +455,7 @@ func (h *ReportHandler) GetHourlySalesHeatmap(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get heatmap", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetSalesByEmployeeReport godoc
@@ -404,7 +480,7 @@ func (h *ReportHandler) GetSalesByEmployeeReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get employee sales report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetCategoryDrillDownReport godoc
@@ -429,7 +505,7 @@ func (h *ReportHandler) GetCategoryDrillDownReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get category report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetCOGSAndGMROIReport godoc
@@ -479,7 +555,7 @@ func (h *ReportHandler) GetVoidDiscountAuditReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get audit report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // ListAuditLogs godoc
@@ -501,8 +577,13 @@ func (h *ReportHandler) GetVoidDiscountAuditReport(c *gin.Context) {
 // @Router       /audit-logs [get]
 func (h *ReportHandler) ListAuditLogs(c *gin.Context) {
 	filter := repository.AuditLogFilter{
-		Action: c.Query("action"),
-		Entity: c.Query("entity"),
+		Action:    c.Query("action"),
+		Entity:    c.Query("entity"),
+		EntityID:  c.Query("entityId"),
+		Search:    c.Query("q"),
+		UserQuery: c.Query("user"),
+		SortBy:    c.Query("sortBy"),
+		SortDir:   c.Query("sortDir"),
 	}
 
 	if v := c.Query("userId"); v != "" {
@@ -593,7 +674,7 @@ func (h *ReportHandler) GetTaxLiabilityReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get tax report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetCashDrawerReconciliationReport godoc
@@ -618,7 +699,7 @@ func (h *ReportHandler) GetCashDrawerReconciliationReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get cash reconciliation report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetCustomerInsightsReport godoc
@@ -644,7 +725,7 @@ func (h *ReportHandler) GetCustomerInsightsReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get customer insights", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetShrinkageReport godoc
@@ -669,7 +750,7 @@ func (h *ReportHandler) GetShrinkageReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get shrinkage report", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetCustomerReturnAnalysisReport godoc
@@ -694,7 +775,7 @@ func (h *ReportHandler) GetCustomerReturnAnalysisReport(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get returns analysis", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }
 
 // GetBasketAnalysisReport godoc
@@ -734,7 +815,7 @@ func (h *ReportHandler) GetBasketAnalysisReport(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"items": items,
+		"items": nonNilSlice(items),
 		"total": total,
 		"page":  page,
 		"limit": limit,
@@ -803,5 +884,5 @@ func (h *ReportHandler) GetProductPerformanceAnalytics(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to get product analytics", http.StatusInternalServerError, err))
 		return
 	}
-	c.JSON(http.StatusOK, report)
+	c.JSON(http.StatusOK, nonNilSlice(report))
 }

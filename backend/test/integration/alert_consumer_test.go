@@ -20,7 +20,6 @@ func TestAlertConsumerSubscribedUsers(t *testing.T) {
 
 	user := domain.User{
 		Username: "manager1",
-		Password: "pass",
 		Email:    "manager1@test.com",
 		RoleID:   role.ID,
 		IsActive: true,

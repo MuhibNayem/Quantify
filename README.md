@@ -29,8 +29,12 @@ The backend is built with Go and utilizes the following technologies:
 - **Cache & Token Store:** Redis cluster
 - **Message Broker:** RabbitMQ for asynchronous task processing (bulk jobs, reports, alerts)
 - **Object Storage:** MinIO for import/export and report files
-- **Authentication:** httpOnly cookie sessions (JWT access + rotating refresh) with a Redis
-  token whitelist and double-submit CSRF; Bearer tokens remain supported for API clients
+- **Authentication:** Keycloak (bundled per installation, dedicated database)
+  owns verified registration, password recovery, and TOTP credentials. The
+  application owns the visible sign-in/account screens; email links open
+  Keycloak action pages. The backend verifies credentials server-side and issues
+  a 256-bit opaque HttpOnly session in Redis with double-submit CSRF. Keycloak
+  tokens never reach the browser.
 - **Rate limiting:** Redis-backed per-IP limits (global + stricter auth endpoints)
 - **Observability:** Prometheus metrics (`/metrics`) and optional OpenTelemetry tracing
 - **API:** A versioned RESTful API (`/api/v1`)
@@ -68,10 +72,12 @@ You will need Go (1.25+), Docker, and Docker Compose installed.
    cd backend
    cp .env.example .env
    ```
-   Edit `.env` and set every required secret to a strong, non-default value.
-   The backend **fails fast** on boot if `JWT_SECRET`, `REFRESH_TOKEN_SECRET`,
-   `MINIO_ACCESS_KEY_ID`, `MINIO_SECRET_ACCESS_KEY`, or
-   `SSLCOMMERZ_STORE_PASSWORD` are missing or set to known defaults. See
+   Edit `.env` and set every required secret to a strong, non-default value,
+   including `SESSION_SECRET`, `KEYCLOAK_DB_PASSWORD`,
+   `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_BACKEND_CLIENT_SECRET`, and
+   `KEYCLOAK_PROVISIONER_CLIENT_SECRET`. The backend **fails fast** on legacy
+   defaults for `SESSION_SECRET`, MinIO keys, and `SSLCOMMERZ_STORE_PASSWORD`.
+   Legacy local-auth secrets are no longer used. See
    [docs/security.md](./docs/security.md) for details.
 
 3. **Run the stack:**
@@ -79,13 +85,19 @@ You will need Go (1.25+), Docker, and Docker Compose installed.
    # From the repository root:
    docker-compose up --build
    ```
-   The backend will be available at `http://localhost:8080`.
+   The backend will be available at `http://localhost:8080`, the SPA at
+   `http://localhost:3000`, and Keycloak at `http://localhost:8081`. The
+   `keycloak-bootstrap` one-shot sets client secrets and service-account roles.
+   The product login page is the SPA's `/login`; Keycloak's hosted login pages
+   are not used.
 
 ### Dev quickstart (run the backend locally against Dockerized infra)
 
 ```bash
-# 1. Start infrastructure only (Postgres, Redis cluster, RabbitMQ, MinIO)
-docker-compose up -d db redis1 redis2 redis3 redis-init rabbitmq minio
+# 1. Start infrastructure (Postgres, Redis cluster, RabbitMQ, MinIO,
+#    Keycloak, its database, and MailHog)
+docker-compose up -d db redis1 redis2 redis3 redis-init rabbitmq minio \
+  keycloak-db keycloak keycloak-bootstrap mailhog
 
 # 2. Apply database migrations
 cd backend
@@ -96,6 +108,11 @@ go run ./cmd/migrator -cmd up -dsn "$DATABASE_URL"
 APP_ENV=dev SERVER_PORT=8080 \
   DB_HOST=localhost REDIS_CLUSTER_ADDRS=localhost:6379 \
   RABBITMQ_URL="amqp://user:password@localhost:5672/" \
+  KEYCLOAK_URL=http://localhost:8081 \
+  KEYCLOAK_BACKEND_CLIENT_SECRET="$KEYCLOAK_BACKEND_CLIENT_SECRET" \
+  KEYCLOAK_PROVISIONER_CLIENT_SECRET="$KEYCLOAK_PROVISIONER_CLIENT_SECRET" \
+  SESSION_SECRET="$SESSION_SECRET" \
+  SMTP_HOST=localhost SMTP_PORT=1025 SMTPSENDER=noreply@quantify.local \
   go run ./cmd/server
 ```
 
@@ -124,22 +141,21 @@ Postgres (see the `postgres` service in the CI workflow).
 
 ## Session & CSRF Protection
 
-Login sets two `HttpOnly` cookies — `access_token` (8 h) and `refresh_token`
-(rotating, scoped to `/api/v1/users`) — plus a readable `csrf_token` cookie.
-The SPA never stores or reads JWTs. `POST /users/login` returns only the user,
-permissions, and the non-secret CSRF token. Every state-changing request
-(`POST`, `PUT`, `PATCH`, `DELETE`) must echo the CSRF cookie in an
-`X-CSRF-Token` header; tokens rotate on refresh and are invalidated on logout
-and on role/permission changes. Bearer tokens remain supported for API clients.
+Login sets an `HttpOnly` opaque session cookie (`quantify_session` in
+development, `__Host-quantify_session` in secure deployments) plus a readable
+`csrf_token` cookie. The SPA never stores or reads JWTs. `POST /auth/login`
+returns only the user, permissions, the non-secret CSRF token, and an MFA
+challenge or setup flag when required. Every state-changing request (`POST`,
+`PUT`, `PATCH`, `DELETE`) must echo the CSRF cookie in an `X-CSRF-Token` header;
+tokens rotate on refresh and are invalidated on logout and on role/permission
+changes. Keycloak Bearer tokens remain supported for server/API clients.
 
 ## WebSocket Authentication
 
-Browser sessions authenticate from the `access_token` cookie sent during the
+Browser sessions authenticate from the opaque session cookie sent during the
 WebSocket handshake, then send `{"type":"auth"}` as the first message within
-5 seconds. API clients may instead include a token in that message
-(`{"type":"auth","token":"<JWT>"}`). The legacy `?token=` query parameter is
-ignored. See [docs/architecture.md](./docs/architecture.md) for the full request
-lifecycle.
+5 seconds. No JWT is accepted in the query string or first message. See
+[docs/architecture.md](./docs/architecture.md) for the full request lifecycle.
 
 ## Environment Variables
 
@@ -155,6 +171,10 @@ order: built-in defaults → optional TOML file → environment variables.
 | `DB_USER` | `user` | Postgres user. |
 | `DB_PASSWORD` | `password` | Postgres password. |
 | `DB_NAME` | `inventory_db` | Postgres database name. |
+| `DB_MAX_OPEN_CONNS` | `50` | Max concurrent Postgres connections per backend replica. |
+| `DB_MAX_IDLE_CONNS` | `10` | Idle Postgres connections retained per replica. |
+| `DB_CONN_MAX_LIFETIME` | `30m` | Maximum age of a pooled connection. |
+| `DB_CONN_MAX_IDLE_TIME` | `5m` | Maximum idle time before a connection is closed. |
 
 ### Server & CORS
 
@@ -192,9 +212,13 @@ order: built-in defaults → optional TOML file → environment variables.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `JWT_SECRET` | `my_secret_key` | Access-token signing secret. **Must be changed.** |
-| `REFRESH_TOKEN_SECRET` | `my_refresh_secret_key` | Refresh-token signing secret. **Must be changed.** |
-| `REFRESH_TOKEN_TTL` | `720h` | Refresh-token lifetime (Go duration). |
+| `SESSION_SECRET` | _(required)_ | AES-GCM key for Redis session payloads, CSRF state, and legacy MFA migration. **Must be changed.** |
+| `PII_ENCRYPTION_KEY` | _(falls back to `SESSION_SECRET`)_ | AES-256-GCM key for user/customer/supplier PII. Use a dedicated, backed-up key. |
+| `RETENTION_ENABLED` | `true` | Run the deactivated-user retention pass daily. |
+| `RETENTION_DAYS` | `30` | Days after deactivation before PII is anonymized and the Keycloak identity is removed. |
+| `MFA_ENFORCED_ROLES` | `Admin,Manager` | CSV of roles that must enroll a Keycloak authenticator before full access. |
+| `ROLE_SYNC_ENABLED` | `true` | Mirror local roles and permissions into Keycloak at startup and periodically. |
+| `ROLE_SYNC_INTERVAL` | `5m` | Reconciliation interval for Keycloak role/permission drift. |
 
 ### Email (SMTP)
 
@@ -247,4 +271,4 @@ order: built-in defaults → optional TOML file → environment variables.
 | :--- | :--- | :--- |
 | `DATABASE_URL` | `cmd/migrator` | Postgres DSN for migrations. |
 | `RUN_MIGRATIONS` | `bootstrap` | When `true`, populates the search index on startup. |
-| `AI_AGENT_PASSWORD` | `ai-service` | Password for the seeded AI agent user (printed once at first backend boot). Leave empty in `.env.example`. |
+| `AI_CLIENT_SECRET` | `ai-service` | Keycloak client secret for the `quantify-ai-service` service account. |

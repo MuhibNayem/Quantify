@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/stores';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { Badge } from '$lib/components/ui/badge';
 	import {
 		UserPlus,
-		Search,
 		Star,
 		Gift,
 		Edit,
@@ -16,23 +14,25 @@
 		Phone,
 		Crown,
 		Award,
-		Zap,
-		Filter,
-		ChevronRight,
-		ChevronLeft,
-		Edit2
+		Gem,
+		RefreshCw,
+		Edit2,
+		Loader2,
+		Sparkles,
+		ArrowUpRight,
+		Coins,
+		CalendarDays
 	} from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import WorkspaceHeader from '$lib/components/layout/WorkspaceHeader.svelte';
+	import { DataGrid, type DataGridColumn, type DataGridSort } from '$lib/components/ui/data-grid';
 	import { crmApi } from '$lib/api/resources';
 	import type { UserSummary } from '$lib/types';
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
+	import { formatCurrency } from '$lib/utils';
 	import { goto } from '$app/navigation';
-
-	let customers = $state<UserSummary[]>([]);
-	let filteredCustomers = $state<UserSummary[]>([]);
-	let selectedCustomer = $state<UserSummary | null>(null);
 
 	$effect(() => {
 		if (!auth.hasPermission('customers.read')) {
@@ -42,61 +42,186 @@
 			goto('/');
 		}
 	});
+
+	// Sections live in the sidebar sub-menu as /crm?view=…
+	type CrmView = 'customers' | 'loyalty';
+	const view = $derived.by<CrmView>(() =>
+		$page.url.searchParams.get('view') === 'loyalty' && auth.hasPermission('loyalty.read')
+			? 'loyalty'
+			: 'customers'
+	);
+
+	// ── Tiers ────────────────────────────────────────────────────────────
+	const TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum'] as const;
+	type Tier = (typeof TIERS)[number];
+	const tierIcon = { Bronze: Award, Silver: Star, Gold: Crown, Platinum: Gem } as const;
+	const tierBadge = {
+		Bronze: 'badge-neutral',
+		Silver: 'badge-info',
+		Gold: 'badge-warning',
+		Platinum: 'badge-lavender'
+	} as const;
+	const tierOf = (c: UserSummary | null): Tier => {
+		const tier = c?.loyalty?.Tier as Tier | undefined;
+		return tier && TIERS.includes(tier) ? tier : 'Bronze';
+	};
+	const thresholds = $derived<Record<Tier, number>>({
+		Bronze: 0,
+		Silver: Number($settings.loyalty_tier_silver) || 500,
+		Gold: Number($settings.loyalty_tier_gold) || 2500,
+		Platinum: Number($settings.loyalty_tier_platinum) || 10000
+	});
+	function nextTier(points: number) {
+		const idx = TIERS.findIndex((t) => points < thresholds[t]);
+		if (idx === -1) return null;
+		const next = TIERS[idx];
+		const floor = thresholds[TIERS[idx - 1]] ?? 0;
+		return {
+			tier: next,
+			needed: thresholds[next] - points,
+			progress: Math.min(1, Math.max(0, (points - floor) / (thresholds[next] - floor)))
+		};
+	}
+	// formatCurrency reads a non-reactive config; depending on $settings here
+	// re-renders amounts once the shop's currency has loaded.
+	const money = $derived.by(() => {
+		void $settings.currency_code;
+		return (n: number) => formatCurrency(n);
+	});
+	const earnRate = $derived(Number($settings.loyalty_points_earning_rate) || 0);
+	const redeemRate = $derived(Number($settings.loyalty_points_redemption_rate) || 0.01);
+
+	const customerName = (c: UserSummary) =>
+		`${c.FirstName || ''} ${c.LastName || ''}`.trim() || c.Username;
+	const initials = (c: UserSummary) =>
+		customerName(c)
+			.split(/\s+/)
+			.map((p) => p[0])
+			.slice(0, 2)
+			.join('')
+			.toUpperCase();
+	const fmtDate = (v?: string) =>
+		v ? new Date(v).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+	// ── Customers ────────────────────────────────────────────────────────
+	let customers = $state<UserSummary[]>([]);
+	let selectedCustomer = $state<UserSummary | null>(null);
 	let searchTerm = $state('');
 	let loading = $state(true);
+	let columnFilters = $state<Record<string, string>>({});
+	let sortState = $state<DataGridSort>({ key: 'createdAt', direction: 'descending' });
+	let pagination = $state({ currentPage: 1, totalPages: 1, totalItems: 0, itemsPerPage: 10 });
+
+	const columns: DataGridColumn<UserSummary>[] = [
+		{ key: 'name', label: 'Customer', type: 'text', hideable: false, accessor: customerName },
+		{ key: 'phone', label: 'Contact', type: 'text', accessor: (c) => c.PhoneNumber || '—' },
+		{
+			key: 'tier',
+			label: 'Loyalty Tier',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: TIERS.map((t) => ({ label: t, value: t })),
+			accessor: (c) => tierOf(c)
+		},
+		{
+			key: 'points',
+			label: 'Points',
+			type: 'number',
+			filterable: false,
+			accessor: (c) => c.loyalty?.Points || 0
+		},
+		{ key: 'actions', label: '', align: 'right', sortable: false, filterable: false, hideable: false }
+	];
+
+	const fetchCustomers = async () => {
+		loading = true;
+		try {
+			const params: Record<string, unknown> = {
+				page: pagination.currentPage,
+				limit: pagination.itemsPerPage
+			};
+			if (searchTerm.trim()) params.q = searchTerm.trim();
+			if (columnFilters.name?.trim()) params.name = columnFilters.name.trim();
+			if (columnFilters.phone?.trim()) params.phone = columnFilters.phone.trim();
+			if (columnFilters.tier) params.tier = columnFilters.tier;
+			if (sortState) {
+				params.sortBy = sortState.key;
+				params.sortDir = sortState.direction === 'ascending' ? 'asc' : 'desc';
+			}
+			const response = await crmApi.listCustomers(params);
+			customers = response.users || [];
+			pagination.totalItems = response.totalItems ?? customers.length;
+			pagination.totalPages = response.totalPages ?? 1;
+			if (selectedCustomer) {
+				selectedCustomer = customers.find((c) => c.ID === selectedCustomer?.ID) ?? selectedCustomer;
+			}
+		} catch (error) {
+			console.error('Failed to fetch customers', error);
+			toast.error('Failed to load customers');
+		} finally {
+			loading = false;
+		}
+	};
+
+	// ── Tier statistics (KPI strip + loyalty view) ──────────────────────
+	let tierCounts = $state<Record<Tier, number> | null>(null);
+	let topMembers = $state<UserSummary[]>([]);
+	let statsLoading = $state(false);
+	const totalCustomers = $derived(tierCounts ? TIERS.reduce((s, t) => s + tierCounts![t], 0) : 0);
+
+	async function loadStats() {
+		statsLoading = true;
+		try {
+			const counts = await Promise.all(
+				TIERS.map((tier) =>
+					crmApi.listCustomers({ tier, page: 1, limit: 1 }).then((r) => r.totalItems ?? 0)
+				)
+			);
+			tierCounts = Object.fromEntries(TIERS.map((t, i) => [t, counts[i]])) as Record<Tier, number>;
+			const top = await crmApi.listCustomers({ page: 1, limit: 5, sortBy: 'points', sortDir: 'desc' });
+			topMembers = top.users || [];
+		} catch (error) {
+			console.error('Failed to load loyalty stats', error);
+		} finally {
+			statsLoading = false;
+		}
+	}
+
+	const refreshAll = () => {
+		void fetchCustomers();
+		void loadStats();
+	};
+
+	// ── Customer form ────────────────────────────────────────────────────
 	let isModalOpen = $state(false);
 	let editingCustomer = $state<UserSummary | null>(null);
-	let pointsToAdd = $state(0);
-	let pointsToRedeem = $state(0);
-	let showFilters = $state(false);
-	let selectedTier = $state('all');
-
-	let pagination = $state({
-		currentPage: 1,
-		totalPages: 1,
-		totalItems: 0,
-		itemsPerPage: 10
-	});
-
-	let customerForm = $state({
-		name: '',
-		email: '',
-		phone: ''
-	});
+	let savingCustomer = $state(false);
+	let customerForm = $state({ name: '', email: '', phone: '' });
 
 	const openModal = (customer: UserSummary | null = null) => {
-		console.log('Opening modal for:', customer);
-		if (customer) {
-			editingCustomer = customer;
-			customerForm.name = ((customer.FirstName || '') + ' ' + (customer.LastName || '')).trim();
-			customerForm.email = customer.Email || '';
-			customerForm.phone = customer.PhoneNumber || '';
-		} else {
-			editingCustomer = null;
-			customerForm.name = '';
-			customerForm.email = '';
-			customerForm.phone = '';
-		}
+		editingCustomer = customer;
+		customerForm.name = customer ? customerName(customer) : '';
+		customerForm.email = customer?.Email || '';
+		customerForm.phone = customer?.PhoneNumber || '';
 		isModalOpen = true;
 	};
 
-	const saveCustomer = async () => {
+	const saveCustomer = async (e?: SubmitEvent) => {
+		e?.preventDefault();
+		if (!customerForm.name.trim()) {
+			toast.warning('Customer name is required');
+			return;
+		}
 		const nameParts = customerForm.name.trim().split(' ');
-		const firstName = nameParts[0] || '';
-		const lastName = nameParts.slice(1).join(' ') || '';
-
 		const payload = {
-			username: customerForm.email, // Use email as username for now
+			username: customerForm.email || customerForm.phone,
 			email: customerForm.email,
-			firstName: firstName,
-			lastName: lastName,
+			firstName: nameParts[0] || '',
+			lastName: nameParts.slice(1).join(' ') || '',
 			phoneNumber: customerForm.phone,
-			// For new customers, password is required by backend but not in this simple form
-			// We can generate a random one or ask for it. For now, use a default implementation tweak or add password field
-			// Actually backend CreateCustomer requires password. I'll use a default temp one.
-			password: 'TempPassword123!'
+			role: 'Customer'
 		};
-
+		savingCustomer = true;
 		try {
 			if (editingCustomer) {
 				await crmApi.updateCustomer(editingCustomer.ID, payload);
@@ -106,565 +231,588 @@
 				toast.success('Customer created');
 			}
 			isModalOpen = false;
-			fetchCustomers();
+			refreshAll();
 		} catch (error) {
 			console.error('Failed to save customer', error);
 			toast.error('Failed to save customer');
+		} finally {
+			savingCustomer = false;
 		}
 	};
 
 	const deleteCustomer = async (customer: UserSummary) => {
-		if (window.confirm(`Are you sure you want to delete ${customer.FirstName}?`)) {
-			try {
-				await crmApi.deleteCustomer(customer.ID);
-				toast.success('Customer deleted');
-				if (selectedCustomer?.ID === customer.ID) {
-					selectedCustomer = null;
-				}
-				fetchCustomers();
-			} catch (error) {
-				console.error('Failed to delete customer', error);
-				toast.error('Failed to delete customer');
-			}
-		}
-	};
-
-	const addPoints = async () => {
-		if (selectedCustomer && pointsToAdd > 0) {
-			try {
-				const updatedAccount = await crmApi.addPoints(selectedCustomer.ID, pointsToAdd);
-				if (selectedCustomer.loyalty) {
-					selectedCustomer.loyalty = updatedAccount;
-				}
-				toast.success(`${pointsToAdd} points added`);
-				pointsToAdd = 0;
-				// Update list to reflect changes
-				fetchCustomers();
-			} catch (error) {
-				console.error('Failed to add points', error);
-				toast.error('Failed to add points');
-			}
-		}
-	};
-
-	const redeemPoints = async () => {
-		if (selectedCustomer && pointsToRedeem > 0) {
-			try {
-				const updatedAccount = await crmApi.redeemPoints(selectedCustomer.ID, pointsToRedeem);
-				if (selectedCustomer.loyalty) {
-					selectedCustomer.loyalty = updatedAccount;
-				}
-				toast.success(`${pointsToRedeem} points redeemed`);
-				pointsToRedeem = 0;
-				fetchCustomers();
-			} catch (error: any) {
-				console.error('Failed to redeem points', error);
-				toast.error(error.response?.data?.message || 'Failed to redeem points');
-			}
-		}
-	};
-
-	const fetchCustomers = async () => {
-		loading = true;
+		if (!window.confirm(`Delete ${customerName(customer)}? This cannot be undone.`)) return;
 		try {
-			const response = await crmApi.listCustomers({
-				page: pagination.currentPage,
-				limit: pagination.itemsPerPage,
-				q: searchTerm
-			});
-			customers = response.users || [];
-			filteredCustomers = customers; // Server handles filtering mostly, but for Tier we might need client side or unsupported
-			pagination.totalItems = response.totalItems;
-			pagination.totalPages = response.totalPages;
+			await crmApi.deleteCustomer(customer.ID);
+			toast.success('Customer deleted');
+			if (selectedCustomer?.ID === customer.ID) selectedCustomer = null;
+			refreshAll();
 		} catch (error) {
-			console.error('Failed to fetch customers', error);
-			toast.error('Failed to load customers');
+			console.error('Failed to delete customer', error);
+			toast.error('Failed to delete customer');
+		}
+	};
+
+	// ── Points ───────────────────────────────────────────────────────────
+	let pointsToAdd = $state<number | null>(null);
+	let pointsToRedeem = $state<number | null>(null);
+	let pointsBusy = $state(false);
+
+	async function changePoints(kind: 'add' | 'redeem') {
+		const amount = Number(kind === 'add' ? pointsToAdd : pointsToRedeem) || 0;
+		if (!selectedCustomer || amount <= 0) return;
+		pointsBusy = true;
+		try {
+			const account =
+				kind === 'add'
+					? await crmApi.addPoints(selectedCustomer.ID, amount)
+					: await crmApi.redeemPoints(selectedCustomer.ID, amount);
+			selectedCustomer = { ...selectedCustomer, loyalty: account };
+			toast.success(kind === 'add' ? `${amount} points added` : `${amount} points redeemed`);
+			if (kind === 'add') pointsToAdd = null;
+			else pointsToRedeem = null;
+			refreshAll();
+		} catch (error: any) {
+			toast.error(
+				error?.response?.data?.message ||
+					error?.response?.data?.error ||
+					(kind === 'add' ? 'Failed to add points' : 'Failed to redeem points')
+			);
 		} finally {
-			loading = false;
+			pointsBusy = false;
 		}
-	};
+	}
+	const redeemTooMany = $derived(
+		!!selectedCustomer && (Number(pointsToRedeem) || 0) > (selectedCustomer.loyalty?.Points || 0)
+	);
 
-	const handleSearch = () => {
-		pagination.currentPage = 1;
-		fetchCustomers();
-	};
-
-	const handlePageChange = (page: number) => {
-		pagination.currentPage = page;
-		fetchCustomers();
-	};
-
-	const getTierColor = (tier: string) => {
-		switch (tier) {
-			case 'Bronze':
-				return 'badge-neutral';
-			case 'Silver':
-				return 'badge-info';
-			case 'Gold':
-				return 'badge-success';
-			default:
-				return 'badge-neutral';
-		}
-	};
-
-	const getTierIcon = (tier: string) => {
-		switch (tier) {
-			case 'Bronze':
-				return Award;
-			case 'Silver':
-				return Star;
-			case 'Gold':
-				return Crown;
-			default:
-				return Star;
-		}
-	};
-
-	onMount(() => {
-		fetchCustomers();
-	});
+	onMount(refreshAll);
 </script>
 
-<div class="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-	<!-- ===== PAGE HEADER ===== -->
-	<header class="page-header" data-animate="fade-up">
-		<div>
-			<p class="flex items-center gap-2 overline">
-				<span class="inline-flex rounded-md bg-primary/10 p-1.5 text-primary">
-					<Users class="h-3.5 w-3.5" />
-				</span>
-				Customer Loyalty
-			</p>
-			<h1 class="page-title mt-1">Customer Management</h1>
-			<p class="page-sub">Manage customer relationships and loyalty programs</p>
+{#snippet tierBadgeEl(tier: Tier)}
+	{@const Icon = tierIcon[tier]}
+	<span class={tierBadge[tier]}><Icon class="h-3 w-3" />{tier}</span>
+{/snippet}
+
+{#snippet kpi(label: string, value: string, sub: string, icon: any, tone = '')}
+	{@const Icon = icon}
+	<div class="kpi">
+		<span class="kpi-icon {tone}"><Icon class="h-4 w-4" /></span>
+		<div class="min-w-0">
+			<p class="overline">{label}</p>
+			<p class="kpi-num mt-1 text-2xl text-foreground">{value}</p>
+			<p class="mt-0.5 truncate text-xs text-muted-foreground">{sub}</p>
 		</div>
+	</div>
+{/snippet}
 
-		<!-- Action buttons -->
-		<div class="flex flex-col gap-2 sm:flex-row">
-			<Button variant="outline" onclick={fetchCustomers}>
-				<Zap class="h-4 w-4" /> Refresh
+<div class="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+	<WorkspaceHeader
+		workspace="CRM & Loyalty"
+		workspaceHref="/crm"
+		section={view === 'loyalty' ? 'Loyalty Program' : 'Customers'}
+		description={view === 'loyalty'
+			? 'How your tiers are set up, how points are earned and spent, and who your most loyal customers are.'
+			: 'Every customer profile, contact and loyalty balance in one place.'}
+		icon={view === 'loyalty' ? Crown : Users}
+	>
+		{#snippet actions()}
+			<Button variant="outline" class="h-10 gap-1.5" onclick={refreshAll} disabled={loading || statsLoading}>
+				<RefreshCw class="h-4 w-4 {loading || statsLoading ? 'animate-spin' : ''}" /> Refresh
 			</Button>
-			<Button onclick={() => openModal()} class="btn-soothe">
-				<UserPlus class="h-4 w-4" /> Add Customer
-			</Button>
-		</div>
-	</header>
-
-	<!-- ===== SEARCH AND FILTERS ===== -->
-	<section class="panel mt-6 p-4" data-animate="fade-up" style="animation-delay: 80ms;">
-		<div class="flex flex-col items-start justify-between gap-3 lg:flex-row lg:items-center">
-			<div class="relative w-full flex-1">
-				<Search class="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-				<Input
-					bind:value={searchTerm}
-					oninput={handleSearch}
-					placeholder="Search customers by name or email..."
-					class="h-11 w-full rounded-md pl-9 text-sm"
-				/>
-			</div>
-
-			<div class="flex items-center gap-2">
-				<Button variant="outline" onclick={() => (showFilters = !showFilters)}>
-					<Filter class="h-4 w-4" /> Filters
-					{#if selectedTier !== 'all'}
-						<Badge class="badge-info ml-1">1</Badge>
-					{/if}
+			{#if view === 'customers'}
+				<Button onclick={() => openModal()} class="btn-soothe h-10 gap-1.5">
+					<UserPlus class="h-4 w-4" /> Add customer
 				</Button>
-			</div>
-		</div>
+			{/if}
+		{/snippet}
+	</WorkspaceHeader>
 
-		{#if showFilters}
-			<div class="mt-3 border-t border-border/70 pt-3">
-				<div class="flex flex-wrap items-center gap-3">
-					<span class="text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-						>Tier</span
-					>
-					<div
-						class="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/50 p-1"
-					>
-						{#each ['all', 'Bronze', 'Silver', 'Gold'] as tier}
-							<Button
-								variant="ghost"
-								size="sm"
-								class="rounded-md px-3 text-sm font-medium {selectedTier === tier
-									? 'bg-card text-foreground shadow-xs ring-1 ring-border'
-									: 'text-muted-foreground hover:text-foreground'}"
-								onclick={() => {
-									selectedTier = tier;
-									handleSearch();
-								}}
-							>
-								{tier === 'all' ? 'All Tiers' : tier}
-							</Button>
-						{/each}
-					</div>
-				</div>
-			</div>
-		{/if}
+	<!-- KPI strip -->
+	<section class="panel grid grid-cols-2 divide-border/60 overflow-hidden lg:grid-cols-4 lg:divide-x" aria-label="Customer summary">
+		{@render kpi('Customers', tierCounts ? totalCustomers.toLocaleString() : '—', 'All active profiles', Users)}
+		{@render kpi('Gold & Platinum', tierCounts ? (tierCounts.Gold + tierCounts.Platinum).toLocaleString() : '—', 'Your most valuable members', Crown, 'tone-warning')}
+		{@render kpi('Earning rate', `${earnRate} pt`, `per ${$settings.currency_symbol || '৳'}1 spent`, Sparkles, 'tone-success')}
+		{@render kpi('Point value', money(redeemRate * 1000), 'per 1,000 points redeemed', Coins, 'tone-info')}
 	</section>
 
-	<!-- ===== MAIN CONTENT ===== -->
-	<div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-		<!-- Customer Table -->
-		<div class="lg:col-span-2" data-animate="fade-up" style="animation-delay: 140ms;">
-			<section class="panel overflow-hidden">
-				<div class="overflow-x-auto">
-					<table class="ledger-table">
-						<thead>
-							<tr>
-								<th class="w-[250px]">Customer</th>
-								<th>Contact</th>
-								<th>Loyalty Tier</th>
-								<th class="text-right">Points</th>
-								<th class="text-right">Actions</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#if loading}
-								{#each Array(pagination.itemsPerPage) as _}
-									<tr>
-										<td colspan="5">
-											<Skeleton class="h-5 w-full bg-muted" />
-										</td>
-									</tr>
-								{/each}
-							{:else if customers.length === 0}
-								<tr>
-									<td colspan="5" class="py-14 text-center">
-										<div class="flex flex-col items-center gap-2">
-											<span
-												class="flex h-12 w-12 items-center justify-center rounded-lg bg-muted text-muted-foreground ring-1 ring-border"
-											>
-												<Users class="h-5 w-5" />
-											</span>
-											<p class="text-sm font-medium text-foreground">No customers found</p>
-											<p class="text-xs text-muted-foreground">Try adjusting your search</p>
-										</div>
-									</td>
-								</tr>
-							{:else}
-								{#each customers as customer (customer.ID)}
-									{@const TierIcon = getTierIcon(customer.loyalty?.Tier || 'Bronze')}
-									<tr
-										class="cursor-pointer transition-colors {selectedCustomer?.ID === customer.ID
-											? 'bg-muted/60 shadow-[inset_2px_0_0_0_hsl(var(--primary))]'
-											: ''}"
-										onclick={() => (selectedCustomer = customer)}
-									>
-										<td>
-											<div class="font-medium text-foreground">
-												{(customer.FirstName + ' ' + (customer.LastName || '')).trim()}
-											</div>
-											<div class="text-xs text-muted-foreground">{customer.Email}</div>
-										</td>
-										<td class="num-mono text-sm text-muted-foreground">
-											{customer.PhoneNumber}
-										</td>
-										<td>
-											<span class={getTierColor(customer.loyalty?.Tier || 'Bronze')}>
-												<TierIcon class="h-3 w-3" />
-												{customer.loyalty?.Tier || 'Bronze'}
-											</span>
-										</td>
-										<td class="col-num font-semibold text-foreground">
-											{customer.loyalty?.Points || 0}
-										</td>
-										<td>
-											<div class="flex justify-end gap-1" onclick={(e) => e.stopPropagation()}>
-												<Button
-													size="sm"
-													variant="ghost"
-													class="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
-													aria-label="Edit customer"
-													onclick={() => openModal(customer)}
-												>
-													<Edit class="h-4 w-4" />
-												</Button>
-												<Button
-													size="sm"
-													variant="ghost"
-													onclick={() => deleteCustomer(customer)}
-													class="h-8 w-8 p-0 text-danger hover:bg-danger/10 hover:text-danger"
-													aria-label="Delete customer"
-												>
-													<Trash2 class="h-4 w-4" />
-												</Button>
-											</div>
-										</td>
-									</tr>
-								{/each}
-							{/if}
-						</tbody>
-					</table>
-				</div>
-			</section>
+	{#if view === 'customers'}
+		<div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+			<div class="lg:col-span-2" data-animate="fade-up">
+				<DataGrid
+					caption="Customers"
+					rows={customers}
+					{columns}
+					getRowKey={(c) => c.ID}
+					{loading}
+					serverSide
+					bind:page={pagination.currentPage}
+					bind:pageSize={pagination.itemsPerPage}
+					totalItems={pagination.totalItems}
+					bind:searchValue={searchTerm}
+					searchPlaceholder="Search by name, email or phone…"
+					exportFilename="customers"
+					itemLabel="customers"
+					onPageChange={(p) => {
+						pagination.currentPage = p;
+						void fetchCustomers();
+					}}
+					onPageSizeChange={(s) => {
+						pagination.itemsPerPage = s;
+						pagination.currentPage = 1;
+						void fetchCustomers();
+					}}
+					onSearchChange={(q) => {
+						searchTerm = q;
+						pagination.currentPage = 1;
+						void fetchCustomers();
+					}}
+					onFilterChange={(f) => {
+						columnFilters = f;
+						pagination.currentPage = 1;
+						void fetchCustomers();
+					}}
+					onSortChange={(s) => {
+						sortState = s;
+						pagination.currentPage = 1;
+						void fetchCustomers();
+					}}
+					onRefresh={() => void fetchCustomers()}
+					onRowClick={(customer) => (selectedCustomer = customer)}
+					rowClass={(customer) =>
+						selectedCustomer?.ID === customer.ID
+							? 'bg-primary/5 shadow-[inset_3px_0_0_0_hsl(var(--primary))]'
+							: ''}
+					emptyTitle="No customers yet"
+					emptyDescription="Add your first customer, or they are created automatically from POS sales."
+				>
+					{#snippet cell({ row: customer, column })}
+						{#if column.key === 'name'}
+							<div class="flex items-center gap-3">
+								<span class="avatar">{initials(customer)}</span>
+								<div class="min-w-0">
+									<div class="truncate font-medium text-foreground">{customerName(customer)}</div>
+									<div class="truncate text-xs text-muted-foreground">{customer.Email || '—'}</div>
+								</div>
+							</div>
+						{:else if column.key === 'phone'}
+							<span class="num-mono text-sm text-muted-foreground">{customer.PhoneNumber || '—'}</span>
+						{:else if column.key === 'tier'}
+							{@render tierBadgeEl(tierOf(customer))}
+						{:else if column.key === 'points'}
+							<span class="num-mono font-semibold text-foreground">
+								{(customer.loyalty?.Points || 0).toLocaleString()}
+							</span>
+						{:else if column.key === 'actions'}
+							<div class="flex justify-end gap-1" role="presentation" onclick={(e) => e.stopPropagation()}>
+								<Button size="sm" variant="ghost" class="h-8 w-8 p-0 text-muted-foreground hover:text-foreground" aria-label="Edit {customerName(customer)}" onclick={() => openModal(customer)}>
+									<Edit class="h-4 w-4" />
+								</Button>
+								<Button size="sm" variant="ghost" class="h-8 w-8 p-0 text-danger hover:bg-danger/10 hover:text-danger" aria-label="Delete {customerName(customer)}" onclick={() => deleteCustomer(customer)}>
+									<Trash2 class="h-4 w-4" />
+								</Button>
+							</div>
+						{/if}
+					{/snippet}
+				</DataGrid>
+			</div>
 
-			{#if pagination.totalPages > 1}
-				<div class="mt-3 flex items-center justify-between">
-					<p class="text-sm text-muted-foreground">
-						Showing {customers.length} of {pagination.totalItems} customers
-					</p>
-					<div class="flex items-center gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-9 w-9 p-0"
-							disabled={pagination.currentPage <= 1}
-							onclick={() => handlePageChange(pagination.currentPage - 1)}
-							aria-label="Previous page"
-						>
-							<ChevronLeft class="h-4 w-4" />
-						</Button>
-						<span class="num-mono text-sm font-medium text-foreground">
-							Page {pagination.currentPage} of {pagination.totalPages}
-						</span>
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-9 w-9 p-0"
-							disabled={pagination.currentPage >= pagination.totalPages}
-							onclick={() => handlePageChange(pagination.currentPage + 1)}
-							aria-label="Next page"
-						>
-							<ChevronRight class="h-4 w-4" />
-						</Button>
-					</div>
-				</div>
-			{/if}
-		</div>
-
-		<!-- Customer Details Sidebar -->
-		<div class="lg:col-span-1" data-animate="fade-up" style="animation-delay: 200ms;">
-			{#if selectedCustomer}
-				{@const SelectedTierIcon = getTierIcon(selectedCustomer.loyalty?.Tier || 'Bronze')}
-				<div class="sticky top-6 space-y-4">
-					<!-- Customer Profile Card -->
-					<section class="panel p-5">
-						<div class="mb-3 flex items-start justify-between gap-3">
-							<h2 class="min-w-0 truncate font-display text-lg font-semibold text-foreground">
-								{(selectedCustomer.FirstName + ' ' + (selectedCustomer.LastName || '')).trim()}
-							</h2>
-							<div class="flex shrink-0 gap-1">
-								<Button
-									size="sm"
-									variant="ghost"
-									onclick={() => openModal(selectedCustomer)}
-									class="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
-									aria-label="Edit customer"
-								>
+			<!-- Customer profile -->
+			<aside class="lg:sticky lg:top-24" data-animate="fade-up" aria-label="Customer profile">
+				{#if selectedCustomer}
+					{@const tier = tierOf(selectedCustomer)}
+					{@const points = selectedCustomer.loyalty?.Points || 0}
+					{@const next = nextTier(points)}
+					<section class="panel overflow-hidden">
+						<div class="profile-head">
+							<span class="avatar avatar-lg">{initials(selectedCustomer)}</span>
+							<div class="min-w-0 flex-1">
+								<h2 class="truncate font-display text-lg font-semibold text-foreground">{customerName(selectedCustomer)}</h2>
+								<div class="mt-1">{@render tierBadgeEl(tier)}</div>
+							</div>
+							<div class="flex gap-1">
+								<Button size="sm" variant="ghost" class="h-8 w-8 p-0" aria-label="Edit customer" onclick={() => openModal(selectedCustomer)}>
 									<Edit2 class="h-4 w-4" />
 								</Button>
-								<Button
-									size="sm"
-									variant="ghost"
-									onclick={() => selectedCustomer && deleteCustomer(selectedCustomer)}
-									class="h-8 w-8 p-0 text-danger hover:bg-danger/10 hover:text-danger"
-									aria-label="Delete customer"
-								>
+								<Button size="sm" variant="ghost" class="h-8 w-8 p-0 text-danger hover:bg-danger/10 hover:text-danger" aria-label="Delete customer" onclick={() => selectedCustomer && deleteCustomer(selectedCustomer)}>
 									<Trash2 class="h-4 w-4" />
 								</Button>
 							</div>
 						</div>
 
-						<div class="space-y-2.5">
+						<dl class="space-y-2.5 border-b border-border/60 px-5 py-4 text-sm">
 							<div class="flex items-center gap-2.5">
 								<Mail class="h-4 w-4 shrink-0 text-muted-foreground" />
-								<span class="truncate text-sm text-foreground">{selectedCustomer.Email}</span>
+								<dt class="sr-only">Email</dt>
+								<dd class="truncate text-foreground">{selectedCustomer.Email || '—'}</dd>
 							</div>
 							<div class="flex items-center gap-2.5">
 								<Phone class="h-4 w-4 shrink-0 text-muted-foreground" />
-								<span class="num-mono truncate text-sm text-foreground"
-									>{selectedCustomer.PhoneNumber}</span
-								>
+								<dt class="sr-only">Phone</dt>
+								<dd class="num-mono truncate text-foreground">{selectedCustomer.PhoneNumber || '—'}</dd>
 							</div>
-						</div>
-					</section>
-
-					<!-- Loyalty Card -->
-					{#if auth.hasPermission('loyalty.read')}
-						<section class="panel p-5">
-							<h3 class="section-title mb-4 flex items-center gap-2">
-								<Star class="h-4 w-4 text-primary" />
-								Loyalty Program
-							</h3>
-
-							<div class="mb-5 text-center">
-								<p class="kpi-num text-4xl text-primary">
-									{selectedCustomer.loyalty?.Points || 0}
-								</p>
-								<p class="mt-1 text-xs font-medium text-muted-foreground">Available Points</p>
-								<span
-									class={`mt-2 inline-flex ${getTierColor(selectedCustomer.loyalty?.Tier || 'Bronze')}`}
-								>
-									<SelectedTierIcon class="h-3 w-3" />
-									{selectedCustomer.loyalty?.Tier || 'Bronze'} Member
-								</span>
-								<p class="mt-3 text-[0.65rem] text-muted-foreground">
-									Earning Rate: {$settings.loyalty_points_earning_rate} pt / {$settings.currency_symbol}1
-									spent
-								</p>
+							<div class="flex items-center gap-2.5">
+								<CalendarDays class="h-4 w-4 shrink-0 text-muted-foreground" />
+								<dt class="sr-only">Customer since</dt>
+								<dd class="text-muted-foreground">Customer since {fmtDate(selectedCustomer.CreatedAt)}</dd>
 							</div>
+						</dl>
 
-							<div class="space-y-3">
-								<div>
-									<label class="text-xs font-medium text-foreground">Add Points</label>
-									<div class="mt-1 flex gap-2">
-										<Input
-											type="number"
-											placeholder="Amount"
-											bind:value={pointsToAdd}
-											class="num-mono h-10 w-full rounded-md text-sm"
-										/>
-										<Button
-											onclick={addPoints}
-											class="btn-soothe h-10 w-10 shrink-0 p-0"
-											aria-label="Add points"
-										>
-											<Gift class="h-4 w-4" />
-										</Button>
+						{#if auth.hasPermission('loyalty.read')}
+							<div class="px-5 py-5">
+								<p class="overline">Loyalty balance</p>
+								<p class="kpi-num mt-1 text-4xl text-primary">{points.toLocaleString()}</p>
+								<p class="text-xs text-muted-foreground">
+									points · worth {money(points * redeemRate)}
+								</p>
+								{#if next}
+									<div class="mt-4">
+										<div class="flex justify-between text-xs">
+											<span class="text-muted-foreground">Next: <span class="font-medium text-foreground">{next.tier}</span></span>
+											<span class="num-mono text-muted-foreground">{next.needed.toLocaleString()} to go</span>
+										</div>
+										<div class="progress mt-1.5" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(next.progress * 100)} aria-label="Progress to {next.tier}">
+											<span style="width:{next.progress * 100}%"></span>
+										</div>
+									</div>
+								{:else}
+									<p class="mt-3 text-xs font-medium text-success">Top tier reached</p>
+								{/if}
+
+								<div class="mt-5 grid grid-cols-2 gap-3">
+									<div>
+										<label for="crm-add-pts" class="field-label">Add points</label>
+										<div class="flex gap-1.5">
+											<Input id="crm-add-pts" type="number" min="1" placeholder="0" bind:value={pointsToAdd} class="num-mono h-10" />
+											<Button class="btn-soothe h-10 w-10 shrink-0 p-0" aria-label="Add points" disabled={pointsBusy || !(Number(pointsToAdd) > 0)} onclick={() => changePoints('add')}>
+												<Gift class="h-4 w-4" />
+											</Button>
+										</div>
+									</div>
+									<div>
+										<label for="crm-redeem-pts" class="field-label">Redeem points</label>
+										<div class="flex gap-1.5">
+											<Input id="crm-redeem-pts" type="number" min="1" placeholder="0" bind:value={pointsToRedeem} class="num-mono h-10" />
+											<Button variant="outline" class="h-10 shrink-0 px-3 text-sm" disabled={pointsBusy || !(Number(pointsToRedeem) > 0) || redeemTooMany} onclick={() => changePoints('redeem')}>
+												Redeem
+											</Button>
+										</div>
 									</div>
 								</div>
-
-								<div>
-									<label class="text-xs font-medium text-foreground">Redeem Points</label>
-									<div class="mt-1 flex gap-2">
-										<Input
-											type="number"
-											placeholder="Amount"
-											bind:value={pointsToRedeem}
-											class="num-mono h-10 w-full rounded-md text-sm"
-										/>
-										<Button onclick={redeemPoints} class="btn-soothe h-10 shrink-0 px-3 text-sm">
-											Redeem
-										</Button>
-									</div>
-								</div>
+								{#if redeemTooMany}
+									<p class="mt-1.5 text-xs text-warning">Only {points.toLocaleString()} points available.</p>
+								{/if}
 							</div>
-						</section>
-					{/if}
-
-					<!-- Quick Stats -->
-					<section class="panel p-5">
-						<h3 class="section-title mb-3">Quick Stats</h3>
-						<div class="space-y-2.5">
-							<div class="flex justify-between gap-3">
-								<span class="text-xs text-muted-foreground">Joined Date</span>
-								<span class="num-mono text-xs font-medium text-foreground"
-									>{new Date(selectedCustomer.CreatedAt || '').toLocaleDateString()}</span
-								>
-							</div>
-							<div class="flex justify-between gap-3">
-								<span class="text-xs text-muted-foreground">Last Activity</span>
-								<span class="num-mono text-xs font-medium text-foreground"
-									>{new Date(selectedCustomer.UpdatedAt || '').toLocaleDateString()}</span
-								>
-							</div>
-						</div>
+						{/if}
 					</section>
-				</div>
-			{:else}
-				<div class="sticky top-6">
-					<section
-						class="rounded-lg border border-dashed border-border/70 bg-muted/20 p-10 text-center"
-					>
-						<div
-							class="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-lg bg-muted text-muted-foreground/60"
-						>
-							<Users class="h-6 w-6" />
-						</div>
-						<p class="text-sm font-semibold text-foreground">Select a Customer</p>
+				{:else}
+					<section class="panel profile-empty">
+						<span class="avatar avatar-lg opacity-60"><Users class="h-5 w-5" /></span>
+						<p class="mt-3 text-sm font-semibold text-foreground">Select a customer</p>
 						<p class="mt-1 text-xs text-muted-foreground">
-							Choose a customer from list to view details
+							Pick anyone in the list to see their profile, tier progress and points.
 						</p>
 					</section>
-				</div>
-			{/if}
+				{/if}
+			</aside>
 		</div>
-	</div>
+	{:else}
+		<!-- Loyalty program -->
+		<div class="grid gap-5 lg:grid-cols-5">
+			<section class="panel overflow-hidden lg:col-span-3" data-animate="fade-up">
+				<div class="panel-header">
+					<div>
+						<h2 class="section-title">Tier ladder</h2>
+						<p class="text-sm text-muted-foreground">Customers move up automatically as their points balance grows.</p>
+					</div>
+				</div>
+				<ol class="ladder">
+					{#each TIERS as tier, i (tier)}
+						{@const Icon = tierIcon[tier]}
+						{@const count = tierCounts?.[tier] ?? 0}
+						<li class="ladder-row">
+							<span class="ladder-icon tier-{tier.toLowerCase()}"><Icon class="h-5 w-5" /></span>
+							<div class="min-w-0 flex-1">
+								<p class="font-semibold text-foreground">{tier}</p>
+								<p class="text-xs text-muted-foreground">
+									{i === 0 ? 'Every new customer' : `${thresholds[tier].toLocaleString()}+ points`}
+								</p>
+							</div>
+							<div class="w-40 max-w-[40%]">
+								<div class="flex justify-between text-xs">
+									<span class="num-mono font-semibold text-foreground">{tierCounts ? count.toLocaleString() : '—'}</span>
+									<span class="text-muted-foreground">
+										{tierCounts && totalCustomers ? Math.round((count / totalCustomers) * 100) : 0}%
+									</span>
+								</div>
+								<div class="progress mt-1.5"><span style="width:{tierCounts && totalCustomers ? (count / totalCustomers) * 100 : 0}%"></span></div>
+							</div>
+						</li>
+					{/each}
+				</ol>
+				<p class="border-t border-border/60 px-5 py-3 text-xs text-muted-foreground">
+					Tier thresholds and point rates are set in Settings → Loyalty.
+				</p>
+			</section>
+
+			<div class="space-y-5 lg:col-span-2">
+				<section class="panel p-5" data-animate="fade-up">
+					<h2 class="section-title">Points economy</h2>
+					<div class="mt-4 grid grid-cols-2 gap-3">
+						<div class="econ">
+							<Sparkles class="h-4 w-4 text-success" />
+							<p class="kpi-num mt-2 text-xl text-foreground">{earnRate} pt</p>
+							<p class="text-xs text-muted-foreground">earned per {$settings.currency_symbol || '৳'}1 spent</p>
+						</div>
+						<div class="econ">
+							<Coins class="h-4 w-4 text-info" />
+							<p class="kpi-num mt-2 text-xl text-foreground">{money(redeemRate * 100)}</p>
+							<p class="text-xs text-muted-foreground">value of 100 points at checkout</p>
+						</div>
+					</div>
+					<p class="mt-4 text-xs text-muted-foreground">
+						A customer spending {money(1000)} earns {(earnRate * 1000).toLocaleString()} points, worth
+						{money(earnRate * 1000 * redeemRate)} on a later visit.
+					</p>
+				</section>
+
+				<section class="panel overflow-hidden" data-animate="fade-up">
+					<div class="panel-header">
+						<h2 class="section-title">Top members</h2>
+						<a href="/crm?view=customers" class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+							All customers <ArrowUpRight class="h-3 w-3" />
+						</a>
+					</div>
+					{#if statsLoading && topMembers.length === 0}
+						<div class="space-y-2 p-4">{#each [0, 1, 2] as i (i)}<div class="skeleton h-12"></div>{/each}</div>
+					{:else if topMembers.length === 0}
+						<p class="p-6 text-center text-sm text-muted-foreground">No loyalty members yet.</p>
+					{:else}
+						<ol>
+							{#each topMembers as member, i (member.ID)}
+								<li class="member">
+									<span class="rank">{i + 1}</span>
+									<span class="avatar">{initials(member)}</span>
+									<div class="min-w-0 flex-1">
+										<p class="truncate text-sm font-medium text-foreground">{customerName(member)}</p>
+										{@render tierBadgeEl(tierOf(member))}
+									</div>
+									<span class="num-mono text-sm font-semibold text-foreground">{(member.loyalty?.Points || 0).toLocaleString()}</span>
+								</li>
+							{/each}
+						</ol>
+					{/if}
+				</section>
+			</div>
+		</div>
+	{/if}
 </div>
 
-<Dialog.Root bind:open={isModalOpen}>
-	<Dialog.Content class="overflow-hidden p-0 sm:max-w-[425px]">
-		<!-- Header -->
-		<div class="border-b border-border/70 bg-muted/40 px-6 py-5">
-			<Dialog.Title class="font-display text-xl font-semibold tracking-tight text-foreground">
-				{editingCustomer ? 'Edit Customer' : 'New Customer'}
-			</Dialog.Title>
-			<Dialog.Description class="mt-1 text-sm text-muted-foreground">
-				{editingCustomer
-					? "Update the customer's profile information."
-					: 'Add a new member to your customer base.'}
-			</Dialog.Description>
-		</div>
-
-		<!-- Body -->
-		<div class="space-y-4 px-6 py-5">
+<FormDrawer
+	bind:open={isModalOpen}
+	size="md"
+	overline="CRM · Customer"
+	title={editingCustomer ? 'Edit customer' : 'New customer'}
+	subtitle={editingCustomer
+		? "Update the customer's profile and contact details."
+		: 'Add a customer for POS billing, receivables, loyalty and custom price books.'}
+	icon={Users}
+>
+	<form id="crm-customer-form" method="POST" onsubmit={saveCustomer} class="space-y-4">
+		<fieldset class="form-section space-y-4">
+			<legend class="form-legend">Customer profile</legend>
 			{#key isModalOpen}
-				<!-- Name Field -->
-				<div class="space-y-1.5">
-					<label for="name" class="text-xs font-medium text-foreground">Full Name</label>
+				<div>
+					<label for="crm-name" class="field-label">Full name <span class="text-danger" aria-hidden="true">*</span></label>
 					<div class="relative">
-						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-							<Users class="h-4 w-4 text-muted-foreground" />
-						</div>
-						<Input
-							id="name"
-							bind:value={customerForm.name}
-							placeholder="Jane Doe"
-							class="h-11 w-full rounded-md pl-9 text-sm"
-						/>
+						<Users class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+						<Input id="crm-name" name="name" required autocomplete="name" bind:value={customerForm.name} placeholder="e.g. Rahim Electric Store" class="glass-input h-10 w-full pl-9 text-sm" />
 					</div>
 				</div>
-
-				<!-- Email Field -->
-				<div class="space-y-1.5">
-					<label for="email" class="text-xs font-medium text-foreground">Email Address</label>
+				<div>
+					<label for="crm-email" class="field-label">Email address</label>
 					<div class="relative">
-						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-							<Mail class="h-4 w-4 text-muted-foreground" />
-						</div>
-						<Input
-							id="email"
-							type="email"
-							bind:value={customerForm.email}
-							placeholder="jane@example.com"
-							class="h-11 w-full rounded-md pl-9 text-sm"
-						/>
+						<Mail class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+						<Input id="crm-email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" bind:value={customerForm.email} placeholder="customer@example.com" class="glass-input h-10 w-full pl-9 text-sm" />
 					</div>
 				</div>
-
-				<!-- Phone Field -->
-				<div class="space-y-1.5">
-					<label for="phone" class="text-xs font-medium text-foreground">Phone Number</label>
+				<div>
+					<label for="crm-phone" class="field-label">Phone number</label>
 					<div class="relative">
-						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-							<Phone class="h-4 w-4 text-muted-foreground" />
-						</div>
-						<Input
-							id="phone"
-							bind:value={customerForm.phone}
-							placeholder="+1 (555) 000-0000"
-							class="h-11 w-full rounded-md pl-9 text-sm"
-						/>
+						<Phone class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+						<Input id="crm-phone" name="tel" type="tel" autocomplete="tel" bind:value={customerForm.phone} placeholder="+880 1700-000000" class="glass-input num-mono h-10 w-full pl-9 text-sm" />
 					</div>
 				</div>
 			{/key}
-		</div>
+		</fieldset>
+	</form>
 
-		<!-- Footer -->
-		<div
-			class="flex items-center justify-end gap-2 border-t border-border/70 bg-muted/40 px-6 py-4"
-		>
-			<Button
-				variant="ghost"
-				onclick={() => (isModalOpen = false)}
-				class="text-muted-foreground hover:text-foreground"
-			>
-				Cancel
-			</Button>
-			<Button onclick={saveCustomer} class="btn-soothe px-6">
-				{editingCustomer ? 'Update Profile' : 'Create Profile'}
+	{#snippet footer()}
+		<div class="flex items-center justify-between gap-3">
+			<Button type="button" variant="ghost" onclick={() => (isModalOpen = false)}>Cancel</Button>
+			<Button type="submit" form="crm-customer-form" class="btn-soothe h-10 px-6" disabled={savingCustomer}>
+				{#if savingCustomer}<Loader2 class="mr-2 h-4 w-4 animate-spin" />{/if}
+				{editingCustomer ? 'Save changes' : 'Create customer'}
 			</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+	{/snippet}
+</FormDrawer>
+
+<style>
+	.kpi {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.875rem;
+		padding: 1.125rem 1.25rem;
+	}
+	.kpi-icon {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		flex: none;
+		border-radius: var(--radius-md);
+		color: hsl(var(--primary));
+		background: hsl(var(--primary) / 0.1);
+	}
+	.kpi-icon.tone-warning {
+		color: hsl(var(--warning));
+		background: hsl(var(--warning) / 0.12);
+	}
+	.kpi-icon.tone-success {
+		color: hsl(var(--success));
+		background: hsl(var(--success) / 0.12);
+	}
+	.kpi-icon.tone-info {
+		color: hsl(var(--info));
+		background: hsl(var(--info) / 0.12);
+	}
+	.avatar {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		flex: none;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: hsl(var(--primary));
+		background: linear-gradient(145deg, hsl(var(--primary) / 0.16), hsl(var(--primary) / 0.06));
+	}
+	.avatar-lg {
+		width: 3.25rem;
+		height: 3.25rem;
+		font-size: 1rem;
+	}
+	.profile-head {
+		display: flex;
+		align-items: center;
+		gap: 0.875rem;
+		padding: 1.25rem;
+		border-bottom: 1px solid hsl(var(--border) / 0.6);
+		background: linear-gradient(180deg, hsl(var(--primary) / 0.05), transparent);
+	}
+	.profile-empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		padding: 3rem 1.5rem;
+		text-align: center;
+	}
+	.progress {
+		height: 0.4rem;
+		overflow: hidden;
+		border-radius: 999px;
+		background: hsl(var(--muted));
+	}
+	.progress span {
+		display: block;
+		height: 100%;
+		border-radius: inherit;
+		background: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--info)));
+		transition: width 400ms ease-out;
+	}
+	.ladder-row {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding: 1rem 1.25rem;
+		border-bottom: 1px solid hsl(var(--border) / 0.5);
+	}
+	.ladder-row:last-child {
+		border-bottom: none;
+	}
+	.ladder-icon {
+		display: grid;
+		place-items: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		flex: none;
+		border-radius: var(--radius-md);
+	}
+	.tier-bronze {
+		color: hsl(25 60% 42%);
+		background: hsl(25 70% 50% / 0.12);
+	}
+	.tier-silver {
+		color: hsl(var(--info));
+		background: hsl(var(--info) / 0.12);
+	}
+	.tier-gold {
+		color: hsl(var(--warning));
+		background: hsl(var(--warning) / 0.14);
+	}
+	.tier-platinum {
+		color: hsl(262 60% 55%);
+		background: hsl(262 60% 55% / 0.12);
+	}
+	.econ {
+		padding: 0.875rem;
+		border-radius: var(--radius-md);
+		background: hsl(var(--muted) / 0.45);
+		box-shadow: inset 0 0 0 1px hsl(var(--border) / 0.6);
+	}
+	.member {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.75rem 1.25rem;
+		border-bottom: 1px solid hsl(var(--border) / 0.5);
+	}
+	.member:last-child {
+		border-bottom: none;
+	}
+	.rank {
+		width: 1.25rem;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: hsl(var(--muted-foreground));
+		text-align: center;
+	}
+	.skeleton {
+		border-radius: var(--radius-sm);
+		background: hsl(var(--muted));
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.5;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.skeleton {
+			animation: none;
+		}
+		.progress span {
+			transition: none;
+		}
+	}
+	@media (max-width: 1023px) {
+		section[aria-label='Customer summary'] > :global(.kpi:nth-child(odd)) {
+			border-right: 1px solid hsl(var(--border) / 0.6);
+		}
+		section[aria-label='Customer summary'] > :global(.kpi:nth-child(-n + 2)) {
+			border-bottom: 1px solid hsl(var(--border) / 0.6);
+		}
+	}
+</style>

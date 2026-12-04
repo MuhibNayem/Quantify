@@ -1,0 +1,36 @@
+Quantify identity platform has been deployed.
+
+Release:    {{ .Release.Name }}
+Namespace:  {{ .Release.Namespace }}
+Image:      {{ include "quantify-identity.image" . }}
+Realm:      {{ .Values.keycloak.realm }}
+
+Public endpoints:
+{{- if .Values.ingress.enabled }}
+  https://{{ .Values.ingress.host }}/realms/{{ .Values.keycloak.realm }}/.well-known/openid-configuration
+  https://{{ .Values.ingress.host }}/realms/{{ .Values.keycloak.realm }}/protocol/openid-connect/certs
+{{- end }}
+
+The admin console is not exposed through the public ingress. Use:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "quantify-identity.fullname" . }} 8080 {{ .Values.service.httpPort }}
+
+Bootstrap:
+  The post-install Job sets client secrets, enables the backend direct grant,
+  disables hosted registration/reset, and assigns least-privilege service
+  account roles.
+
+Backups:
+{{- if .Values.backup.enabled }}
+  CronJob {{ include "quantify-identity.fullname" . }}-backup writes compressed
+  dumps to PVC {{ include "quantify-identity.fullname" . }}-backups.
+{{- else }}
+  Disabled. Configure an external database backup before production.
+{{- end }}
+
+{{- if .Values.externalSecrets.enabled }}
+Secrets are sourced from {{ .Values.externalSecrets.secretStoreName }}
+(key: {{ .Values.externalSecrets.remoteRef }}).
+{{- else }}
+Sensitive values are rendered from .Values.secrets. Use externalSecrets in
+production.
+{{- end }}

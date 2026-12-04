@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DateRangeInput } from '$lib/components/ui/date-input';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { auditApi } from '$lib/api/resources';
@@ -8,42 +9,31 @@
 	import { Input } from '$lib/components/ui/input';
 	import TimeAgo from '$lib/components/ui/time-ago.svelte';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
+	import { DataGrid, type DataGridColumn, type DataGridSort } from '$lib/components/ui/data-grid';
 	import {
 		ShieldCheck,
-		Search,
-		ChevronLeft,
-		ChevronRight,
 		ChevronDown,
-		Loader2,
 		Download,
 		ArrowRight
 	} from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
-	import { fly } from 'svelte/transition';
 	import type { AuditLog } from '$lib/types';
-
-	const inputClass =
-		'glass-input h-10 w-full px-3 text-sm font-normal text-foreground placeholder:text-muted-foreground';
-	const btnSecondary = 'shadow-none';
 
 	let logs = $state<AuditLog[]>([]);
 	let loading = $state(true);
 	let total = $state(0);
 	let page = $state(1);
-	let limit = $state(25);
+	let limit = $state(20);
 
-	let actionFilter = $state('');
-	let entityFilter = $state('');
-	let userSearch = $state('');
+	let searchQuery = $state('');
 	let start = $state('');
 	let end = $state('');
+	let columnFilters = $state<Record<string, string>>({});
+	let sortState = $state<DataGridSort>({ key: 'timestamp', direction: 'descending' });
 
 	let expandedId = $state<number | null>(null);
 
-	const totalPages = $derived(Math.ceil(total / limit) || 1);
-
 	const actionOptions = [
-		{ value: '', label: 'All Actions' },
 		{ value: 'CREATE', label: 'Create' },
 		{ value: 'UPDATE', label: 'Update' },
 		{ value: 'DELETE', label: 'Delete' },
@@ -54,12 +44,75 @@
 	];
 
 	const entityOptions = [
-		{ value: '', label: 'All Entities' },
 		{ value: 'Product', label: 'Product' },
 		{ value: 'Order', label: 'Order' },
 		{ value: 'User', label: 'User' },
 		{ value: 'Settings', label: 'Settings' },
 		{ value: 'Role', label: 'Role' }
+	];
+
+	const columns: DataGridColumn<AuditLog>[] = [
+		{
+			key: 'expand',
+			label: '',
+			sortable: false,
+			filterable: false,
+			hideable: false,
+			headerClass: 'w-8'
+		},
+		{
+			key: 'timestamp',
+			label: 'Timestamp',
+			type: 'date',
+			filterable: false,
+			accessor: (l) => l.Timestamp
+		},
+		{
+			key: 'user',
+			label: 'User',
+			type: 'text',
+			align: 'left',
+			filterPlaceholder: 'Username, email, or ID…',
+			accessor: (l) => l.User?.Username || `User #${l.UserID}`
+		},
+		{
+			key: 'action',
+			label: 'Action',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: actionOptions,
+			accessor: (l) => l.Action
+		},
+		{
+			key: 'entity',
+			label: 'Entity',
+			type: 'text',
+			filterType: 'select',
+			filterOptions: entityOptions,
+			accessor: (l) => l.Entity
+		},
+		{
+			key: 'entityId',
+			label: 'Entity ID',
+			type: 'text',
+			accessor: (l) => l.EntityID
+		},
+		{
+			key: 'changes',
+			label: 'Changes',
+			type: 'text',
+			sortable: false,
+			filterable: false,
+			accessor: (l) => `${parseChanges(l.Changes).length} fields`
+		},
+		{
+			key: 'ip',
+			label: 'IP Address',
+			type: 'text',
+			sortable: false,
+			filterable: false,
+			accessor: (l) => l.IPAddress || '—'
+		}
 	];
 
 	$effect(() => {
@@ -72,22 +125,41 @@
 	});
 
 	onMount(() => {
-		loadLogs();
+		void loadLogs();
 	});
 
 	async function loadLogs() {
 		loading = true;
 		try {
-			const params: Record<string, unknown> = { page, limit };
-			if (actionFilter) params.action = actionFilter;
-			if (entityFilter) params.entity = entityFilter;
-			if (userSearch.trim()) params.userId = Number(userSearch) || undefined;
-			if (start) params.start = start;
-			if (end) params.end = end;
+			const params: {
+				action?: string;
+				entity?: string;
+				entityId?: string;
+				q?: string;
+				user?: string;
+				start?: string;
+				end?: string;
+				sortBy?: string;
+				sortDir?: string;
+				page?: number;
+				limit?: number;
+			} = { page, limit };
+
+			if (searchQuery.trim()) params.q = searchQuery.trim();
+			if (columnFilters.action?.trim()) params.action = columnFilters.action.trim();
+			if (columnFilters.entity?.trim()) params.entity = columnFilters.entity.trim();
+			if (columnFilters.entityId?.trim()) params.entityId = columnFilters.entityId.trim();
+			if (columnFilters.user?.trim()) params.user = columnFilters.user.trim();
+			if (start) params.start = new Date(`${start}T00:00:00Z`).toISOString();
+			if (end) params.end = new Date(`${end}T23:59:59Z`).toISOString();
+			if (sortState) {
+				params.sortBy = sortState.key;
+				params.sortDir = sortState.direction === 'ascending' ? 'asc' : 'desc';
+			}
 
 			const res = await auditApi.list(params);
 			logs = res.data || res.items || [];
-			total = res.total || 0;
+			total = Number(res.total ?? logs.length);
 		} catch (e: any) {
 			console.error(e);
 			toast.error('Failed to load audit logs', {
@@ -96,27 +168,6 @@
 		} finally {
 			loading = false;
 		}
-	}
-
-	function applyFilters() {
-		page = 1;
-		loadLogs();
-	}
-
-	function resetFilters() {
-		actionFilter = '';
-		entityFilter = '';
-		userSearch = '';
-		start = '';
-		end = '';
-		page = 1;
-		loadLogs();
-	}
-
-	function goToPage(p: number) {
-		if (p < 1 || p > totalPages) return;
-		page = p;
-		loadLogs();
 	}
 
 	function toggleExpand(id: number) {
@@ -213,242 +264,190 @@
 	}
 </script>
 
-<div class="min-h-screen bg-background p-6 lg:p-8">
+<div class="w-full py-2">
 	<div class="mx-auto max-w-7xl space-y-6">
 		<header class="page-header">
 			<div class="min-w-0">
 				<h1 class="page-title">Audit Trail</h1>
-				<p class="page-sub">Track every action and change across the system</p>
+				<p class="page-sub">Track every action and change across the system with server-side filtering</p>
 			</div>
 			<Button
 				variant="outline"
-				class="{btnSecondary} h-10 gap-2 px-4 text-sm"
+				class="h-10 gap-2 px-4 text-sm shadow-none"
 				onclick={exportCsv}
 				disabled={loading || logs.length === 0}
 			>
 				<Download class="h-4 w-4" />
-				Export CSV
+				Export Full CSV
 			</Button>
 		</header>
 
-		<div class="panel flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
-			<div class="w-full lg:w-52">
-				<div class="select-wrapper">
-					<select bind:value={actionFilter} class="h-10">
-						{#each actionOptions as opt}
-							<option value={opt.value}>{opt.label}</option>
-						{/each}
-					</select>
+		<DataGrid
+			caption="Audit Trail"
+			rows={logs}
+			{columns}
+			getRowKey={(l) => l.ID}
+			{loading}
+			serverSide
+			bind:page={page}
+			bind:pageSize={limit}
+			totalItems={total}
+			bind:searchValue={searchQuery}
+			searchPlaceholder="Search action, entity, user, IP…"
+			defaultSort={{ key: 'timestamp', direction: 'descending' }}
+			enableExport={false}
+			itemLabel="events"
+			onPageChange={(p) => {
+				page = p;
+				void loadLogs();
+			}}
+			onPageSizeChange={(s) => {
+				limit = s;
+				page = 1;
+				void loadLogs();
+			}}
+			onSearchChange={(q) => {
+				searchQuery = q;
+				page = 1;
+				void loadLogs();
+			}}
+			onFilterChange={(f) => {
+				columnFilters = f;
+				page = 1;
+				void loadLogs();
+			}}
+			onSortChange={(s) => {
+				sortState = s;
+				page = 1;
+				void loadLogs();
+			}}
+			onRefresh={() => void loadLogs()}
+			onRowClick={(log) => toggleExpand(log.ID)}
+			isRowExpanded={(log) => expandedId === log.ID}
+		>
+			{#snippet toolbarLeft()}
+				<div class="flex flex-wrap items-center gap-1.5 text-xs">
+					<DateRangeInput
+						bind:from={start}
+						bind:to={end}
+						size="sm"
+						class="w-60"
+						ariaLabel="Activity period"
+						onchange={() => {
+							page = 1;
+							void loadLogs();
+						}}
+					/>
 				</div>
-			</div>
-			<div class="w-full lg:w-48">
-				<div class="select-wrapper">
-					<select bind:value={entityFilter} class="h-10">
-						{#each entityOptions as opt}
-							<option value={opt.value}>{opt.label}</option>
-						{/each}
-					</select>
-				</div>
-			</div>
-			<div class="w-full lg:w-40">
-				<Input
-					type="date"
-					bind:value={start}
-					placeholder="Start date"
-					class="{inputClass} num-mono"
-				/>
-			</div>
-			<div class="w-full lg:w-40">
-				<Input type="date" bind:value={end} placeholder="End date" class="{inputClass} num-mono" />
-			</div>
-			<div class="w-full lg:w-40">
-				<Input
-					type="number"
-					bind:value={userSearch}
-					placeholder="User ID"
-					class="{inputClass} num-mono"
-				/>
-			</div>
-			<div class="flex items-center gap-2">
-				<Button
-					variant="outline"
-					class="{btnSecondary} h-10 gap-2 px-4 text-sm"
-					onclick={applyFilters}
-				>
-					<Search class="h-3.5 w-3.5" />
-					Filter
-				</Button>
-				<Button variant="ghost" class="h-10 px-3 text-sm" onclick={resetFilters}>Reset</Button>
-			</div>
-		</div>
+			{/snippet}
 
-		{#if loading}
-			<div class="panel flex h-64 items-center justify-center">
-				<Loader2 class="h-6 w-6 animate-spin text-primary" />
-			</div>
-		{:else if logs.length === 0}
-			<div class="panel">
+			{#snippet cell({ row: log, column })}
+				{@const changes = parseChanges(log.Changes)}
+				{#if column.key === 'expand'}
+					<ChevronDown
+						class={cn(
+							'h-4 w-4 text-muted-foreground transition-transform',
+							expandedId === log.ID && 'rotate-180'
+						)}
+					/>
+				{:else if column.key === 'timestamp'}
+					<span class="num-mono whitespace-nowrap text-xs text-muted-foreground">
+						<TimeAgo date={log.Timestamp} />
+					</span>
+				{:else if column.key === 'user'}
+					<div class="flex flex-col font-sans">
+						<span class="font-semibold text-foreground">
+							{log.User?.Username || `User #${log.UserID}`}
+						</span>
+						{#if log.User?.Email}
+							<span class="text-xs text-muted-foreground">{log.User.Email}</span>
+						{/if}
+					</div>
+				{:else if column.key === 'action'}
+					<span class={cn(getActionColor(log.Action), 'tracking-wide uppercase')}>
+						{log.Action}
+					</span>
+				{:else if column.key === 'entity'}
+					<span class="font-medium text-foreground">{log.Entity}</span>
+				{:else if column.key === 'entityId'}
+					<span class="num-mono text-xs text-muted-foreground">#{log.EntityID}</span>
+				{:else if column.key === 'changes'}
+					{#if changes.length > 0}
+						<span class="text-xs font-medium text-muted-foreground">
+							{changes.length} field{changes.length === 1 ? '' : 's'} changed
+						</span>
+					{:else}
+						<span class="text-xs text-muted-foreground">—</span>
+					{/if}
+				{:else if column.key === 'ip'}
+					<span class="num-mono text-xs text-muted-foreground">{log.IPAddress || '—'}</span>
+				{/if}
+			{/snippet}
+
+			{#snippet expandedRow({ row: log })}
+				{@const changes = parseChanges(log.Changes)}
+				<div class="space-y-4 px-6 py-4">
+					{#if changes.length > 0}
+						<div class="space-y-2">
+							<p class="overline">Changes</p>
+							<div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+								{#each changes as change (change.key)}
+									<div class="rounded-md border border-border bg-card px-3 py-2">
+										<p class="num-mono text-xs font-semibold text-muted-foreground">
+											{change.key}
+										</p>
+										<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+											{#if change.from !== undefined}
+												<span
+													class="num-mono rounded bg-danger/10 px-1.5 py-0.5 text-xs text-danger line-through"
+												>
+													{formatValue(change.from)}
+												</span>
+												<ArrowRight class="h-3 w-3 text-muted-foreground" />
+											{/if}
+											<span class="num-mono rounded bg-success/10 px-1.5 py-0.5 text-xs text-success">
+												{formatValue(change.to)}
+											</span>
+										</div>
+									</div>
+								{/each}
+							</div>
+						</div>
+					{:else}
+						<p class="text-sm text-muted-foreground">No structured changes recorded.</p>
+					{/if}
+
+					<div class="grid gap-3 text-xs text-muted-foreground sm:grid-cols-2">
+						<div>
+							<span class="font-semibold text-foreground">Full timestamp:</span>
+							{formatDate(log.Timestamp)}
+						</div>
+						{#if log.UserAgent}
+							<div class="truncate">
+								<span class="font-semibold text-foreground">User agent:</span>
+								{log.UserAgent}
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/snippet}
+
+			{#snippet empty()}
 				<EmptyState
 					icon={ShieldCheck}
 					title="No audit logs found"
-					description="Try adjusting your filters to see more activity."
+					description="Try adjusting your date range, search query, or column header filters."
 					actionLabel="Reset Filters"
-					onAction={resetFilters}
+					onAction={() => {
+						searchQuery = '';
+						start = '';
+						end = '';
+						columnFilters = {};
+						page = 1;
+						void loadLogs();
+					}}
 				/>
-			</div>
-		{:else}
-			<div in:fly={{ y: 20, duration: 300 }} class="panel overflow-x-auto">
-				<table class="ledger-table min-w-[64rem]">
-					<thead>
-						<tr>
-							<th class="w-8"></th>
-							<th>Timestamp</th>
-							<th>User</th>
-							<th>Action</th>
-							<th>Entity</th>
-							<th>Changes</th>
-							<th>IP Address</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each logs as log (log.ID)}
-							{@const changes = parseChanges(log.Changes)}
-							<tr class="cursor-pointer" onclick={() => toggleExpand(log.ID)}>
-								<td>
-									<ChevronDown
-										class={cn(
-											'h-4 w-4 text-muted-foreground transition-transform',
-											expandedId === log.ID && 'rotate-180'
-										)}
-									/>
-								</td>
-								<td class="num-mono whitespace-nowrap text-muted-foreground">
-									<TimeAgo date={log.Timestamp} />
-								</td>
-								<td>
-									<div class="flex flex-col">
-										<span class="font-semibold text-foreground">
-											{log.User?.Username || `User #${log.UserID}`}
-										</span>
-										{#if log.User?.Email}
-											<span class="text-xs text-muted-foreground">{log.User.Email}</span>
-										{/if}
-									</div>
-								</td>
-								<td>
-									<span class={cn(getActionColor(log.Action), 'tracking-wide uppercase')}>
-										{log.Action}
-									</span>
-								</td>
-								<td>
-									<div class="flex flex-col">
-										<span class="font-medium text-foreground">{log.Entity}</span>
-										<span class="num-mono text-xs text-muted-foreground">#{log.EntityID}</span>
-									</div>
-								</td>
-								<td class="text-muted-foreground">
-									{#if changes.length > 0}
-										<span class="text-xs font-medium">
-											{changes.length} field{changes.length === 1 ? '' : 's'} changed
-										</span>
-									{:else}
-										<span class="text-xs text-muted-foreground">—</span>
-									{/if}
-								</td>
-								<td class="num-mono text-xs text-muted-foreground">
-									{log.IPAddress || '—'}
-								</td>
-							</tr>
-
-							{#if expandedId === log.ID}
-								<tr class="bg-muted/50">
-									<td colspan={7} class="p-0">
-										<div in:fly={{ y: -8, duration: 200 }} class="space-y-4 px-6 py-4">
-											{#if changes.length > 0}
-												<div class="space-y-2">
-													<p class="overline">Changes</p>
-													<div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-														{#each changes as change}
-															<div class="rounded-md border border-border bg-card px-3 py-2">
-																<p class="num-mono text-xs font-semibold text-muted-foreground">
-																	{change.key}
-																</p>
-																<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
-																	{#if change.from !== undefined}
-																		<span
-																			class="num-mono rounded bg-danger/10 px-1.5 py-0.5 text-xs text-danger line-through"
-																		>
-																			{formatValue(change.from)}
-																		</span>
-																		<ArrowRight class="h-3 w-3 text-muted-foreground" />
-																	{/if}
-																	<span
-																		class="num-mono rounded bg-success/10 px-1.5 py-0.5 text-xs text-success"
-																	>
-																		{formatValue(change.to)}
-																	</span>
-																</div>
-															</div>
-														{/each}
-													</div>
-												</div>
-											{:else}
-												<p class="text-sm text-muted-foreground">No structured changes recorded.</p>
-											{/if}
-
-											<div class="grid gap-3 text-xs text-muted-foreground sm:grid-cols-2">
-												<div>
-													<span class="font-semibold text-foreground">Full timestamp:</span>
-													{formatDate(log.Timestamp)}
-												</div>
-												{#if log.UserAgent}
-													<div class="truncate">
-														<span class="font-semibold text-foreground">User agent:</span>
-														{log.UserAgent}
-													</div>
-												{/if}
-											</div>
-										</div>
-									</td>
-								</tr>
-							{/if}
-						{/each}
-					</tbody>
-				</table>
-			</div>
-
-			{#if totalPages > 1}
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<p class="num-mono text-xs text-muted-foreground">
-						Showing {logs.length} of {total} events
-					</p>
-					<div class="flex items-center gap-2">
-						<Button
-							variant="outline"
-							size="icon"
-							disabled={page <= 1}
-							onclick={() => goToPage(page - 1)}
-							class="{btnSecondary} size-9"
-							aria-label="Previous page"
-						>
-							<ChevronLeft class="h-4 w-4" />
-						</Button>
-						<span class="num-mono text-xs font-medium text-foreground">
-							Page {page} of {totalPages}
-						</span>
-						<Button
-							variant="outline"
-							size="icon"
-							disabled={page >= totalPages}
-							onclick={() => goToPage(page + 1)}
-							class="{btnSecondary} size-9"
-							aria-label="Next page"
-						>
-							<ChevronRight class="h-4 w-4" />
-						</Button>
-					</div>
-				</div>
-			{/if}
-		{/if}
+			{/snippet}
+		</DataGrid>
 	</div>
 </div>

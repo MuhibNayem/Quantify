@@ -22,19 +22,29 @@ scanning, image builds, and deployments.
 ## CI pipeline (`ci.yml`)
 
 ```
-lint ──┬──► test ──────────────┐
-       ├──► integration-test ──┼──► build-and-push
-       └──► security-scan ─────┘
+lint ──┬──► test ─────────────────┐
+       ├──► integration-test ─────┤
+       ├──► security-scan ────────┼──► build-and-push
+       ├──► frontend ─────────────┤
+       ├──► migrations ───────────┤
+       └──► openapi-drift ────────┘
 ```
 
 ### Jobs
 
 1. **lint**: `go vet`, `golangci-lint`, `ruff check` (ai-service)
-2. **test**: `go test -race` with PostgreSQL service container; `pytest` for
+2. **frontend**: `pnpm install --frozen-lockfile`, `pnpm run check`,
+   `pnpm run build`
+3. **migrations**: empty Postgres → migrate up → every down migration → migrate
+   up again
+4. **openapi-drift**: regenerate with `swag` and fail on any diff in
+   `api/docs.go`, `api/swagger.json`, or `api/swagger.yaml`
+5. **test**: `go test -race` with PostgreSQL service container; `pytest` for
    ai-service. Uploads coverage artifact.
-3. **integration-test**: `go test -tags=integration` with testcontainers
-4. **security-scan**: `gosec` (SARIF → GitHub Security), `govulncheck`
-5. **build-and-push** (push only, after all pass):
+6. **integration-test**: `go test -tags=integration` with testcontainers
+7. **security-scan**: `gosec` (SARIF → GitHub Security), `govulncheck`, and a
+   gitleaks working-tree secret scan
+8. **build-and-push** (push only, after all pass):
    - Docker Buildx with GHA layer caching
    - Push to GHCR (`ghcr.io/<repo>-backend`, `ghcr.io/<repo>-ai-service`)
    - Tags: branch, SHA, semver

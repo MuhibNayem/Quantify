@@ -1,12 +1,18 @@
 import { test, expect } from '@playwright/test';
+import { dismissOnboarding } from './helpers';
+
+const username = process.env.E2E_USERNAME;
+const password = process.env.E2E_PASSWORD;
 
 test.describe('Navigation', () => {
+	test.skip(!username || !password, 'E2E_USERNAME/E2E_PASSWORD are required');
 	test.beforeEach(async ({ page }) => {
 		await page.goto('/login');
-		await page.fill('#username', 'admin');
-		await page.fill('#password', 'admin123');
+		await page.fill('#username', username!);
+		await page.fill('#password', password!);
 		await page.click('button[type="submit"]');
 		await page.waitForURL('/', { timeout: 10000 });
+		await dismissOnboarding(page);
 	});
 
 	test('sidebar is visible after login', async ({ page }) => {

@@ -3,8 +3,9 @@
      ambient, and a quiet live-ledger card. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Sparkles, Check, ShieldCheck, TrendingUp } from 'lucide-svelte';
+	import { Check, ShieldCheck, TrendingUp } from 'lucide-svelte';
 	import { t } from '$lib/i18n';
+	import BrandMark from '$lib/components/ui/BrandMark.svelte';
 
 	interface Props {
 		title: string;
@@ -72,12 +73,7 @@
 	<!-- Brand row -->
 	<div class="relative flex items-center justify-between px-12 pt-12 xl:px-16 xl:pt-14">
 		<div class="flex items-center gap-3">
-			<div
-				class="flex h-10 w-10 items-center justify-center rounded-xl shadow-sm"
-				style="background: var(--gradient-primary); box-shadow: 0 8px 24px -10px hsl(var(--primary) / 0.65);"
-			>
-				<Sparkles class="h-4 w-4 text-white" />
-			</div>
+			<BrandMark size={42} class="shadow-md rounded-[12px]" />
 			<div class="flex flex-col leading-none">
 				<span class="font-display text-[20px] font-semibold tracking-[-0.02em] text-foreground">
 					Quantify
@@ -85,7 +81,7 @@
 				<span
 					class="mt-1.5 text-[0.6rem] font-semibold tracking-[0.18em] text-muted-foreground uppercase"
 				>
-					Enterprise Inventory
+					Enterprise Commerce OS
 				</span>
 			</div>
 		</div>

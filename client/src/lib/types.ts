@@ -40,6 +40,7 @@ export interface Promotion {
 	EndDate: string;
 	IsActive: boolean;
 	Priority: number;
+	ArchivedAt?: string | null;
 	ProductID?: number;
 	CategoryID?: number;
 	SubCategoryID?: number;
@@ -85,6 +86,12 @@ export interface Product extends BaseEntity {
 	SubCategory?: SubCategory;
 	Supplier?: Supplier;
 	Location?: Location;
+	BaseUnitID?: number;
+	BaseUnit?: Unit;
+	AllowFractional?: boolean;
+	ProductUnits?: ProductUnit[];
+	TaxClassID?: number | null;
+	TaxClass?: TaxClass;
 }
 
 // The paginated response type
@@ -98,9 +105,22 @@ export interface PaginatedProducts {
 
 export interface Batch extends BaseEntity {
 	ProductID: number;
+	LocationID?: number;
 	BatchNumber: string;
 	Quantity: number;
+	UnitCost?: number;
 	ExpiryDate?: string | null;
+}
+
+/** Per-product alert thresholds. 0 means that check is off. */
+export interface ProductAlertRule {
+	ID?: number;
+	ProductID: number;
+	Product?: Product;
+	LowStockLevel: number;
+	OverStockLevel: number;
+	ExpiryAlertDays: number;
+	UpdatedAt?: string;
 }
 
 export interface Alert extends BaseEntity {
@@ -128,13 +148,18 @@ export interface ReorderSuggestion extends BaseEntity {
 }
 
 export interface PurchaseOrder extends BaseEntity {
+	PONumber?: string;
 	SupplierID: number;
+	Supplier?: Supplier;
 	Status: string;
+	TotalAmount?: number;
 	OrderDate: string;
 	ExpectedDeliveryDate?: string | null;
 	ActualDeliveryDate?: string | null;
 	CreatedBy?: number;
 	ApprovedBy?: number | null;
+	InputVATAmount?: string;
+	LandedCostAmount?: string;
 	PurchaseOrderItems?: PurchaseOrderItem[];
 }
 
@@ -143,6 +168,11 @@ export interface PurchaseOrderItem extends BaseEntity {
 	ProductID: number;
 	OrderedQuantity: number;
 	ReceivedQuantity: number;
+	UnitID?: number | null;
+	Unit?: Unit;
+	UnitFactor?: number;
+	BaseOrderedQuantity?: number;
+	BaseReceivedQuantity?: number;
 	UnitPrice: number;
 	Product?: Product;
 }
@@ -274,6 +304,15 @@ export interface Notification extends BaseEntity {
 	IsRead: boolean;
 	ReadAt?: string | null;
 	TriggeredAt: string;
+}
+
+export interface NotificationPageResponse {
+	items: Notification[];
+	total: number;
+	unreadCount: number;
+	types: string[];
+	limit: number;
+	offset: number;
 }
 
 export interface DashboardSummary {
@@ -533,6 +572,7 @@ export interface Unit extends BaseEntity {
 	Dimension?: UnitDimension;
 	Factor: number; // relative to dimension base unit
 	IsBase: boolean;
+	IsCustom?: boolean;
 }
 
 export interface ProductUnit extends BaseEntity {
@@ -544,6 +584,7 @@ export interface ProductUnit extends BaseEntity {
 	PurchasePrice: number;
 	Barcode: string;
 	IsActive: boolean;
+	Derived?: boolean;
 }
 
 // ── General ledger / finance ──
@@ -575,6 +616,7 @@ export interface IncomeStatement {
 }
 
 export interface BalanceSheet {
+	AsOf?: string;
 	Assets: string;
 	Liabilities: string;
 	Equity: string;
@@ -590,7 +632,8 @@ export interface AccountsReceivable extends BaseEntity {
 	Order?: { OrderNumber: string; OrderDate: string };
 	Amount: string;
 	PaidAmount: string;
-	Status: 'UNPAID' | 'PARTIAL' | 'PAID';
+	CreditedAmount?: string;
+	Status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'WRITTEN_OFF';
 	DueDate?: string;
 }
 
@@ -603,6 +646,7 @@ export interface ARAgingBucket {
 export interface Payment extends BaseEntity {
 	CustomerID: number;
 	Amount: string;
+	UnappliedAmount?: string;
 	Method: string;
 	ReceivedAt: string;
 	Notes: string;
@@ -615,7 +659,8 @@ export interface AccountsPayable extends BaseEntity {
 	PurchaseOrder?: { ID: number; OrderDate: string };
 	Amount: string;
 	PaidAmount: string;
-	Status: 'UNPAID' | 'PARTIAL' | 'PAID';
+	CreditedAmount?: string;
+	Status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'WRITTEN_OFF';
 	DueDate?: string;
 }
 
@@ -628,7 +673,70 @@ export interface APAgingBucket {
 export interface SupplierPayment extends BaseEntity {
 	SupplierID: number;
 	Amount: string;
+	UnappliedAmount?: string;
 	Method: string;
 	PaidAt: string;
 	Notes: string;
+}
+
+export interface TaxClass extends BaseEntity {
+	Code: string;
+	Name: string;
+	Rate: number;
+	IsInclusive: boolean;
+	IsDefault: boolean;
+	IsActive: boolean;
+}
+
+export interface Expense extends BaseEntity {
+	Date: string;
+	Category: string;
+	AccountID: number;
+	Account?: Account;
+	PaymentMethod: string;
+	Amount: string;
+	VendorName: string;
+	Reference: string;
+	Notes: string;
+	Status: 'POSTED' | 'VOIDED';
+	RecordedBy: number;
+	JournalEntryID?: number;
+	ReversalJournalEntryID?: number;
+}
+
+export interface OrderPayment {
+	ID?: number;
+	OrderID?: number;
+	Method: string;
+	Amount: string | number;
+	Reference?: string;
+}
+
+export interface JournalLineRow {
+	ID: number;
+	JournalEntryID: number;
+	AccountID: number;
+	Account?: Account;
+	Debit: string;
+	Credit: string;
+	Description: string;
+}
+
+export interface JournalEntryRow extends BaseEntity {
+	Date: string;
+	Reference: string;
+	Description: string;
+	SourceType: string;
+	SourceID: number;
+	PostedBy: number;
+	ReversedEntryID?: number | null;
+	Lines: JournalLineRow[];
+}
+
+export interface AccountingPeriodRow extends BaseEntity {
+	Name: string;
+	StartDate: string;
+	EndDate: string;
+	Status: string;
+	Notes?: string;
 }

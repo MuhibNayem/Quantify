@@ -14,6 +14,6 @@ This is an internal service consumed by the backend
 Secrets are sourced from the external secret store
 "{{ .Values.externalSecrets.secretStoreName }}" (key: {{ .Values.externalSecrets.remoteRef }}).
 {{- else }}
-NOTE: Sensitive values (ZAI_API_KEY, AI_AGENT_PASSWORD) are rendered from
+NOTE: Sensitive values (ZAI_API_KEY, AI_CLIENT_SECRET) are rendered from
 .Values.secrets. For production, enable externalSecrets.
 {{- end }}

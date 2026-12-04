@@ -3,13 +3,15 @@ package bootstrap
 import (
 	"context"
 	"inventory/backend/internal/app"
-	"inventory/backend/internal/auth"
 	"inventory/backend/internal/config"
 	"inventory/backend/internal/consumers"
 	"inventory/backend/internal/handlers"
 	"inventory/backend/internal/integrations"
+	"inventory/backend/internal/keycloak"
 	"inventory/backend/internal/message_broker"
 	"inventory/backend/internal/migrations"
+	"inventory/backend/internal/oidc"
+	"inventory/backend/internal/pii"
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/router"
 	"inventory/backend/internal/services"
@@ -18,6 +20,7 @@ import (
 	"inventory/backend/internal/websocket"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -54,6 +57,18 @@ func NewApp(cfg *config.Config) *App {
 			logrus.Fatalf("Failed to initialize tracer: %v", err)
 		}
 		logrus.Infof("OpenTelemetry tracing enabled, exporting to %s", cfg.OTLPEndpoint)
+	}
+
+	// Initialize field-level PII protection before any model hook can run.
+	// A dedicated key is preferred; SESSION_SECRET is accepted as a migration
+	// fallback so existing installations can encrypt in place on first boot.
+	piiKey := cfg.PIIEncryptionKey
+	if piiKey == "" {
+		piiKey = cfg.SessionSecret
+		logrus.Warn("PII_ENCRYPTION_KEY is unset; using SESSION_SECRET for PII encryption fallback")
+	}
+	if err := pii.Init(piiKey); err != nil {
+		logrus.Fatalf("Failed to initialize PII encryption: %v", err)
 	}
 
 	// Initialize database connection. InitDB runs GORM AutoMigrate in dev
@@ -109,15 +124,15 @@ func NewApp(cfg *config.Config) *App {
 	if err := migrations.SeedAIUser(gormDB); err != nil {
 		logrus.Errorf("Failed to seed AI Agent user: %v", err)
 	}
+	if err := migrations.BackfillPII(gormDB); err != nil {
+		logrus.Fatalf("Failed to encrypt legacy PII: %v", err)
+	}
 
 	// Initialize Redis client
 	repository.InitRedis(cfg)
 
 	// Initialize RabbitMQ
 	message_broker.InitRabbitMQ(cfg.RabbitMQURL)
-
-	// Initialize JWT
-	auth.InitializeJWT(cfg.JWTSecret, cfg.RefreshTokenSecret)
 
 	// Initialize WebSocket Hub
 	hub := websocket.NewHub()
@@ -151,10 +166,30 @@ func NewApp(cfg *config.Config) *App {
 	c.Notifications = repository.NewNotificationRepository(c.DB)
 	c.Search = repository.NewSearchRepository(c.DB)
 	c.Users = repository.NewUserRepository(c.DB)
+	c.UserMFA = repository.NewUserMFARepository(c.DB)
+	c.Identity = keycloak.NewClient(keycloak.Config{
+		BaseURL:                 cfg.KeycloakURL,
+		Realm:                   cfg.KeycloakRealm,
+		BackendClientID:         cfg.KeycloakBackendClientID,
+		BackendClientSecret:     cfg.KeycloakBackendClientSecret,
+		ProvisionerClientID:     cfg.KeycloakProvisionerClientID,
+		ProvisionerClientSecret: cfg.KeycloakProvisionerClientSecret,
+		Timeout:                 cfg.KeycloakTimeout,
+	})
+	c.OIDC = oidc.New(oidc.Config{
+		IssuerURL:    cfg.IdentityIssuerURL(),
+		Audience:     cfg.OIDCAudience,
+		ClientID:     cfg.OIDCClientID,
+		ClientSecret: cfg.IdentityClientSecret(),
+		RedirectURL:  cfg.OIDCRedirectURL,
+		Scopes:       strings.Fields(cfg.OIDCScopes),
+	})
+	c.Roles = repository.NewRoleRepository(c.DB, c.Redis)
+	c.RoleSync = services.NewRoleSyncService(c.Roles, c.Identity).WithEnabled(cfg.RoleSyncEnabled)
+	c.IdentityService = services.NewIdentityService(c.Users, c.Identity, c.DB, cfg.SessionKey()).WithRoleSync(c.RoleSync)
 	c.Dashboard = repository.NewDashboardRepository(c.DB)
 	c.Replenishment = repository.NewReplenishmentRepository(c.DB)
 	c.SettingsRepo = repository.NewSettingsRepository(c.DB)
-	c.Roles = repository.NewRoleRepository(c.DB, c.Redis)
 	c.Locations = repository.NewLocationRepository(c.DB)
 
 	// Initialize Services
@@ -162,15 +197,22 @@ func NewApp(cfg *config.Config) *App {
 	c.ForecastingSvc = services.NewForecastingService(c.Forecasting, cfg)
 	c.BarcodeSvc = services.NewBarcodeService(c.Barcode)
 	c.SettingsSvc = services.NewSettingsService(c.SettingsRepo)
-	c.CRMService = services.NewCRMService(c.CRM, c.DB, c.SettingsSvc, cfg)
+	c.CRMService = services.NewCRMService(c.CRM, c.DB, c.SettingsSvc, cfg, c.IdentityService)
 	c.TimeTrackingSvc = services.NewTimeTrackingService(c.TimeTracking, c.Users)
 	c.Reporting = services.NewReportingService(c.Reports, c.Uploader, c.Jobs, c.Hub, cfg, c.SettingsSvc)
 	c.SearchSvc = services.NewSearchService(c.DB, c.Search, c.Products, c.Users, c.Suppliers, c.Categories)
 	c.ReplenishmentSvc = services.NewReplenishmentService(c.Replenishment)
 	c.Role = services.NewRoleService(c.Roles)
+	c.RetentionSvc = services.NewRetentionService(c.DB, c.Identity, cfg.SessionKey(), cfg.RetentionDays)
+	c.Retention = handlers.NewRetentionHandler(c.RetentionSvc, c.DB, cfg.RetentionEnabled)
+	c.Pricing = services.NewPricingService(c.DB, c.Cfg.PricingEngine)
 	c.Sales = services.NewSalesService(c.DB, c.SettingsSvc, c.Reporting)
+	c.Sales.Pricing = c.Pricing
+	c.PricingHandler = handlers.NewPricingHandler(c.DB, c.Pricing, c.SettingsSvc)
+	c.InventoryDepth = services.NewInventoryDepthService(c.DB)
+	c.InventoryDepthHandler = handlers.NewInventoryDepthHandler(c.DB, c.InventoryDepth)
 	c.Email = services.NewEmailService(cfg)
-	c.PurchaseOrder = services.NewPurchaseOrderService(c.DB, c.Email)
+	c.PurchaseOrder = services.NewPurchaseOrderServiceWithUOM(c.DB, c.Email, c.Cfg.UOMPurchasing)
 	c.VendorReturn = services.NewVendorReturnService(c.DB)
 
 	// Initialize Handlers
@@ -185,14 +227,17 @@ func NewApp(cfg *config.Config) *App {
 	c.Report = handlers.NewReportHandler(c.Reporting, c.Jobs, c.DB)
 	c.Bulk = handlers.NewBulkHandler(c.Jobs, c.Uploader)
 	c.Notification = handlers.NewNotificationHandler(c.Notifications).WithDB(c.DB)
-	c.User = handlers.NewUserHandler(c.Users, cfg)
+	c.User = handlers.NewUserHandler(c.Users, cfg, c.IdentityService).WithRoleSync(c.RoleSync).WithDB(c.DB)
+	c.Auth = handlers.NewAuthHandler(cfg, c.Identity, c.Users, c.UserMFA, c.IdentityService, c.OIDC)
+	c.Feature = handlers.NewFeatureHandler(cfg)
 	c.SearchHandler = handlers.NewSearchHandler(c.SearchSvc)
 	c.DashboardHandler = handlers.NewDashboardHandler(c.Dashboard)
 	c.SettingsHandler = handlers.NewSettingsHandler(c.SettingsSvc)
-	c.RoleHandler = handlers.NewRoleHandler(c.Role)
+	c.RoleHandler = handlers.NewRoleHandler(c.Role).WithRoleSync(c.RoleSync)
 	c.Return = handlers.NewReturnHandler(c.DB, cfg, c.SettingsSvc, c.Hub, c.Notifications, c.Reporting)
 	c.Promotion = handlers.NewPromotionHandler(c.DB)
 	c.SalesHandler = handlers.NewSalesHandler(c.DB, c.SettingsSvc, c.Reporting, c.Sales)
+	c.SalesHandler.OfflineIdempotency = cfg.OfflineIdempotency
 
 	c.Integrations = integrations.NewRegistry()
 	c.Integrations.Register(&integrations.Shopify{})
@@ -214,6 +259,23 @@ func NewApp(cfg *config.Config) *App {
 	scheduler.AddFunc("@daily", func() {
 		logrus.Info("Running daily sales summary generation...")
 		reportingService.GenerateDailySalesSummary()
+	})
+	scheduler.AddFunc("@daily", func() {
+		if !cfg.RetentionEnabled {
+			return
+		}
+		retentionCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		result, err := c.RetentionSvc.PurgeDeactivatedUsers(retentionCtx, time.Now().UTC())
+		if err != nil {
+			logrus.WithError(err).Error("deactivated-user retention pass failed")
+			return
+		}
+		logrus.WithFields(logrus.Fields{
+			"candidates": result.Candidates,
+			"purged":     result.Purged,
+			"failed":     result.Failed,
+		}).Info("deactivated-user retention pass completed")
 	})
 
 	// Setup router
@@ -256,8 +318,44 @@ func (app *App) Run(ctx context.Context) {
 	// Initialize and start Consumers
 	app.startConsumers(ctx)
 
+	go app.runRoleSync(ctx)
+
 	<-ctx.Done()
 	app.Stop()
+}
+
+func (app *App) runRoleSync(ctx context.Context) {
+	if app.Container.RoleSync == nil || !app.Cfg.RoleSyncEnabled {
+		logrus.Info("Keycloak role synchronization is disabled")
+		return
+	}
+	if !app.Container.RoleSync.Enabled() {
+		logrus.Warn("Keycloak role synchronization is not configured; set the provisioner client credentials")
+		return
+	}
+
+	interval := app.Cfg.RoleSyncInterval
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	for {
+		result, err := app.Container.RoleSync.SyncAll(ctx)
+		if err != nil {
+			logrus.WithError(err).Warn("Keycloak role synchronization failed; will retry")
+		} else {
+			logrus.WithFields(logrus.Fields{
+				"roles":       result.RolesSynced,
+				"permissions": result.PermissionRolesSynced,
+				"composites":  result.CompositesUpdated,
+				"deleted":     result.RolesDeleted,
+			}).Info("Keycloak role synchronization completed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
 }
 
 func (app *App) Stop() {

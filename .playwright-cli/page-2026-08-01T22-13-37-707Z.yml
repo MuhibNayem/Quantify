@@ -1,0 +1,97 @@
+- generic [ref=f8e2]:
+  - generic [ref=f8e3]:
+    - complementary [ref=f8e4]:
+      - generic [ref=f8e5]:
+        - generic [ref=f8e9]:
+          - generic [ref=f8e10]: Quantify
+          - generic [ref=f8e11]: Atelier · Inventory OS
+        - generic [ref=f8e12]: v9.0.1
+      - generic [ref=f8e13]:
+        - generic [ref=f8e14]: Live ledger · Real-time
+        - heading "Orchestrate Your Business" [level=1] [ref=f8e17]
+        - paragraph [ref=f8e18]: Seamlessly connect inventory, POS, and supply chain in one fluid system.
+        - generic [ref=f8e19]:
+          - generic [ref=f8e20]:
+            - generic [ref=f8e21]: Trial Balance
+            - generic [ref=f8e22]: Q3 · FY2026
+          - generic [ref=f8e24]:
+            - generic [ref=f8e25]:
+              - text: Net position
+              - generic [ref=f8e26]: $1,182,588.78
+            - generic [ref=f8e27]: +12.4%
+          - generic [ref=f8e33]:
+            - generic [ref=f8e34]:
+              - generic [ref=f8e35]: Account
+              - generic [ref=f8e36]:
+                - generic [ref=f8e37]: Debit
+                - generic [ref=f8e38]: Credit
+            - generic [ref=f8e39]:
+              - generic [ref=f8e40]:
+                - generic [ref=f8e41]: Cash & Bank
+                - generic [ref=f8e42]: "1010"
+              - generic [ref=f8e43]:
+                - generic [ref=f8e44]: 412,806.20
+                - generic [ref=f8e45]: —
+            - generic [ref=f8e46]:
+              - generic [ref=f8e47]:
+                - generic [ref=f8e48]: Accounts Receivable
+                - generic [ref=f8e49]: "1120"
+              - generic [ref=f8e50]:
+                - generic [ref=f8e51]: 186,240.00
+                - generic [ref=f8e52]: —
+            - generic [ref=f8e53]:
+              - generic [ref=f8e54]:
+                - generic [ref=f8e55]: Inventory
+                - generic [ref=f8e56]: "1140"
+              - generic [ref=f8e57]:
+                - generic [ref=f8e58]: 342,918.55
+                - generic [ref=f8e59]: —
+            - generic [ref=f8e60]:
+              - generic [ref=f8e61]:
+                - generic [ref=f8e62]: Accounts Payable
+                - generic [ref=f8e63]: "2010"
+              - generic [ref=f8e64]:
+                - generic [ref=f8e65]: —
+                - generic [ref=f8e66]: 128,402.10
+            - generic [ref=f8e67]:
+              - generic [ref=f8e68]:
+                - generic [ref=f8e69]: Sales Revenue
+                - generic [ref=f8e70]: "4010"
+              - generic [ref=f8e71]:
+                - generic [ref=f8e72]: —
+                - generic [ref=f8e73]: 512,886.40
+          - generic [ref=f8e74]:
+            - generic [ref=f8e75]: Reconciled · just now
+            - generic [ref=f8e77]: 42 accounts
+      - generic [ref=f8e78]:
+        - paragraph [ref=f8e79]: Secured by Industry Standard Text Encryption
+        - generic [ref=f8e81]:
+          - generic [ref=f8e82]: SOC 2
+          - generic [ref=f8e83]: AES-256
+          - generic [ref=f8e84]: 99.99%
+    - generic [ref=f8e88]:
+      - banner [ref=f8e89]:
+        - text: Welcome Back
+        - heading "Orchestrate Your Business" [level=2] [ref=f8e90]
+        - paragraph [ref=f8e91]: Sign in to access your dashboard
+      - generic [ref=f8e93]:
+        - generic [ref=f8e94]:
+          - generic [ref=f8e95]: Username
+          - textbox "Username" [ref=f8e97]:
+            - /placeholder: Enter your username
+        - generic [ref=f8e98]:
+          - generic [ref=f8e99]:
+            - generic [ref=f8e100]: Password
+            - link "Forgot password?" [ref=f8e101] [cursor=pointer]:
+              - /url: "#"
+          - textbox "Password" [ref=f8e103]:
+            - /placeholder: ••••••••
+        - generic [ref=f8e104]:
+          - button "Sign In" [ref=f8e105]
+          - paragraph [ref=f8e106]: Secured by Industry Standard Text Encryption
+      - paragraph [ref=f8e108]:
+        - text: Don't have an account?
+        - link "Create one here" [ref=f8e109] [cursor=pointer]:
+          - /url: /register
+  - generic:
+    - region "Notifications alt+T"

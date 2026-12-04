@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"inventory/backend/internal/config"
@@ -9,11 +10,10 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
-	"strconv"
-
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -26,9 +26,9 @@ type CRMService interface {
 	GetCustomerByEmail(email string) (*domain.User, error)
 	GetCustomerByID(userID uint) (*domain.User, error)
 	GetCustomerByPhone(phone string) (*domain.User, error)
-	CreateCustomer(req *requests.CreateCustomerRequest) (*domain.User, error)
+	CreateCustomer(ctx context.Context, req *requests.CreateCustomerRequest) (*domain.User, error)
 	UpdateCustomer(userID uint, req *requests.UpdateCustomerRequest) (*domain.User, error)
-	DeleteCustomer(userID uint) error
+	DeleteCustomer(ctx context.Context, userID uint) error
 	ListCustomers(page, limit int, search string) ([]domain.User, int64, error)
 	GetChurnRisk(customerID uint) (*domain.ChurnRisk, error)
 }
@@ -38,70 +38,40 @@ type crmService struct {
 	db       *gorm.DB
 	settings SettingsService
 	cfg      *config.Config
+	identity *IdentityService
 }
 
-func NewCRMService(repo repository.CRMRepository, db *gorm.DB, settings SettingsService, cfg *config.Config) CRMService {
+func NewCRMService(repo repository.CRMRepository, db *gorm.DB, settings SettingsService, cfg *config.Config, identity *IdentityService) CRMService {
 	return &crmService{
 		repo:     repo,
 		db:       db,
 		settings: settings,
 		cfg:      cfg,
+		identity: identity,
 	}
 }
 
-func (s *crmService) CreateCustomer(req *requests.CreateCustomerRequest) (*domain.User, error) {
-	password := req.Password
-	if password == "" {
-		// Generate a random password if not provided
-		password = "Customer@" + strconv.FormatInt(time.Now().UnixNano(), 10)
+func (s *crmService) CreateCustomer(ctx context.Context, req *requests.CreateCustomerRequest) (*domain.User, error) {
+	if s.identity == nil {
+		return nil, fmt.Errorf("identity service unavailable")
 	}
-
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return nil, err
-	}
-
-	var role domain.Role
-	if err := s.db.Where("name = ?", "Customer").First(&role).Error; err != nil {
-		return nil, fmt.Errorf("customer role not found: %w", err)
-	}
-
-	user := &domain.User{
+	user, err := s.identity.StartVerifiedRegistration(ctx, CreateIdentityInput{
 		Username:    req.Username,
-		Password:    string(hashedPassword),
-		RoleID:      role.ID,
-		Role:        role, // Explicitly set association
-		RoleName:    role.Name,
-		LegacyRole:  role.Name, // Populate legacy column
-		IsActive:    false,     // Customers are inactive by default
+		Email:       req.Email,
 		FirstName:   req.FirstName,
 		LastName:    req.LastName,
-		Email:       req.Email,
 		PhoneNumber: req.PhoneNumber,
-	}
-
-	// Wrap in transaction to ensure atomicity
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Create user
-		if err := tx.Create(user).Error; err != nil {
-			return err
-		}
-
-		// Create loyalty account
-		account := &domain.LoyaltyAccount{
-			UserID: user.ID,
-		}
-		if err := tx.Create(account).Error; err != nil {
-			return err
-		}
-
-		return nil
-	})
-
+		Role:        "Customer",
+		Active:      false,
+	}, strings.TrimRight(s.cfg.AppPublicURL, "/")+"/login?verified=1")
 	if err != nil {
 		return nil, err
 	}
-
+	account := &domain.LoyaltyAccount{UserID: user.ID}
+	if err := s.db.Create(account).Error; err != nil {
+		_ = s.identity.DeleteManagedUser(ctx, user)
+		return nil, err
+	}
 	return user, nil
 }
 
@@ -130,7 +100,14 @@ func (s *crmService) UpdateCustomer(userID uint, req *requests.UpdateCustomerReq
 	return user, nil
 }
 
-func (s *crmService) DeleteCustomer(userID uint) error {
+func (s *crmService) DeleteCustomer(ctx context.Context, userID uint) error {
+	user, err := s.repo.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+	if s.identity != nil {
+		return s.identity.DeleteManagedUser(ctx, user)
+	}
 	return s.repo.DeleteUser(userID)
 }
 
@@ -258,6 +235,52 @@ func (s *crmService) ListCustomers(page, limit int, search string) ([]domain.Use
 	return s.repo.ListCustomers(page, limit, search)
 }
 
+func computeHeuristicChurnRisk(orders []domain.Order, reason string) *domain.ChurnRisk {
+	if len(orders) == 0 {
+		return &domain.ChurnRisk{
+			ChurnRiskScore:    0.35,
+			RiskLevel:         "Medium",
+			PrimaryFactors:    []string{"No recorded purchase history yet", reason},
+			RetentionStrategy: "Offer a welcome discount or loyalty bonus on their first purchase.",
+			SuggestedDiscount: 5,
+		}
+	}
+
+	var totalSpend float64
+	for _, o := range orders {
+		totalSpend += o.TotalAmount
+	}
+	daysSinceLast := time.Since(orders[0].CreatedAt).Hours() / 24.0
+	score := 0.2
+	riskLevel := "Low"
+	suggestedDiscount := 0
+	strategy := "Maintain engagement with loyalty rewards and new arrival updates."
+	factors := []string{
+		fmt.Sprintf("%d order(s) totaling %.2f", len(orders), totalSpend),
+		fmt.Sprintf("Last order %.0f day(s) ago", daysSinceLast),
+	}
+
+	if daysSinceLast > 60 {
+		score = 0.82
+		riskLevel = "High"
+		suggestedDiscount = 15
+		strategy = "Send a win-back offer with a 15% limited-time voucher."
+	} else if daysSinceLast > 30 || len(orders) == 1 {
+		score = 0.48
+		riskLevel = "Medium"
+		suggestedDiscount = 10
+		strategy = "Send a repeat-visit reminder with a 10% loyalty perk."
+	}
+
+	return &domain.ChurnRisk{
+		ChurnRiskScore:    score,
+		RiskLevel:         riskLevel,
+		PrimaryFactors:    factors,
+		RetentionStrategy: strategy,
+		SuggestedDiscount: suggestedDiscount,
+	}
+}
+
 func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 	// 1. Fetch Customer Data
 	customer, err := s.repo.GetUserByID(customerID)
@@ -265,7 +288,7 @@ func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 		return nil, fmt.Errorf("failed to fetch customer: %w", err)
 	}
 
-	// 2. Fetch Purchase History (Last 5 orders)
+	// 2. Fetch Purchase History (Last 5 orders for this customer)
 	type OrderHistory struct {
 		Date     string  `json:"date"`
 		Total    float64 `json:"total"`
@@ -273,17 +296,17 @@ func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 		Discount float64 `json:"discount"`
 	}
 	var orders []domain.Order
-	if err := s.db.Where("user_id = ?", customerID).Order("created_at desc").Limit(5).Find(&orders).Error; err != nil {
+	if err := s.db.Preload("OrderItems").Where("customer_id = ?", customerID).Order("created_at desc").Limit(5).Find(&orders).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch orders: %w", err)
 	}
 
-	var purchaseHistory []OrderHistory
+	purchaseHistory := make([]OrderHistory, 0, len(orders))
 	for _, order := range orders {
 		purchaseHistory = append(purchaseHistory, OrderHistory{
 			Date:     order.CreatedAt.Format("2006-01-02"),
 			Total:    order.TotalAmount,
-			Items:    len(order.OrderItems), // Fixed field name
-			Discount: order.DiscountAmount,  // Fixed field name
+			Items:    len(order.OrderItems),
+			Discount: order.DiscountAmount,
 		})
 	}
 
@@ -291,22 +314,16 @@ func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 	payload := map[string]interface{}{
 		"customer_data": map[string]interface{}{
 			"id":         customer.ID,
-			"name":       customer.FirstName + " " + customer.LastName,
+			"name":       strings.TrimSpace(customer.FirstName + " " + customer.LastName),
 			"email":      customer.Email,
 			"created_at": customer.CreatedAt.Format("2006-01-02"),
 		},
 		"purchase_history": purchaseHistory,
 	}
 
-	// 4. Call AI Service
-	if s.cfg.AIServiceURL == "" {
-		// Fallback if AI service is not configured
-		return &domain.ChurnRisk{
-			ChurnRiskScore:    0.0,
-			RiskLevel:         "Unknown",
-			PrimaryFactors:    []string{"AI Service not configured"},
-			RetentionStrategy: "N/A",
-		}, nil
+	// 4. Call AI Service (with deterministic RFM fallback when AI service is unavailable)
+	if s.cfg == nil || s.cfg.AIServiceURL == "" {
+		return computeHeuristicChurnRisk(orders, "Heuristic RFM model (AI service unconfigured)"), nil
 	}
 
 	jsonData, err := json.Marshal(payload)
@@ -314,19 +331,20 @@ func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 		return nil, fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	resp, err := http.Post(s.cfg.AIServiceURL+"/predict-churn", "application/json", bytes.NewBuffer(jsonData))
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Post(s.cfg.AIServiceURL+"/predict-churn", "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
-		return nil, fmt.Errorf("failed to call AI service: %w", err)
+		return computeHeuristicChurnRisk(orders, "Heuristic RFM fallback (AI service unreachable)"), nil
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ai service returned status: %d", resp.StatusCode)
+		return computeHeuristicChurnRisk(orders, fmt.Sprintf("Heuristic RFM fallback (AI status %d)", resp.StatusCode)), nil
 	}
 
 	var result domain.ChurnRisk
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode AI response: %w", err)
+		return computeHeuristicChurnRisk(orders, "Heuristic RFM fallback (invalid AI response)"), nil
 	}
 
 	return &result, nil

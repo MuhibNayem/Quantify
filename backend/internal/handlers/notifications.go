@@ -6,6 +6,7 @@ import (
 	"inventory/backend/internal/repository"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
@@ -72,7 +73,7 @@ func (h *NotificationHandler) ListNotifications(c *gin.Context) {
 	}
 
 	var isRead *bool
-	if isReadQuery, ok := c.GetQuery("isRead"); ok {
+	if isReadQuery, ok := c.GetQuery("isRead"); ok && strings.TrimSpace(isReadQuery) != "" {
 		val, err := strconv.ParseBool(isReadQuery)
 		if err != nil {
 			c.Error(appErrors.NewAppError("Invalid isRead query parameter", http.StatusBadRequest, err))
@@ -81,12 +82,52 @@ func (h *NotificationHandler) ListNotifications(c *gin.Context) {
 		isRead = &val
 	}
 
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	notifType := strings.TrimSpace(c.Query("type"))
+	search := strings.TrimSpace(c.Query("search"))
 
-	notifications, err := h.repo.GetNotificationsByUserID(uint(userID), isRead, limit, offset)
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	if err != nil || limit < 1 {
+		limit = 20
+	} else if limit > 100 {
+		limit = 100
+	}
+
+	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if err != nil || offset < 0 {
+		offset = 0
+	}
+
+	notifications, total, err := h.repo.QueryNotificationsByUserID(uint(userID), repository.NotificationFilter{
+		IsRead: isRead,
+		Type:   notifType,
+		Search: search,
+		Limit:  limit,
+		Offset: offset,
+	})
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to fetch notifications", http.StatusInternalServerError, err))
+		return
+	}
+
+	if c.Query("includeMeta") == "true" {
+		unreadCount, err := h.repo.GetUnreadNotificationCountByUserID(uint(userID))
+		if err != nil {
+			c.Error(appErrors.NewAppError("Failed to fetch unread notification count", http.StatusInternalServerError, err))
+			return
+		}
+		types, err := h.repo.GetNotificationTypesByUserID(uint(userID))
+		if err != nil {
+			c.Error(appErrors.NewAppError("Failed to fetch notification types", http.StatusInternalServerError, err))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"items":       notifications,
+			"total":       total,
+			"unreadCount": unreadCount,
+			"types":       types,
+			"limit":       limit,
+			"offset":      offset,
+		})
 		return
 	}
 
@@ -216,9 +257,104 @@ func (h *NotificationHandler) MarkAllNotificationsAsRead(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "All notifications marked as read"})
 }
 
+// MarkNotificationAsUnread marks a specific notification as unread for the authenticated user.
+func (h *NotificationHandler) MarkNotificationAsUnread(c *gin.Context) {
+	authUserID := c.GetUint("user_id")
+	if authUserID == 0 {
+		c.Error(appErrors.NewAppError("Unauthenticated", http.StatusUnauthorized, nil))
+		return
+	}
+
+	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid user ID", http.StatusBadRequest, err))
+		return
+	}
+	notificationID, err := strconv.ParseUint(c.Param("notificationId"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid notification ID", http.StatusBadRequest, err))
+		return
+	}
+
+	if authUserID != uint(userID) {
+		c.Error(appErrors.NewAppError("Forbidden", http.StatusForbidden, nil))
+		return
+	}
+
+	if err := h.repo.MarkNotificationAsUnread(uint(notificationID), uint(userID)); err != nil {
+		c.Error(appErrors.NewAppError("Failed to mark notification as unread", http.StatusInternalServerError, err))
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Notification marked as unread"})
+}
+
+// DeleteNotification removes a single notification belonging to the authenticated user.
+func (h *NotificationHandler) DeleteNotification(c *gin.Context) {
+	authUserID := c.GetUint("user_id")
+	if authUserID == 0 {
+		c.Error(appErrors.NewAppError("Unauthenticated", http.StatusUnauthorized, nil))
+		return
+	}
+
+	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid user ID", http.StatusBadRequest, err))
+		return
+	}
+	notificationID, err := strconv.ParseUint(c.Param("notificationId"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid notification ID", http.StatusBadRequest, err))
+		return
+	}
+
+	if authUserID != uint(userID) {
+		c.Error(appErrors.NewAppError("Forbidden", http.StatusForbidden, nil))
+		return
+	}
+
+	if err := h.repo.DeleteNotification(uint(notificationID), uint(userID)); err != nil {
+		c.Error(appErrors.NewAppError("Failed to delete notification", http.StatusInternalServerError, err))
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Notification deleted"})
+}
+
+// DeleteReadNotifications deletes all read notifications belonging to the authenticated user.
+func (h *NotificationHandler) DeleteReadNotifications(c *gin.Context) {
+	authUserID := c.GetUint("user_id")
+	if authUserID == 0 {
+		c.Error(appErrors.NewAppError("Unauthenticated", http.StatusUnauthorized, nil))
+		return
+	}
+
+	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.Error(appErrors.NewAppError("Invalid user ID", http.StatusBadRequest, err))
+		return
+	}
+
+	if authUserID != uint(userID) {
+		c.Error(appErrors.NewAppError("Forbidden", http.StatusForbidden, nil))
+		return
+	}
+
+	deleted, err := h.repo.DeleteReadNotifications(uint(userID))
+	if err != nil {
+		c.Error(appErrors.NewAppError("Failed to clear read notifications", http.StatusInternalServerError, err))
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Read notifications cleared",
+		"deleted": deleted,
+	})
+}
+
 // BroadcastNotificationRequest defines the payload for broadcasting a notification.
 type BroadcastNotificationRequest struct {
-	Permission string `json:"permission" binding:"required"`
+	Permission string `json:"permission"`
 	Title      string `json:"title" binding:"required"`
 	Message    string `json:"message" binding:"required"`
 	Type       string `json:"type" binding:"required"`
@@ -244,6 +380,11 @@ func (h *NotificationHandler) BroadcastNotification(c *gin.Context) {
 		return
 	}
 
+	permission := strings.TrimSpace(req.Permission)
+	if permission == "" {
+		permission = "notifications.read"
+	}
+
 	notification := domain.Notification{
 		Type:    req.Type,
 		Title:   req.Title,
@@ -251,7 +392,7 @@ func (h *NotificationHandler) BroadcastNotification(c *gin.Context) {
 		Payload: req.Payload,
 	}
 
-	if err := h.repo.CreateNotificationsForPermission(req.Permission, notification); err != nil {
+	if err := h.repo.CreateNotificationsForPermission(permission, notification); err != nil {
 		c.Error(appErrors.NewAppError("Failed to broadcast notification", http.StatusInternalServerError, err))
 		return
 	}

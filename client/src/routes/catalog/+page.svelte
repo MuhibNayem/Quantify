@@ -11,11 +11,22 @@
 	import { getDetailConfig, type CatalogTab, type DetailConfig } from '$lib/catalog/detailSections';
 	import { PlusCircle, RefreshCcw, Zap } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
+	import { invalidateCache } from '$lib/cache';
 	import { goto } from '$app/navigation';
 	import { t } from '$lib/i18n';
 
 	let activeTab = $state<CatalogTab>('products');
 	let refreshToken = $state(0);
+
+	function syncCatalog() {
+		invalidateCache('products:');
+		invalidateCache('categories:');
+		invalidateCache('subcategories:');
+		invalidateCache('suppliers:');
+		invalidateCache('locations:');
+		refreshToken++;
+		toast.success('Catalog refreshed');
+	}
 
 	let selectedResourceId = $state<number | null>(null);
 	let isModalOpen = $state(false);
@@ -69,7 +80,7 @@
 			</div>
 
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-				<Button onclick={() => refreshToken++} class={btnPrimary}>
+				<Button onclick={syncCatalog} class={btnPrimary}>
 					<RefreshCcw class="h-4 w-4" />
 					{$t('catalog.hero.sync_data')}
 				</Button>

@@ -37,7 +37,7 @@
 	class={cn('toaster group', className)}
 	toastOptions={{
 		class:
-			'group-[.toaster]:bg-card group-[.toaster]:border-border group-[.toaster]:text-foreground group-[.toaster]:rounded-lg group-[.toaster]:shadow-lg',
+			'glass-float group-[.toaster]:border-border/80 group-[.toaster]:text-foreground group-[.toaster]:rounded-xl group-[.toaster]:shadow-xl',
 		descriptionClass: 'group-[.toast]:text-muted-foreground',
 		actionButtonClass: 'group-[.toast]:bg-primary group-[.toast]:text-primary-foreground',
 		cancelButtonClass: 'group-[.toast]:bg-muted group-[.toast]:text-foreground',

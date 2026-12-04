@@ -21,7 +21,15 @@ func setupSalesTestDB(t *testing.T) *gorm.DB {
 	dsn := fmt.Sprintf("file:sales-test-%d?mode=memory&cache=shared", time.Now().UnixNano())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&domain.Order{}))
+	require.NoError(t, db.AutoMigrate(
+		&domain.User{},
+		&domain.Unit{},
+		&domain.Product{},
+		&domain.Order{},
+		&domain.OrderItem{},
+		&domain.OrderPayment{},
+		&domain.Return{},
+	))
 	return db
 }
 

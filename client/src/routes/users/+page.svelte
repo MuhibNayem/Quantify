@@ -10,7 +10,10 @@
 	import DetailsModal from '$lib/components/DetailsModal.svelte';
 	import type { DetailBuilderContext, DetailSection } from '$lib/components/DetailsModal.svelte';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog.svelte';
-	import { UserCheck, Shield, ClipboardList, CheckCircle2, Pencil } from 'lucide-svelte';
+	import { Select } from '$lib/components/ui/select';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { DataGrid, type DataGridColumn, type DataGridSort } from '$lib/components/ui/data-grid';
+	import { UserCheck, Shield, ClipboardList, CheckCircle2, Pencil, Mail, Loader2 } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 	import { goto } from '$app/navigation';
@@ -35,6 +38,11 @@
 	let activeTab = $state<TabValue>('all');
 	let searchTerm = $state('');
 	let users = $state<UserSummary[]>([]);
+	let totalUsers = $state(0);
+	let currentPage = $state(1);
+	let pageSize = $state(20);
+	let columnFilters = $state<Record<string, string>>({});
+	let sortState = $state<DataGridSort>({ key: 'createdAt', direction: 'descending' });
 	let listLoading = $state(false);
 
 	let selectedUser = $state<UserSummary | null>(null);
@@ -51,7 +59,9 @@
 	let detailModalOpen = $state(false);
 	let detailResourceId = $state<number | null>(null);
 	let detailModalSubtitle = $state<string | null>(null);
+	let editDrawerOpen = $state(false);
 	let roles = $state<Role[]>([]);
+	const roleOptions = $derived(roles.map((r) => ({ value: r.Name, label: r.Name })));
 
 	const userStatusBadge = (isActive: boolean) =>
 		isActive
@@ -132,15 +142,81 @@
 		form.address = user.Address || '';
 	};
 
+	const userColumns = $derived<DataGridColumn<UserSummary>[]>([
+		{
+			key: 'id',
+			label: $t('users.table.id'),
+			type: 'number',
+			align: 'left',
+			sortable: false,
+			filterable: false,
+			accessor: (u) => u.ID
+		},
+		{
+			key: 'username',
+			label: $t('users.table.username'),
+			type: 'text',
+			hideable: false,
+			accessor: (u) => u.Username
+		},
+		{
+			key: 'email',
+			label: 'Email',
+			type: 'text',
+			accessor: (u) => u.Email || '—'
+		},
+		{
+			key: 'role',
+			label: $t('users.table.role'),
+			type: 'text',
+			sortable: false,
+			filterType: 'select',
+			filterOptions: roles.map((r) => ({ label: r.Name, value: r.Name })),
+			accessor: (u) => u.Role?.Name || '—'
+		},
+		{
+			key: 'status',
+			label: $t('users.table.status'),
+			type: 'text',
+			filterType: 'select',
+			filterOptions: [
+				{ label: 'Approved', value: 'approved' },
+				{ label: 'Pending', value: 'pending' }
+			],
+			accessor: (u) => (u.IsActive ? 'Approved' : 'Pending')
+		},
+		{
+			key: 'actions',
+			label: $t('users.table.actions'),
+			align: 'right',
+			sortable: false,
+			filterable: false,
+			hideable: false
+		}
+	]);
+
 	const loadUsers = async () => {
 		listLoading = true;
 		try {
-			const params: Record<string, unknown> = {};
-			if (activeTab !== 'all') params.status = activeTab;
+			const effectiveStatus = columnFilters.status || (activeTab !== 'all' ? activeTab : '');
+			const params: Record<string, unknown> = {
+				page: currentPage,
+				limit: pageSize
+			};
+			if (effectiveStatus) params.status = effectiveStatus;
 			if (searchTerm.trim()) params.q = searchTerm.trim();
+			if (columnFilters.username?.trim()) params.username = columnFilters.username.trim();
+			if (columnFilters.email?.trim()) params.email = columnFilters.email.trim();
+			if (columnFilters.role?.trim()) params.role = columnFilters.role.trim();
+			if (sortState) {
+				params.sortBy = sortState.key;
+				params.sortDir = sortState.direction === 'ascending' ? 'asc' : 'desc';
+			}
+
 			const response = await usersApi.list(params);
 			const data = response.users || [];
 			users = data;
+			totalUsers = Number(response.totalItems ?? data.length);
 
 			if (data.length === 0) {
 				selectedUser = null;
@@ -158,7 +234,8 @@
 	};
 
 	// Load users when activeTab changes
-	let initialLoadDone = false;
+	let initialLoadDone = $state(false);
+	let savingUser = $state(false);
 
 	onMount(async () => {
 		try {
@@ -195,11 +272,7 @@
 
 	const editUser = (user: UserSummary) => {
 		selectUser(user);
-		// Scroll to form
-		const formElement = document.getElementById('user-edit-form');
-		if (formElement) {
-			formElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-		}
+		editDrawerOpen = true;
 	};
 
 	const openUserDetails = (user: UserSummary) => {
@@ -211,10 +284,10 @@
 
 	const updateUser = async () => {
 		if (!selectedUser) return;
+		savingUser = true;
 		try {
 			await usersApi.update(selectedUser.ID, {
 				username: form.username,
-				password: form.password || undefined,
 				role: form.role,
 				firstName: form.firstName || undefined,
 				lastName: form.lastName || undefined,
@@ -222,11 +295,33 @@
 				phoneNumber: form.phoneNumber || undefined,
 				address: form.address || undefined
 			});
+			if (form.password) {
+				await usersApi.resetPassword(selectedUser.ID, form.password);
+				form.password = '';
+			}
 			toast.success('User updated');
+			editDrawerOpen = false;
 			await loadUsers();
 		} catch (error: any) {
 			const errorMessage = error.response?.data?.error || 'Unable to update user';
 			toast.error('Failed to Update User', { description: errorMessage });
+		} finally {
+			savingUser = false;
+		}
+	};
+
+	const sendResetLink = async () => {
+		if (!selectedUser?.Email) {
+			toast.error('This user has no email address');
+			return;
+		}
+		try {
+			await usersApi.requestPasswordReset(selectedUser.Email);
+			toast.success('Reset link requested', { description: selectedUser.Email });
+		} catch (error: any) {
+			toast.error('Could not request a reset link', {
+				description: error.response?.data?.error || 'Please try again later'
+			});
 		}
 	};
 
@@ -302,260 +397,319 @@
 	/>
 
 	<!-- MAIN CONTENT -->
-	<div class="mt-6 space-y-4">
-		<!-- Search & Filter -->
-		<section class="panel overflow-hidden" data-animate="fade-up" style="animation-delay: 80ms;">
-			<div class="panel-body space-y-4">
-				<div class="flex flex-col gap-3 sm:flex-row">
-					<Input
-						class="{inputClass} flex-1"
-						placeholder={$t('users.filters.search_placeholder')}
-						value={searchTerm}
-						oninput={(event) => (searchTerm = event.currentTarget.value)}
-						onkeydown={(event) => event.key === 'Enter' && handleSearch()}
-					/>
-					<Button class="btn-soothe h-11 shrink-0 px-5" onclick={handleSearch}>
-						{$t('users.filters.search_btn')}
-					</Button>
-				</div>
+	<div class="mt-6 space-y-4" data-animate="fade-up" style="animation-delay: 80ms;">
+		<DataGrid
+			caption="Users"
+			rows={users}
+			columns={userColumns}
+			getRowKey={(u) => u.ID}
+			loading={listLoading}
+			serverSide
+			bind:page={currentPage}
+			bind:pageSize={pageSize}
+			totalItems={totalUsers}
+			bind:searchValue={searchTerm}
+			searchPlaceholder={$t('users.filters.search_placeholder')}
+			exportFilename="users"
+			itemLabel="users"
+			onPageChange={(p) => {
+				currentPage = p;
+				void loadUsers();
+			}}
+			onPageSizeChange={(s) => {
+				pageSize = s;
+				currentPage = 1;
+				void loadUsers();
+			}}
+			onSearchChange={(q) => {
+				searchTerm = q;
+				currentPage = 1;
+				void loadUsers();
+			}}
+			onFilterChange={(f) => {
+				columnFilters = f;
+				currentPage = 1;
+				void loadUsers();
+			}}
+			onSortChange={(s) => {
+				sortState = s;
+				currentPage = 1;
+				void loadUsers();
+			}}
+			onRefresh={() => void loadUsers()}
+			onRowClick={(item) => openUserDetails(item)}
+			rowClass={(item) =>
+				selectedUser?.ID === item.ID
+					? 'bg-muted/60 shadow-[inset_2px_0_0_0_hsl(var(--primary))]'
+					: ''
+			}
+		>
+			{#snippet toolbarLeft()}
 				<div
-					class="inline-flex w-full flex-wrap items-center gap-1 rounded-md border border-border/70 bg-muted/50 p-1 sm:w-auto"
+					class="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/70 bg-muted/40 p-0.5 text-xs"
 					role="tablist"
 				>
-					{#each tabFilters as tab}
-						<Button
-							variant="ghost"
-							size="sm"
+					{#each tabFilters as tab (tab.value)}
+						<button
+							type="button"
 							role="tab"
 							aria-selected={tab.value === activeTab}
-							class="flex-1 rounded-md px-4 text-sm font-medium sm:flex-none {tab.value ===
-							activeTab
-								? 'bg-card text-foreground shadow-xs ring-1 ring-border'
+							class="rounded-md px-2.5 py-1 font-medium transition-colors {tab.value === activeTab
+								? 'bg-card text-foreground shadow-xs'
 								: 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => (activeTab = tab.value)}
+							onclick={() => {
+								activeTab = tab.value;
+								currentPage = 1;
+							}}
 						>
 							{$t(tab.label)}
-						</Button>
+						</button>
 					{/each}
 				</div>
-			</div>
+			{/snippet}
 
-			<div class="overflow-x-auto">
-				<table class="ledger-table">
-					<thead>
-						<tr>
-							<th>{$t('users.table.id')}</th>
-							<th>{$t('users.table.username')}</th>
-							<th>{$t('users.table.role')}</th>
-							<th>{$t('users.table.status')}</th>
-							<th class="text-right">{$t('users.table.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#if listLoading}
-							{#each Array(4) as _, i}
-								<tr>
-									<td colspan="5">
-										<Skeleton class="h-6 w-full bg-muted" />
-									</td>
-								</tr>
-							{/each}
-						{:else if users.length === 0}
-							<tr>
-								<td colspan="5" class="py-14 text-center">
-									<div class="flex flex-col items-center gap-2">
-										<span
-											class="flex h-12 w-12 items-center justify-center rounded-lg bg-muted text-muted-foreground ring-1 ring-border"
-										>
-											<UserCheck class="h-5 w-5" />
-										</span>
-										<p class="text-sm font-medium text-foreground">{$t('users.table.empty')}</p>
-										<p class="text-xs text-muted-foreground">
-											Try a different filter or search term.
-										</p>
-									</div>
-								</td>
-							</tr>
-						{:else}
-							{#each users as item}
-								<tr
-									class={selectedUser?.ID === item.ID
-										? 'cursor-pointer bg-muted/60 shadow-[inset_2px_0_0_0_hsl(var(--primary))]'
-										: 'cursor-pointer'}
-									onclick={() => openUserDetails(item)}
-								>
-									<td class="num-mono text-xs text-muted-foreground">#{item.ID}</td>
-									<td class="font-medium text-foreground">{item.Username}</td>
-									<td>
-										<span class="badge-info">{item.Role.Name}</span>
-									</td>
-									<td>
-										<span class={item.IsActive ? 'badge-success' : 'badge-warning'}>
-											{item.IsActive ? $t('users.status.approved') : $t('users.status.pending')}
-										</span>
-									</td>
-									<td>
-										<div class="flex items-center justify-end gap-1">
-											<Button
-												size="sm"
-												variant="ghost"
-												disabled={item.IsActive}
-												class="h-8 px-2.5 text-xs font-semibold text-success hover:bg-success/10 hover:text-success"
-												onclick={(event: MouseEvent) => {
-													event.stopPropagation();
-													approveUser(item.ID);
-												}}
-											>
-												Approve
-											</Button>
-											<Button
-												size="sm"
-												variant="ghost"
-												class="h-8 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-												onclick={(event: MouseEvent) => {
-													event.stopPropagation();
-													editUser(item);
-												}}
-											>
-												<Pencil class="mr-1 h-3.5 w-3.5" />
-												{$t('users.table.edit')}
-											</Button>
-											<Button
-												size="sm"
-												variant="ghost"
-												class="h-8 px-2.5 text-xs font-medium text-danger hover:bg-danger/10 hover:text-danger"
-												onclick={(event: MouseEvent) => {
-													event.stopPropagation();
-													deleteUser(item.ID, item.Username);
-												}}
-											>
-												{$t('users.table.delete')}
-											</Button>
-										</div>
-									</td>
-								</tr>
-							{/each}
-						{/if}
-					</tbody>
-				</table>
-			</div>
-		</section>
-
-		<!-- User Details -->
-		<section
-			id="user-edit-form"
-			class="panel overflow-hidden"
-			data-animate="fade-up"
-			style="animation-delay: 140ms;"
-		>
-			<div class="panel-header items-start">
-				<div class="space-y-0.5">
-					<h2 class="section-title">{$t('users.form.title')}</h2>
-					<p class="text-sm text-muted-foreground">{$t('users.form.subtitle')}</p>
-				</div>
-				{#if selectedUser}
-					<span class="num-mono text-xs text-muted-foreground">
-						{$t('users.form.editing')} #{selectedUser.ID}
+			{#snippet cell({ row: item, column })}
+				{#if column.key === 'id'}
+					<span class="num-mono text-xs text-muted-foreground">#{item.ID}</span>
+				{:else if column.key === 'username'}
+					<span class="font-medium text-foreground">{item.Username}</span>
+				{:else if column.key === 'email'}
+					<span class="text-xs text-muted-foreground">{item.Email || '—'}</span>
+				{:else if column.key === 'role'}
+					<span class="badge-info">{item.Role?.Name || '—'}</span>
+				{:else if column.key === 'status'}
+					<span class={item.IsActive ? 'badge-success' : 'badge-warning'}>
+						{item.IsActive ? $t('users.status.approved') : $t('users.status.pending')}
 					</span>
+				{:else if column.key === 'actions'}
+					<div class="flex items-center justify-end gap-1" onclick={(e) => e.stopPropagation()}>
+						<Button
+							size="sm"
+							variant="ghost"
+							disabled={item.IsActive}
+							class="h-8 px-2.5 text-xs font-semibold text-success hover:bg-success/10 hover:text-success"
+							onclick={() => approveUser(item.ID)}
+						>
+							Approve
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							class="h-8 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+							onclick={() => editUser(item)}
+						>
+							<Pencil class="mr-1 h-3.5 w-3.5" />
+							{$t('users.table.edit')}
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							class="h-8 px-2.5 text-xs font-medium text-danger hover:bg-danger/10 hover:text-danger"
+							onclick={() => deleteUser(item.ID, item.Username)}
+						>
+							{$t('users.table.delete')}
+						</Button>
+					</div>
 				{/if}
-			</div>
-			{#if !selectedUser}
-				<div class="panel-body">
-					<p class="text-sm text-muted-foreground">{$t('users.form.select_prompt')}</p>
-				</div>
-			{:else}
-				<div class="panel-body space-y-6">
-					<!-- Credentials -->
-					<div class="space-y-3">
-						<p class="overline">{$t('users.form.sections.credentials')}</p>
-						<div class="grid gap-3 sm:grid-cols-2">
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.username')}
-								bind:value={form.username}
-							/>
-							<Input
-								type="password"
-								class={inputClass}
-								placeholder={$t('users.form.fields.password_placeholder')}
-								bind:value={form.password}
-							/>
-						</div>
-						<select bind:value={form.role} aria-label={$t('users.form.fields.select_role')}>
-							<option value="" disabled>{$t('users.form.fields.select_role')}</option>
-							{#each roles as role}
-								<option value={role.Name}>{role.Name}</option>
-							{/each}
-						</select>
-					</div>
-
-					<!-- Personal Info -->
-					<div class="space-y-3">
-						<p class="overline">{$t('users.form.sections.personal')}</p>
-						<div class="grid gap-3 sm:grid-cols-2">
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.first_name')}
-								bind:value={form.firstName}
-							/>
-							<Input
-								class={inputClass}
-								placeholder={$t('users.form.fields.last_name')}
-								bind:value={form.lastName}
-							/>
-							<Input
-								type="email"
-								class={inputClass}
-								placeholder={$t('users.form.fields.email')}
-								bind:value={form.email}
-							/>
-							<Input
-								type="tel"
-								class={inputClass}
-								placeholder={$t('users.form.fields.phone')}
-								bind:value={form.phoneNumber}
-							/>
-							<Input
-								class="{inputClass} sm:col-span-2"
-								placeholder={$t('users.form.fields.address')}
-								bind:value={form.address}
-							/>
-						</div>
-					</div>
-
-					<div class="flex flex-col gap-2.5 border-t border-border/70 pt-4 sm:flex-row">
-						{#if auth.hasPermission('users.manage')}
-							<Button class="btn-soothe h-11 flex-1 font-semibold" onclick={updateUser}>
-								{$t('users.form.buttons.save')}
-							</Button>
-							<Button
-								variant="outline"
-								class="h-11 flex-1 font-semibold"
-								onclick={() => approveUser()}
-								disabled={selectedUser.IsActive}
-							>
-								{$t('users.form.buttons.approve')}
-							</Button>
-							<Button
-								variant="ghost"
-								class="h-11 flex-1 border border-danger/25 font-semibold text-danger hover:bg-danger/10 hover:text-danger"
-								onclick={() => deleteUser()}
-							>
-								{$t('users.form.buttons.delete')}
-							</Button>
-						{:else}
-							<div
-								class="w-full rounded-md border border-warning/25 bg-warning/10 p-4 text-center text-sm text-warning"
-							>
-								{$t('users.form.read_only')}
-							</div>
-						{/if}
-					</div>
-				</div>
-			{/if}
-		</section>
+			{/snippet}
+		</DataGrid>
 	</div>
 </div>
+
+<FormDrawer
+	bind:open={editDrawerOpen}
+	size="lg"
+	overline="Access Control · User Profile"
+	title={selectedUser ? `Edit ${selectedUser.Username}` : $t('users.form.title')}
+	subtitle={$t('users.form.subtitle')}
+	icon={UserCheck}
+>
+	{#if selectedUser}
+		<form
+			id="user-profile-edit-form"
+			method="POST"
+			onsubmit={(e) => {
+				e.preventDefault();
+				updateUser();
+			}}
+			class="space-y-5"
+		>
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">{$t('users.form.sections.credentials')}</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="user-username" class="field-label">
+							{$t('users.form.fields.username')}
+							<span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<Input
+							id="user-username"
+							required
+							autocomplete="username"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.username')}
+							bind:value={form.username}
+						/>
+					</div>
+
+					<div>
+						<label for="user-password" class="field-label">Reset Password</label>
+						<Input
+							id="user-password"
+							type="password"
+							autocomplete="new-password"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.password_placeholder')}
+							bind:value={form.password}
+						/>
+					</div>
+				</div>
+
+				<div>
+					<label class="field-label">Assigned Role</label>
+					<Select
+						bind:value={form.role}
+						options={roleOptions}
+						placeholder={$t('users.form.fields.select_role')}
+						style="h-10"
+					/>
+				</div>
+			</fieldset>
+
+			<fieldset class="form-section space-y-4">
+				<legend class="form-legend">{$t('users.form.sections.personal')}</legend>
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<div>
+						<label for="user-first" class="field-label">{$t('users.form.fields.first_name')}</label>
+						<Input
+							id="user-first"
+							autocomplete="given-name"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.first_name')}
+							bind:value={form.firstName}
+						/>
+					</div>
+
+					<div>
+						<label for="user-last" class="field-label">{$t('users.form.fields.last_name')}</label>
+						<Input
+							id="user-last"
+							autocomplete="family-name"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.last_name')}
+							bind:value={form.lastName}
+						/>
+					</div>
+
+					<div>
+						<label for="user-email" class="field-label">{$t('users.form.fields.email')}</label>
+						<Input
+							id="user-email"
+							type="email"
+							autocomplete="email"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							class="glass-input h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.email')}
+							bind:value={form.email}
+						/>
+					</div>
+
+					<div>
+						<label for="user-phone" class="field-label">{$t('users.form.fields.phone')}</label>
+						<Input
+							id="user-phone"
+							type="tel"
+							autocomplete="tel"
+							class="glass-input num-mono h-10 w-full px-3 text-sm"
+							placeholder={$t('users.form.fields.phone')}
+							bind:value={form.phoneNumber}
+						/>
+					</div>
+				</div>
+
+				<div>
+					<label for="user-address" class="field-label">{$t('users.form.fields.address')}</label>
+					<textarea
+						id="user-address"
+						rows="2"
+						autocomplete="street-address"
+						class="glass-textarea w-full px-3 py-2 text-sm"
+						placeholder={$t('users.form.fields.address')}
+						bind:value={form.address}
+					></textarea>
+				</div>
+			</fieldset>
+		</form>
+	{/if}
+
+	{#snippet footer()}
+		{#if selectedUser && auth.hasPermission('users.manage')}
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap items-center gap-1.5">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="h-9 text-xs"
+						onclick={sendResetLink}
+						disabled={!selectedUser.Email}
+					>
+						<Mail class="mr-1.5 h-3.5 w-3.5" />
+						Reset Link
+					</Button>
+					{#if !selectedUser.IsActive}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class="h-9 text-xs text-success"
+							onclick={() => approveUser()}
+						>
+							{$t('users.form.buttons.approve')}
+						</Button>
+					{/if}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="h-9 text-xs text-danger hover:bg-danger/10"
+						onclick={() => deleteUser()}
+					>
+						{$t('users.form.buttons.delete')}
+					</Button>
+				</div>
+
+				<div class="flex items-center gap-2">
+					<Button type="button" variant="ghost" onclick={() => (editDrawerOpen = false)}>
+						Cancel
+					</Button>
+					<Button
+						type="submit"
+						form="user-profile-edit-form"
+						class="btn-soothe h-10 px-5 text-sm font-semibold"
+						disabled={savingUser}
+					>
+						{#if savingUser}
+							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+						{/if}
+						{$t('users.form.buttons.save')}
+					</Button>
+				</div>
+			</div>
+		{:else}
+			<div class="flex justify-end">
+				<Button type="button" variant="secondary" onclick={() => (editDrawerOpen = false)}>
+					Close
+				</Button>
+			</div>
+		{/if}
+	{/snippet}
+</FormDrawer>
 
 <ConfirmDialog
 	bind:open={deleteDialogOpen}

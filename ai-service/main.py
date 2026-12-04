@@ -132,7 +132,7 @@ async def generate_forecast(request: ForecastRequest):
 
 class ChurnAnalysisRequest(BaseModel):
     customer_data: dict
-    purchase_history: list[dict]
+    purchase_history: list[dict] = []
 
 # Note: Assuming ChurnPredictor needs to be made async too if it uses backend_client
 # For now, we'll assume it's CPU bound or wrapper.

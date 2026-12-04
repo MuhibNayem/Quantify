@@ -60,10 +60,15 @@ var settingDescriptors = map[string]SettingDescriptor{
 	"loyalty.points_earning_rate":    {Type: "number", Validate: numericRange(0, 1)},
 	"loyalty.points_redemption_rate": {Type: "number", Validate: numericRange(0, 1)},
 	"return_window_days":             {Type: "number", Validate: numericRange(0, 365)},
-	"manual_discount_enabled":        {Type: "boolean", Validate: booleanValue},
-	"manual_discount_max_percent":    {Type: "number", Validate: numericRange(0, 100)},
-	"manual_discount_max_amount":     {Type: "number", Validate: numericRange(0, 100000000)},
-	"manual_discount_require_reason": {Type: "boolean", Validate: booleanValue},
+	"manual_discount_enabled":             {Type: "boolean", Validate: booleanValue},
+	"manual_discount_max_percent":         {Type: "number", Validate: numericRange(0, 100)},
+	"manual_discount_max_amount":          {Type: "number", Validate: numericRange(0, 100000000)},
+	"manual_discount_require_reason":      {Type: "boolean", Validate: booleanValue},
+	"price_override_enabled":              {Type: "boolean", Validate: booleanValue},
+	"price_override_require_reason":       {Type: "boolean", Validate: booleanValue},
+	"price_override_max_discount_percent": {Type: "number", Validate: numericRange(0, 100)},
+	"price_override_min_margin_percent":   {Type: "number", Validate: numericRange(0, 100)},
+	"price_override_allow_below_cost":     {Type: "boolean", Validate: booleanValue},
 }
 
 func booleanValue(v string) error {

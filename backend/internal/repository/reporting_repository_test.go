@@ -88,7 +88,7 @@ func seedBaskets(t *testing.T, db *gorm.DB) []domain.Product {
 	}
 	require.NoError(t, db.Create(&products).Error)
 
-	user := domain.User{Username: "buyer", Password: "x"}
+	user := domain.User{Username: "buyer"}
 	require.NoError(t, db.Create(&user).Error)
 
 	now := time.Now()
@@ -186,7 +186,7 @@ func TestCustomerInsights_NetOfReturns(t *testing.T) {
 		&domain.ReturnItem{},
 	))
 
-	customer := domain.User{Username: "alice", Password: "x"}
+	customer := domain.User{Username: "alice"}
 	require.NoError(t, db.Create(&customer).Error)
 	product := domain.Product{SKU: "SKU-RETURN", Name: "Returned product"}
 	require.NoError(t, db.Create(&product).Error)

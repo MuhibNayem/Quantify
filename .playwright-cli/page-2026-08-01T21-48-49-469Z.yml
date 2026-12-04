@@ -1,0 +1,194 @@
+- generic [ref=f3e2]:
+  - link "Skip to main content" [ref=f3e3] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=f3e4]:
+    - complementary [ref=f3e5]:
+      - generic [ref=f3e9]:
+        - generic [ref=f3e10]: Quantify
+        - generic [ref=f3e11]: Inventory OS
+      - navigation [ref=f3e12]:
+        - generic [ref=f3e13]:
+          - generic [ref=f3e14]:
+            - paragraph [ref=f3e15]: Core
+            - link "Overview" [ref=f3e17] [cursor=pointer]:
+              - /url: /
+          - generic [ref=f3e21]:
+            - paragraph [ref=f3e22]: Workspace
+            - generic [ref=f3e23]:
+              - link "Catalog" [ref=f3e24] [cursor=pointer]:
+                - /url: /catalog
+              - link "Operations" [ref=f3e27] [cursor=pointer]:
+                - /url: /operations
+              - link "Time Tracking" [ref=f3e30] [cursor=pointer]:
+                - /url: /time-tracking
+              - link "Intelligence" [ref=f3e33] [cursor=pointer]:
+                - /url: /intelligence
+              - link "POS" [ref=f3e36] [cursor=pointer]:
+                - /url: /pos
+              - link "Orders" [ref=f3e39] [cursor=pointer]:
+                - /url: /orders
+              - link "Purchase Orders" [ref=f3e42] [cursor=pointer]:
+                - /url: /purchase-orders
+              - link "Purchase Returns" [ref=f3e45] [cursor=pointer]:
+                - /url: /purchase-returns
+          - generic [ref=f3e48]:
+            - paragraph [ref=f3e49]: Business
+            - generic [ref=f3e50]:
+              - link "Reports" [ref=f3e51] [cursor=pointer]:
+                - /url: /reports
+              - link "CRM" [ref=f3e54] [cursor=pointer]:
+                - /url: /crm
+              - link "Promotions" [ref=f3e57] [cursor=pointer]:
+                - /url: /promotions
+          - generic [ref=f3e60]:
+            - paragraph [ref=f3e61]: Control
+            - generic [ref=f3e62]:
+              - link "Alerts & Notifications" [ref=f3e63] [cursor=pointer]:
+                - /url: /alerts
+              - link "Bulk Ops" [ref=f3e66] [cursor=pointer]:
+                - /url: /bulk
+              - link "User Access" [ref=f3e69] [cursor=pointer]:
+                - /url: /users
+              - link "Finance" [ref=f3e72] [cursor=pointer]:
+                - /url: /finance
+              - link "Audit Trail" [ref=f3e75] [cursor=pointer]:
+                - /url: /audit
+              - link "Settings" [ref=f3e78] [cursor=pointer]:
+                - /url: /settings
+        - generic [ref=f3e82]:
+          - generic [ref=f3e83]: "N"
+          - generic [ref=f3e84]:
+            - paragraph [ref=f3e85]: nayem.drmc@gmail.com
+            - paragraph [ref=f3e86]: admin
+          - button "Sign out" [ref=f3e87]
+    - generic [ref=f3e89]:
+      - banner [ref=f3e90]:
+        - generic [ref=f3e91]:
+          - textbox "Search products, suppliers, users…" [ref=f3e92]
+          - generic: ⌘K
+        - generic [ref=f3e93]:
+          - button "Refresh data" [ref=f3e94]
+          - button "Toggle table density" [ref=f3e96]
+          - button "Toggle dark mode" [ref=f3e98]
+          - button "Notifications" [ref=f3e100]
+          - generic [ref=f3e102]:
+            - generic [ref=f3e103]: NA
+            - generic [ref=f3e104]:
+              - paragraph [ref=f3e105]: nayem.drmc@gmail.com
+              - paragraph [ref=f3e106]: Online
+      - main [ref=f3e108]:
+        - generic [ref=f3e109]:
+          - generic [ref=f3e110]:
+            - generic [ref=f3e111]:
+              - heading "Overview" [level=1] [ref=f3e112]
+              - paragraph [ref=f3e113]:
+                - generic [ref=f3e114]: Aug 1, 2026
+                - generic [ref=f3e117]: Live
+            - generic [ref=f3e118]:
+              - button "Refresh Data" [ref=f3e119]
+              - link "New Sale" [ref=f3e120] [cursor=pointer]:
+                - /url: /pos
+          - region "Key metrics" [ref=f3e121]:
+            - generic [ref=f3e122]:
+              - paragraph [ref=f3e123]: Active Products
+              - generic [ref=f3e125]:
+                - generic [ref=f3e126]: "0"
+                - paragraph [ref=f3e127]: 0 categories
+            - generic [ref=f3e139]:
+              - paragraph [ref=f3e140]: Demand pulse
+              - generic [ref=f3e142]:
+                - generic [ref=f3e143]: "0"
+                - paragraph [ref=f3e144]: → 0.0% vs prior period
+            - generic [ref=f3e153]:
+              - paragraph [ref=f3e154]: Active Alerts
+              - generic [ref=f3e156]:
+                - generic [ref=f3e157]: "0"
+                - paragraph [ref=f3e158]: all clear no action
+            - generic [ref=f3e170]:
+              - paragraph [ref=f3e171]: Reorder queue
+              - generic [ref=f3e173]:
+                - generic [ref=f3e174]: "0"
+                - paragraph [ref=f3e175]: — suggested
+          - region "Demand pulse" [ref=f3e187]:
+            - generic [ref=f3e188]:
+              - generic [ref=f3e189]:
+                - paragraph [ref=f3e190]: Real-time inventory movement trends
+                - heading "Demand Pulse Analytics" [level=2] [ref=f3e191]
+              - generic [ref=f3e192]: → No Change
+            - generic [ref=f3e193]:
+              - generic [ref=f3e194]:
+                - generic [ref=f3e195]:
+                  - paragraph [ref=f3e196]: Total demand
+                  - generic [ref=f3e197]: "0"
+                  - paragraph [ref=f3e198]: units · last 7 days
+                - generic [ref=f3e199]:
+                  - generic [ref=f3e200]:
+                    - generic [ref=f3e201]: Peak day
+                    - generic [ref=f3e202]: Day 0 · 1
+                  - generic [ref=f3e203]:
+                    - generic [ref=f3e204]: Daily average
+                    - generic [ref=f3e205]: "0"
+              - generic [ref=f3e206]:
+                - figure [ref=f3e210]:
+                  - generic [ref=f3e214]:
+                    - img [ref=f3e216]:
+                      - generic [ref=f3e217]: "1"
+                    - img [ref=f3e219]:
+                      - generic [ref=f3e220]: "2"
+                    - img [ref=f3e222]:
+                      - generic [ref=f3e223]: "3"
+                    - img [ref=f3e225]:
+                      - generic [ref=f3e226]: "4"
+                    - img [ref=f3e228]:
+                      - generic [ref=f3e229]: "5"
+                    - img [ref=f3e231]:
+                      - generic [ref=f3e232]: "6"
+                    - img [ref=f3e234]:
+                      - generic [ref=f3e235]: "7"
+                - generic [ref=f3e236]:
+                  - generic [ref=f3e237]: Day 1
+                  - generic [ref=f3e238]: 📊 Based on sales velocity & stock buffers
+                  - generic [ref=f3e239]: Day 7
+          - generic [ref=f3e240]:
+            - generic [ref=f3e241]:
+              - generic [ref=f3e243]:
+                - paragraph [ref=f3e244]: Requires immediate attention
+                - heading "Needs attention" [level=2] [ref=f3e245]
+              - generic [ref=f3e246]: All systems normal
+              - link "View all alerts →" [ref=f3e249] [cursor=pointer]:
+                - /url: /alerts
+            - generic [ref=f3e250]:
+              - generic [ref=f3e251]:
+                - paragraph [ref=f3e252]: By severity
+                - heading "Alert mix" [level=2] [ref=f3e253]
+              - generic [ref=f3e254]: All systems normal
+            - generic [ref=f3e257]:
+              - generic [ref=f3e258]:
+                - paragraph [ref=f3e259]: Recently added or updated SKUs
+                - heading "Fresh Inventory" [level=2] [ref=f3e260]
+              - table [ref=f3e262]:
+                - rowgroup [ref=f3e263]:
+                  - row [ref=f3e264]:
+                    - columnheader "SKU" [ref=f3e265]
+                    - columnheader "Product Name" [ref=f3e266]
+                    - columnheader "Status" [ref=f3e267]
+                - rowgroup [ref=f3e268]:
+                  - row [ref=f3e269]:
+                    - cell "No recent inventory changes" [ref=f3e270]
+          - generic [ref=f3e271]:
+            - generic [ref=f3e272]:
+              - paragraph [ref=f3e273]: AI-powered reorder suggestions
+              - heading "Procurement Intelligence" [level=2] [ref=f3e274]
+            - table [ref=f3e276]:
+              - rowgroup [ref=f3e277]:
+                - row [ref=f3e278]:
+                  - columnheader "Product" [ref=f3e279]
+                  - columnheader "On hand" [ref=f3e280]
+                  - columnheader "Suggested Qty" [ref=f3e281]
+                  - columnheader "Supplier" [ref=f3e282]
+                  - columnheader "Status" [ref=f3e283]
+              - rowgroup [ref=f3e284]:
+                - row [ref=f3e285]:
+                  - cell "No pending suggestions" [ref=f3e286]
+  - generic:
+    - region "Notifications alt+T"

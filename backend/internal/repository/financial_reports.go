@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"inventory/backend/internal/domain"
+	"math"
 	"strconv"
 	"time"
 )
@@ -161,8 +162,13 @@ func (r *reportsRepository) GetTaxLiabilityReport(startDate, endDate time.Time) 
 		tax = taxAmount.Float64
 	}
 
+	effectiveRate := taxRate * 100
+	if tax > 0 && taxable > 0 && (effectiveRate == 0 || math.Abs((tax/taxable)*100-effectiveRate) > 0.05) {
+		effectiveRate = math.Round((tax/taxable)*10000) / 100
+	}
+
 	stats = append(stats, TaxLiabilityStats{
-		TaxRate:       taxRate * 100,
+		TaxRate:       effectiveRate,
 		TaxableAmount: taxable,
 		TaxAmount:     tax,
 	})

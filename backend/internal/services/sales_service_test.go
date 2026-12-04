@@ -35,6 +35,10 @@ func setupSalesTestDB(t *testing.T) *gorm.DB {
 		&domain.User{},
 		&domain.AuditLog{},
 		&domain.SystemSetting{},
+		&domain.PriceBook{},
+		&domain.PriceRule{},
+		&domain.CustomerPriceBook{},
+		&domain.CustomerPrice{},
 	))
 	addLedgerToTestDB(t, db)
 	return db
@@ -62,6 +66,10 @@ func setupSalesTestDBWithFile(t *testing.T) *gorm.DB {
 		&domain.User{},
 		&domain.AuditLog{},
 		&domain.SystemSetting{},
+		&domain.PriceBook{},
+		&domain.PriceRule{},
+		&domain.CustomerPriceBook{},
+		&domain.CustomerPrice{},
 	))
 	addLedgerToTestDB(t, db)
 	return db
@@ -80,6 +88,7 @@ func addLedgerToTestDB(t *testing.T, db *gorm.DB) {
 		&domain.PaymentAllocation{},
 		&domain.CashDrawerSession{},
 		&domain.CashDrop{},
+		&domain.AccountingPeriod{},
 	))
 	accounts := []domain.Account{
 		{Code: domain.AccountCodeCash, Name: "Cash", Type: domain.AccountAsset},
@@ -89,6 +98,7 @@ func addLedgerToTestDB(t *testing.T, db *gorm.DB) {
 		{Code: domain.AccountCodeSalesRevenue, Name: "Revenue", Type: domain.AccountRevenue},
 		{Code: domain.AccountCodeSalesDiscounts, Name: "Sales Discounts", Type: domain.AccountRevenue},
 		{Code: domain.AccountCodeSalesReturns, Name: "Sales Returns", Type: domain.AccountRevenue},
+		{Code: domain.AccountCodeInventoryAdjustmentGain, Name: "Inventory Gain", Type: domain.AccountRevenue},
 		{Code: domain.AccountCodeCOGS, Name: "COGS", Type: domain.AccountExpense},
 		{Code: domain.AccountCodeShrinkageExpense, Name: "Shrinkage", Type: domain.AccountExpense},
 	}

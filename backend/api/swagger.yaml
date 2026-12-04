@@ -22,9 +22,46 @@ definitions:
         type: string
     required:
     - message
-    - permission
     - title
     - type
+    type: object
+  internal_handlers.RecordPaymentRequest:
+    properties:
+      allocations:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_services.PaymentAllocationInput'
+        type: array
+      amount:
+        type: number
+      customerId:
+        type: integer
+      method:
+        type: string
+      notes:
+        type: string
+    required:
+    - amount
+    - customerId
+    - method
+    type: object
+  internal_handlers.RecordSupplierPaymentRequest:
+    properties:
+      allocations:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_services.SupplierPaymentAllocationInput'
+        type: array
+      amount:
+        type: number
+      method:
+        type: string
+      notes:
+        type: string
+      supplierId:
+        type: integer
+    required:
+    - amount
+    - method
+    - supplierId
     type: object
   internal_handlers.ReturnRequest:
     properties:
@@ -36,7 +73,7 @@ definitions:
             order_item_id:
               type: integer
             quantity:
-              type: integer
+              type: number
             reason:
               type: string
           required:
@@ -50,6 +87,177 @@ definitions:
     required:
     - items
     - order_number
+    type: object
+  internal_handlers.oidcExchangeRequest:
+    properties:
+      code:
+        type: string
+      codeVerifier:
+        type: string
+      redirectUri:
+        type: string
+    type: object
+  internal_handlers.sessionResponse:
+    properties:
+      challenge:
+        type: string
+      csrfToken:
+        type: string
+      expiresIn:
+        type: integer
+      mfaEnabled:
+        type: boolean
+      mfaRequired:
+        type: boolean
+      mfaSetupRequired:
+        type: boolean
+      permissions:
+        items:
+          type: string
+        type: array
+      user:
+        $ref: '#/definitions/inventory_backend_internal_domain.User'
+    type: object
+  inventory_backend_internal_domain.Account:
+    properties:
+      Code:
+        description: '"1000", "4000"'
+        type: string
+      Description:
+        type: string
+      IsActive:
+        type: boolean
+      Name:
+        description: '"Cash", "Sales Revenue"'
+        type: string
+      System:
+        description: auto-created, cannot delete
+        type: boolean
+      Type:
+        $ref: '#/definitions/inventory_backend_internal_domain.AccountType'
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.AccountType:
+    enum:
+    - ASSET
+    - LIABILITY
+    - EQUITY
+    - REVENUE
+    - EXPENSE
+    type: string
+    x-enum-varnames:
+    - AccountAsset
+    - AccountLiability
+    - AccountEquity
+    - AccountRevenue
+    - AccountExpense
+  inventory_backend_internal_domain.AccountingPeriod:
+    properties:
+      ClosedAt:
+        type: string
+      ClosedBy:
+        type: integer
+      EndDate:
+        type: string
+      Name:
+        type: string
+      Notes:
+        type: string
+      StartDate:
+        type: string
+      Status:
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.AccountsPayable:
+    properties:
+      Amount:
+        description: total owed for this receipt
+        type: number
+      CreditedAmount:
+        description: vendor returns / debit memos reducing AP
+        type: number
+      DueDate:
+        type: string
+      JournalEntryID:
+        type: integer
+      PaidAmount:
+        type: number
+      PurchaseOrder:
+        $ref: '#/definitions/inventory_backend_internal_domain.PurchaseOrder'
+      PurchaseOrderID:
+        type: integer
+      Status:
+        description: UNPAID, PARTIAL, PAID
+        type: string
+      Supplier:
+        $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
+      SupplierID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.AccountsReceivable:
+    properties:
+      Amount:
+        description: original amount owed
+        type: number
+      CreditedAmount:
+        description: credit memos / returns reducing AR
+        type: number
+      Customer:
+        $ref: '#/definitions/inventory_backend_internal_domain.User'
+      CustomerID:
+        type: integer
+      DueDate:
+        type: string
+      JournalEntryID:
+        description: entry that created this AR
+        type: integer
+      Order:
+        $ref: '#/definitions/inventory_backend_internal_domain.Order'
+      OrderID:
+        type: integer
+      PaidAmount:
+        type: number
+      Status:
+        description: UNPAID, PARTIAL, PAID, WRITTEN_OFF
+        type: string
+      WriteOffJournalEntryID:
+        type: integer
+      WriteOffReason:
+        type: string
+      WrittenOffAmount:
+        description: bad debt write-offs reducing AR
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
     type: object
   inventory_backend_internal_domain.Alert:
     properties:
@@ -156,12 +364,27 @@ definitions:
       productID:
         type: integer
       quantity:
-        type: integer
+        type: number
+      remainingValue:
+        description: |-
+          RemainingValue is the exact remaining carrying value of this batch in
+          GL account 1200 (Inventory) at 4 decimal places. Tracking carrying value
+          alongside Quantity eliminates rounding drift on repeating unit-cost
+          divisions (e.g. $100 / 300 m = $0.333333.../m) so depleting a batch
+          always reconciles GL 1200 Inventory to exactly $0.0000.
+        type: number
+      unitCost:
+        description: |-
+          UnitCost is the landed cost per base unit for this batch. COGS and
+          inventory valuation use it so later price changes cannot rewrite history.
+        type: number
       updatedAt:
         type: string
     type: object
   inventory_backend_internal_domain.CashDrawerSession:
     properties:
+      CloseJournalEntryID:
+        type: integer
       createdAt:
         type: string
       deletedAt:
@@ -248,7 +471,7 @@ definitions:
       id:
         type: integer
       predictedDemand:
-        type: integer
+        type: number
       product:
         $ref: '#/definitions/inventory_backend_internal_domain.Product'
       productID:
@@ -360,6 +583,29 @@ definitions:
         type: number
       HasPendingReturn:
         type: boolean
+      IdempotencyKey:
+        description: |-
+          IdempotencyKey deduplicates offline checkout replays. The SQL migration
+          owns the unique index; tests and dev AutoMigrate treat it as a normal column.
+        type: string
+      ManualDiscountAmount:
+        description: computed currency amount
+        type: number
+      ManualDiscountBy:
+        description: employee who applied it
+        type: integer
+      ManualDiscountReason:
+        type: string
+      ManualDiscountType:
+        description: Manual discount applied by an employee at checkout (admin opt-in).
+        type: string
+      ManualDiscountValue:
+        description: the entered value (% or amount)
+        type: number
+      Payments:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.OrderPayment'
+        type: array
       Returns:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.Return'
@@ -411,6 +657,56 @@ definitions:
     type: object
   inventory_backend_internal_domain.OrderItem:
     properties:
+      ApprovedBy:
+        type: integer
+      BaseQuantity:
+        description: quantity deducted in base stock units
+        type: number
+      CatalogUnitPrice:
+        description: |-
+          CatalogUnitPrice is the untiered catalog price at sale time. PriceSource
+          records which commercial rule produced UnitPrice for audit/replay.
+        type: number
+      CustomerPriceID:
+        type: integer
+      LineCost:
+        description: |-
+          LineCost is the exact 4dp COGS / Inventory credit posted for this line at
+          sale time. Tracking it alongside ReturnedCost eliminates rounding drift on
+          customer returns of repeating-cost PO batches (e.g. $100 / 300 m).
+        type: number
+      LocationID:
+        description: location stock was deducted from, used to restock returns correctly
+        type: integer
+      OverrideBy:
+        type: integer
+      OverrideReason:
+        description: Per-line bargaining / manual price override audit trail.
+        type: string
+      PriceBookID:
+        type: integer
+      PriceRuleID:
+        type: integer
+      PriceSource:
+        type: string
+      ReturnedCost:
+        type: number
+      TaxAmount:
+        type: number
+      TaxClassID:
+        type: integer
+      TaxInclusive:
+        type: boolean
+      TaxRate:
+        type: number
+      Unit:
+        $ref: '#/definitions/inventory_backend_internal_domain.Unit'
+      UnitCost:
+        description: batch cost per base unit at sale time
+        type: number
+      UnitID:
+        description: selling unit (nil = base unit)
+        type: integer
       createdAt:
         type: string
       deletedAt:
@@ -428,13 +724,86 @@ definitions:
       productID:
         type: integer
       quantity:
-        type: integer
+        type: number
       returnedQty:
-        type: integer
+        type: number
       totalPrice:
         type: number
       unitPrice:
         type: number
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.OrderPayment:
+    properties:
+      Amount:
+        type: number
+      Method:
+        type: string
+      OrderID:
+        type: integer
+      Reference:
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.Payment:
+    properties:
+      Allocations:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.PaymentAllocation'
+        type: array
+      Amount:
+        type: number
+      Customer:
+        $ref: '#/definitions/inventory_backend_internal_domain.User'
+      CustomerID:
+        type: integer
+      JournalEntryID:
+        type: integer
+      Method:
+        description: cash, card, bkash, bank
+        type: string
+      Notes:
+        type: string
+      ReceivedAt:
+        type: string
+      ReceivedBy:
+        type: integer
+      UnappliedAmount:
+        description: overpayment posted to Customer Advances
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.PaymentAllocation:
+    properties:
+      AccountsReceivable:
+        $ref: '#/definitions/inventory_backend_internal_domain.AccountsReceivable'
+      AccountsReceivableID:
+        type: integer
+      Amount:
+        type: number
+      PaymentID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
       updatedAt:
         type: string
     type: object
@@ -459,6 +828,30 @@ definitions:
     type: object
   inventory_backend_internal_domain.Product:
     properties:
+      AllowFractional:
+        description: |-
+          AllowFractional marks measured goods (wire, fabric, fuel) that can be
+          sold in non-whole quantities (1.2 ft, 14 in). Countable goods stay whole.
+        type: boolean
+      BaseUnit:
+        $ref: '#/definitions/inventory_backend_internal_domain.Unit'
+      BaseUnitID:
+        description: |-
+          BaseUnit is the unit stock is tracked in. nil → countable "each".
+          SellingPrice/PurchasePrice are expressed PER BASE UNIT by default.
+        type: integer
+      ProductUnits:
+        description: ProductUnits are the alternate units this product can be sold/purchased
+          in.
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.ProductUnit'
+        type: array
+      TaxClass:
+        $ref: '#/definitions/inventory_backend_internal_domain.TaxClass'
+      TaxClassID:
+        description: TaxClassID selects a per-product tax profile (nil falls back
+          to global setting).
+        type: integer
       barcodeUPC:
         description: Index for barcode lookups
         type: string
@@ -503,7 +896,7 @@ definitions:
       subCategory:
         $ref: '#/definitions/inventory_backend_internal_domain.SubCategory'
       subCategoryID:
-        description: Index for subcategory filters
+        description: Optional index for subcategory filters
         type: integer
       supplier:
         $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
@@ -534,8 +927,44 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.ProductUnit:
+    properties:
+      Barcode:
+        description: unit-specific barcode (a coil ≠ a foot)
+        type: string
+      Factor:
+        description: 1 of this unit = Factor base-stock-units
+        type: number
+      IsActive:
+        type: boolean
+      Price:
+        description: selling price per this unit (0 → derive)
+        type: number
+      ProductID:
+        type: integer
+      PurchasePrice:
+        description: purchase price per this unit (0 → derive)
+        type: number
+      Unit:
+        $ref: '#/definitions/inventory_backend_internal_domain.Unit'
+      UnitID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.Promotion:
     properties:
+      archivedAt:
+        description: |-
+          ArchivedAt retires a promotion from the working list without deleting it.
+          Archived promotions never apply at checkout and can be restored.
+        type: string
       category:
         $ref: '#/definitions/inventory_backend_internal_domain.Category'
       categoryID:
@@ -578,6 +1007,10 @@ definitions:
     type: object
   inventory_backend_internal_domain.PurchaseOrder:
     properties:
+      InputVATAmount:
+        type: number
+      LandedCostAmount:
+        type: number
       actualDeliveryDate:
         type: string
       approvedAt:
@@ -614,6 +1047,10 @@ definitions:
     type: object
   inventory_backend_internal_domain.PurchaseOrderItem:
     properties:
+      baseOrderedQuantity:
+        type: number
+      baseReceivedQuantity:
+        type: number
       createdAt:
         type: string
       deletedAt:
@@ -621,7 +1058,8 @@ definitions:
       id:
         type: integer
       orderedQuantity:
-        type: integer
+        description: in UnitID (or base when nil)
+        type: number
       product:
         $ref: '#/definitions/inventory_backend_internal_domain.Product'
       productID:
@@ -631,9 +1069,17 @@ definitions:
       purchaseOrderID:
         type: integer
       receivedQuantity:
-        description: Quantity actually received
+        description: in UnitID (or base when nil)
+        type: number
+      unit:
+        $ref: '#/definitions/inventory_backend_internal_domain.Unit'
+      unitFactor:
+        description: 1 purchase unit = factor base units
+        type: number
+      unitID:
         type: integer
       unitPrice:
+        description: per purchase unit
         type: number
       updatedAt:
         type: string
@@ -657,6 +1103,9 @@ definitions:
       deletedAt:
         $ref: '#/definitions/gorm.DeletedAt'
       id:
+        type: integer
+      journalEntryID:
+        description: ledger entry posted when stock leaves
         type: integer
       purchaseOrder:
         $ref: '#/definitions/inventory_backend_internal_domain.PurchaseOrder'
@@ -710,7 +1159,7 @@ definitions:
       purchaseReturnID:
         type: integer
       quantity:
-        type: integer
+        type: number
       reason:
         type: string
       updatedAt:
@@ -721,7 +1170,8 @@ definitions:
       createdAt:
         type: string
       currentStock:
-        type: integer
+        format: float64
+        type: number
       deletedAt:
         $ref: '#/definitions/gorm.DeletedAt'
       id:
@@ -729,7 +1179,8 @@ definitions:
       leadTimeDays:
         type: integer
       predictedDemand:
-        type: integer
+        format: float64
+        type: number
       product:
         $ref: '#/definitions/inventory_backend_internal_domain.Product'
       productID:
@@ -744,7 +1195,7 @@ definitions:
       suggestedAt:
         type: string
       suggestedOrderQuantity:
-        type: integer
+        type: number
       supplier:
         $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
       supplierID:
@@ -754,6 +1205,8 @@ definitions:
     type: object
   inventory_backend_internal_domain.Return:
     properties:
+      AdvanceCredit:
+        type: number
       approvedAt:
         type: string
       approvedBy:
@@ -764,6 +1217,9 @@ definitions:
       deletedAt:
         $ref: '#/definitions/gorm.DeletedAt'
       id:
+        type: integer
+      journalEntryID:
+        description: ledger entry posted on approval
         type: integer
       order:
         $ref: '#/definitions/inventory_backend_internal_domain.Order'
@@ -808,7 +1264,7 @@ definitions:
       productID:
         type: integer
       quantity:
-        type: integer
+        type: number
       reason:
         type: string
       return:
@@ -859,24 +1315,29 @@ definitions:
         type: integer
       newQuantity:
         description: Snapshot of quantity after adjustment
-        type: integer
+        format: float64
+        type: number
       notes:
         type: string
       previousQuantity:
         description: Snapshot of quantity before adjustment
-        type: integer
+        format: float64
+        type: number
       product:
         $ref: '#/definitions/inventory_backend_internal_domain.Product'
       productID:
         type: integer
       quantity:
-        type: integer
+        type: number
       reasonCode:
         description: e.g., "DAMAGED_GOODS", "STOCK_TAKE_CORRECTION"
         type: string
       type:
         description: e.g., "STOCK_IN", "STOCK_OUT"
         type: string
+      unitCost:
+        description: valuation per base unit at the time of the move
+        type: number
       updatedAt:
         type: string
     type: object
@@ -922,22 +1383,163 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.SupplierPayment:
+    properties:
+      Allocations:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.SupplierPaymentAllocation'
+        type: array
+      Amount:
+        type: number
+      JournalEntryID:
+        type: integer
+      Method:
+        description: cash, card, bkash, bank
+        type: string
+      Notes:
+        type: string
+      PaidAt:
+        type: string
+      PaidBy:
+        type: integer
+      Supplier:
+        $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
+      SupplierID:
+        type: integer
+      UnappliedAmount:
+        description: overpayment posted to Vendor Prepayments
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.SupplierPaymentAllocation:
+    properties:
+      AccountsPayable:
+        $ref: '#/definitions/inventory_backend_internal_domain.AccountsPayable'
+      AccountsPayableID:
+        type: integer
+      Amount:
+        type: number
+      SupplierPaymentID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.TaxClass:
+    properties:
+      Code:
+        type: string
+      IsActive:
+        type: boolean
+      IsDefault:
+        type: boolean
+      IsInclusive:
+        type: boolean
+      Name:
+        type: string
+      Rate:
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.Unit:
+    properties:
+      Code:
+        description: ft, in, m, kg, lb, each, dozen, coil
+        type: string
+      DimensionID:
+        type: integer
+      Factor:
+        description: relative to dimension base unit
+        type: number
+      IsBase:
+        type: boolean
+      IsCustom:
+        type: boolean
+      Name:
+        description: Foot, Inch, Meter, Coil
+        type: string
+      Symbol:
+        description: ft, in, m, coil
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      dimension:
+        $ref: '#/definitions/inventory_backend_internal_domain.UnitDimension'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.UnitDimension:
+    properties:
+      BaseUnitID:
+        description: canonical unit for this dimension
+        type: integer
+      Code:
+        description: length, mass, volume, count, area, time
+        type: string
+      Name:
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.User:
     properties:
       address:
         type: string
       createdAt:
         type: string
+      deactivatedAt:
+        description: |-
+          DeactivatedAt starts the retention clock. It is set when an existing
+          user transitions from active to inactive, not when a pending account is
+          created.
+        type: string
       deletedAt:
         $ref: '#/definitions/gorm.DeletedAt'
       email:
         type: string
+      emailVerified:
+        type: boolean
       firstName:
         type: string
       id:
         type: integer
+      identityProvider:
+        type: string
       isActive:
         type: boolean
+      keycloakSub:
+        type: string
+      lastLoginAt:
+        type: string
       lastName:
         type: string
       legacyRole:
@@ -946,8 +1548,6 @@ definitions:
         type: string
       loyalty:
         $ref: '#/definitions/inventory_backend_internal_domain.LoyaltyAccount'
-      password:
-        type: string
       phoneNumber:
         type: string
       role:
@@ -1011,7 +1611,8 @@ definitions:
         format: float64
         type: number
       itemCount:
-        type: integer
+        format: float64
+        type: number
       marginPercent:
         format: float64
         type: number
@@ -1052,7 +1653,8 @@ definitions:
   inventory_backend_internal_repository.DeadStockItem:
     properties:
       currentStock:
-        type: integer
+        format: float64
+        type: number
       daysSinceSale:
         type: integer
       lastSaleDate:
@@ -1110,7 +1712,8 @@ definitions:
   inventory_backend_internal_repository.ProductPerformanceAnalytics:
     properties:
       currentStock:
-        type: integer
+        format: float64
+        type: number
       daysOfStock:
         format: float64
         type: number
@@ -1156,7 +1759,8 @@ definitions:
       productName:
         type: string
       quantity:
-        type: integer
+        format: float64
+        type: number
       reason:
         type: string
     type: object
@@ -1206,25 +1810,85 @@ definitions:
     type: object
   inventory_backend_internal_requests.CheckoutItem:
     properties:
+      overrideApprovalCode:
+        description: single-use manager approval code for floor/margin exceptions
+        type: string
+      overrideReason:
+        description: audit reason for negotiated price
+        type: string
+      overrideUnitPrice:
+        description: negotiated/bargained price per selling unit
+        type: number
       productId:
         type: integer
       quantity:
-        minimum: 1
+        type: number
+      saveAsCustomerPrice:
+        description: persist negotiated price as customer's default rate
+        type: boolean
+      unitId:
+        description: selling unit; nil/omitted = product base unit
         type: integer
     required:
     - productId
     - quantity
     type: object
+  inventory_backend_internal_requests.CheckoutPayment:
+    properties:
+      amount:
+        type: number
+      method:
+        enum:
+        - cash
+        - card
+        - bkash
+        - bank
+        - credit
+        - advance
+        type: string
+      reference:
+        type: string
+    required:
+    - amount
+    - method
+    type: object
   inventory_backend_internal_requests.CheckoutRequest:
     properties:
       customerId:
         type: integer
+      dueDate:
+        description: 'for credit sales: when payment is due'
+        type: string
       items:
         items:
           $ref: '#/definitions/inventory_backend_internal_requests.CheckoutItem'
         type: array
-      paymentMethod:
+      manualDiscountReason:
         type: string
+      manualDiscountType:
+        description: Manual discount (admin opt-in; requires pos.discount permission).
+        enum:
+        - percent
+        - fixed
+        type: string
+      manualDiscountValue:
+        minimum: 0
+        type: number
+      paymentMethod:
+        description: '"credit" = unpaid delivery (accounts receivable)'
+        enum:
+        - bkash
+        - card
+        - cash
+        - bank
+        - credit
+        - advance
+        - split
+        type: string
+      payments:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_requests.CheckoutPayment'
+        type: array
       pointsToRedeem:
         description: Optional points to redeem
         type: integer
@@ -1233,7 +1897,6 @@ definitions:
         type: integer
     required:
     - items
-    - paymentMethod
     type: object
   inventory_backend_internal_requests.CreateAlertRoleSubscriptionRequest:
     properties:
@@ -1253,9 +1916,6 @@ definitions:
         type: string
       lastName:
         type: string
-      password:
-        minLength: 6
-        type: string
       phoneNumber:
         type: string
       username:
@@ -1266,7 +1926,6 @@ definitions:
     - email
     - firstName
     - lastName
-    - password
     - phoneNumber
     - username
     type: object
@@ -1331,8 +1990,10 @@ definitions:
   inventory_backend_internal_requests.POItemRequest:
     properties:
       orderedQuantity:
-        type: integer
+        type: number
       productId:
+        type: integer
+      unitId:
         type: integer
       unitPrice:
         type: number
@@ -1369,8 +2030,12 @@ definitions:
     type: object
   inventory_backend_internal_requests.ProductCreateRequest:
     properties:
+      allowFractional:
+        type: boolean
       barcodeUpc:
         type: string
+      baseUnitId:
+        type: integer
       brand:
         type: string
       categoryId:
@@ -1395,6 +2060,8 @@ definitions:
         type: integer
       supplierId:
         type: integer
+      taxClassId:
+        type: integer
     required:
     - categoryId
     - locationId
@@ -1405,8 +2072,12 @@ definitions:
     type: object
   inventory_backend_internal_requests.ProductUpdateRequest:
     properties:
+      allowFractional:
+        type: boolean
       barcodeUpc:
         type: string
+      baseUnitId:
+        type: integer
       brand:
         type: string
       categoryId:
@@ -1429,6 +2100,8 @@ definitions:
       subCategoryId:
         type: integer
       supplierId:
+        type: integer
+      taxClassId:
         type: integer
     type: object
   inventory_backend_internal_requests.ProfitMarginReportRequest:
@@ -1479,6 +2152,8 @@ definitions:
     type: object
   inventory_backend_internal_requests.PromotionUpdateRequest:
     properties:
+      categoryId:
+        type: integer
       description:
         type: string
       discountType:
@@ -1496,8 +2171,15 @@ definitions:
         type: string
       priority:
         type: integer
+      productId:
+        description: |-
+          Targeting: when any of these is sent, the promotion is retargeted to
+          exactly what was sent (the others are cleared).
+        type: integer
       startDate:
         type: string
+      subCategoryId:
+        type: integer
     type: object
   inventory_backend_internal_requests.ReceivePOItemRequest:
     properties:
@@ -1508,7 +2190,7 @@ definitions:
       purchaseOrderItemId:
         type: integer
       receivedQuantity:
-        type: integer
+        type: number
     required:
     - batchNumber
     - purchaseOrderItemId
@@ -1516,20 +2198,25 @@ definitions:
     type: object
   inventory_backend_internal_requests.ReceivePORequest:
     properties:
+      inputVatAmount:
+        minimum: 0
+        type: number
       items:
         items:
           $ref: '#/definitions/inventory_backend_internal_requests.ReceivePOItemRequest'
         minItems: 1
         type: array
-    required:
-    - items
-    type: object
-  inventory_backend_internal_requests.RefreshTokenRequest:
-    properties:
-      refreshToken:
+      landedCostAmount:
+        minimum: 0
+        type: number
+      landedCostMethod:
+        enum:
+        - ap
+        - cash
+        - bank
         type: string
     required:
-    - refreshToken
+    - items
     type: object
   inventory_backend_internal_requests.SalesTrendsReportRequest:
     properties:
@@ -1561,7 +2248,7 @@ definitions:
       notes:
         type: string
       quantity:
-        type: integer
+        type: number
       reasonCode:
         type: string
       type:
@@ -1582,8 +2269,13 @@ definitions:
       expiryDate:
         description: Optional for non-perishable
         type: string
+      fundingSource:
+        enum:
+        - opening_balance
+        - adjustment
+        type: string
       quantity:
-        type: integer
+        type: number
     required:
     - batchNumber
     - quantity
@@ -1595,7 +2287,7 @@ definitions:
       productId:
         type: integer
       quantity:
-        type: integer
+        type: number
       sourceLocationId:
         type: integer
     required:
@@ -1678,16 +2370,6 @@ definitions:
       supplierId:
         type: integer
     type: object
-  inventory_backend_internal_requests.UserLoginRequest:
-    properties:
-      password:
-        type: string
-      username:
-        type: string
-    required:
-    - password
-    - username
-    type: object
   inventory_backend_internal_requests.UserNotificationSettingsRequest:
     properties:
       emailAddress:
@@ -1699,32 +2381,6 @@ definitions:
       smsNotificationsEnabled:
         type: boolean
     type: object
-  inventory_backend_internal_requests.UserRegisterRequest:
-    properties:
-      address:
-        type: string
-      email:
-        type: string
-      firstName:
-        type: string
-      lastName:
-        type: string
-      password:
-        minLength: 6
-        type: string
-      phoneNumber:
-        type: string
-      role:
-        type: string
-      username:
-        maxLength: 50
-        minLength: 3
-        type: string
-    required:
-    - password
-    - role
-    - username
-    type: object
   inventory_backend_internal_requests.UserUpdateRequest:
     properties:
       address:
@@ -1735,9 +2391,6 @@ definitions:
         type: string
       lastName:
         type: string
-      password:
-        minLength: 6
-        type: string
       phoneNumber:
         type: string
       role:
@@ -1746,6 +2399,43 @@ definitions:
         maxLength: 50
         minLength: 3
         type: string
+    type: object
+  inventory_backend_internal_services.APAgingBucket:
+    properties:
+      Amount:
+        type: number
+      Count:
+        type: integer
+      Label:
+        type: string
+    type: object
+  inventory_backend_internal_services.ARAgingBucket:
+    properties:
+      Amount:
+        type: number
+      Count:
+        type: integer
+      Label:
+        description: Current, 1-30, 31-60, 61-90, 90+
+        type: string
+    type: object
+  inventory_backend_internal_services.BalanceSheet:
+    properties:
+      AsOf:
+        type: string
+      Assets:
+        type: number
+      Balanced:
+        type: boolean
+      Equity:
+        type: number
+      Liabilities:
+        type: number
+      RetainedEarnings:
+        description: cumulative unclosed net income rolled into equity
+        type: number
+      TotalLiabilitiesAndEquity:
+        type: number
     type: object
   inventory_backend_internal_services.CreatePurchaseReturnRequest:
     properties:
@@ -1757,7 +2447,7 @@ definitions:
             product_id:
               type: integer
             quantity:
-              type: integer
+              type: number
             reason:
               type: string
           type: object
@@ -1768,6 +2458,116 @@ definitions:
         type: string
       supplier_id:
         type: integer
+    type: object
+  inventory_backend_internal_services.IncomeStatement:
+    properties:
+      COGS:
+        type: number
+      Expenses:
+        description: non-COGS expenses
+        type: number
+      GrossProfit:
+        type: number
+      NetIncome:
+        type: number
+      Revenue:
+        type: number
+    type: object
+  inventory_backend_internal_services.PaymentAllocationInput:
+    properties:
+      accountsReceivableID:
+        type: integer
+      amount:
+        format: float64
+        type: number
+    type: object
+  inventory_backend_internal_services.RetentionResult:
+    properties:
+      candidates:
+        type: integer
+      cutoff:
+        type: string
+      errors:
+        items:
+          type: string
+        type: array
+      failed:
+        type: integer
+      purged:
+        type: integer
+    type: object
+  inventory_backend_internal_services.RoleSyncResult:
+    properties:
+      checkedAt:
+        type: string
+      compositesUpdated:
+        type: integer
+      inSync:
+        type: boolean
+      permissionRolesSynced:
+        type: integer
+      rolesDeleted:
+        type: integer
+      rolesSynced:
+        type: integer
+    type: object
+  inventory_backend_internal_services.RoleSyncValidation:
+    properties:
+      checkedAt:
+        type: string
+      compositeDrift:
+        items:
+          type: string
+        type: array
+      inSync:
+        type: boolean
+      missingPermissionRoles:
+        items:
+          type: string
+        type: array
+      missingRoles:
+        items:
+          type: string
+        type: array
+      orphanedRoles:
+        items:
+          type: string
+        type: array
+      permissionMetadataDrift:
+        items:
+          type: string
+        type: array
+      roleMetadataDrift:
+        items:
+          type: string
+        type: array
+    type: object
+  inventory_backend_internal_services.SupplierPaymentAllocationInput:
+    properties:
+      accountsPayableID:
+        type: integer
+      amount:
+        format: float64
+        type: number
+    type: object
+  inventory_backend_internal_services.TrialBalanceRow:
+    properties:
+      AccountID:
+        type: integer
+      Balance:
+        description: Balance is the net (debit-positive for asset/expense, credit-positive
+          otherwise).
+        type: number
+      Code:
+        type: string
+      Name:
+        type: string
+      TotalCredit:
+        type: number
+      TotalDebit:
+        type: number
+      Type:
+        type: string
     type: object
 host: localhost:8080
 info:
@@ -1879,6 +2679,89 @@ paths:
       summary: Resolve an alert
       tags:
       - alerts
+  /alerts/products/{productId}/settings:
+    delete:
+      description: Stops all stock alerts for the product. Existing alerts are kept.
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Remove a product's alert rule
+      tags:
+      - alerts
+    get:
+      description: Returns the product's thresholds; all zero (off) when none are
+        configured.
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.ProductAlertSettings'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get a product's alert rule
+      tags:
+      - alerts
+  /alerts/rules:
+    get:
+      description: Every product that has alert thresholds configured, most recently
+        changed first. Products without a rule never raise stock alerts.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/inventory_backend_internal_domain.ProductAlertSettings'
+              type: array
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List product alert rules
+      tags:
+      - alerts
   /alerts/subscriptions:
     get:
       description: Retrieves a list of all current alert-role subscriptions.
@@ -1966,20 +2849,109 @@ paths:
       summary: Delete an alert role subscription
       tags:
       - alerts
-  /barcodes/generate:
+  /audit-logs:
+    get:
+      description: Returns paginated, filtered audit logs (newest first).
+      parameters:
+      - description: Filter by action
+        in: query
+        name: action
+        type: string
+      - description: Filter by entity
+        in: query
+        name: entity
+        type: string
+      - description: Filter by user ID
+        in: query
+        name: userId
+        type: integer
+      - description: Start date (RFC3339)
+        in: query
+        name: start
+        type: string
+      - description: End date (RFC3339)
+        in: query
+        name: end
+        type: string
+      - description: Page
+        in: query
+        name: page
+        type: integer
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List audit logs
+      tags:
+      - audit
+  /auth/oidc/exchange:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Authorization code and PKCE verifier
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.oidcExchangeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: MFA challenge
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Exchange an OIDC authorization code with PKCE for an app session
+      tags:
+      - auth
+  /barcode/generate:
     get:
       consumes:
       - application/json
-      description: Generates a barcode image (PNG) for a given product SKU or ID
+      description: Generates a barcode image (PNG) for a product SKU
       parameters:
       - description: Product SKU
         in: query
         name: sku
+        required: true
         type: string
-      - description: Product ID
-        in: query
-        name: productId
-        type: integer
       produces:
       - image/png
       responses:
@@ -2005,6 +2977,78 @@ paths:
       security:
       - BearerAuth: []
       summary: Generate a barcode image for a product
+      tags:
+      - barcodes
+  /barcode/lookup:
+    get:
+      consumes:
+      - application/json
+      description: Retrieves product details by scanning its barcode or UPC
+      parameters:
+      - description: Barcode or UPC value
+        in: query
+        name: barcode
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.Product'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Product not found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Lookup a product by barcode/UPC
+      tags:
+      - barcodes
+  /barcode/resolve:
+    get:
+      consumes:
+      - application/json
+      description: Resolves a product barcode, SKU, or active selling-unit barcode.
+      parameters:
+      - description: Barcode, UPC, or SKU
+        in: query
+        name: barcode
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: product and optional unit
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Product not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Resolve a barcode to a product and selling unit
       tags:
       - barcodes
   /bulk/files/{bucket}/{object}:
@@ -2582,39 +3626,6 @@ paths:
       tags:
       - crm
   /crm/customers/{identifier}:
-    delete:
-      consumes:
-      - application/json
-      description: Delete a customer by user ID
-      parameters:
-      - description: Customer user ID
-        in: path
-        name: identifier
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Delete a customer
-      tags:
-      - crm
     get:
       consumes:
       - application/json
@@ -2645,44 +3656,6 @@ paths:
       security:
       - BearerAuth: []
       summary: Get customer by identifier
-      tags:
-      - crm
-    put:
-      consumes:
-      - application/json
-      description: Update customer details by user ID
-      parameters:
-      - description: Customer user ID
-        in: path
-        name: identifier
-        required: true
-        type: string
-      - description: Customer update request
-        in: body
-        name: customer
-        required: true
-        schema:
-          $ref: '#/definitions/inventory_backend_internal_requests.UpdateCustomerRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/inventory_backend_internal_domain.User'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Update a customer
       tags:
       - crm
   /crm/customers/{identifier}/churn-risk:
@@ -2750,6 +3723,160 @@ paths:
       security:
       - BearerAuth: []
       summary: Get customer by email
+      tags:
+      - crm
+  /crm/customers/id/{id}:
+    delete:
+      consumes:
+      - application/json
+      description: Delete a customer by user ID
+      parameters:
+      - description: Customer user ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete a customer
+      tags:
+      - crm
+    get:
+      description: Explicit ID lookup for admin workflows.
+      parameters:
+      - description: Customer user ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.User'
+        "404":
+          description: Customer not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get customer by database ID
+      tags:
+      - crm
+    put:
+      consumes:
+      - application/json
+      description: Update customer details by user ID
+      parameters:
+      - description: Customer user ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Customer update request
+        in: body
+        name: customer
+        required: true
+        schema:
+          $ref: '#/definitions/inventory_backend_internal_requests.UpdateCustomerRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.User'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update a customer
+      tags:
+      - crm
+  /crm/customers/id/{id}/churn-risk:
+    get:
+      parameters:
+      - description: Customer user ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Customer not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get customer churn risk by database ID
+      tags:
+      - crm
+  /crm/customers/lookup:
+    get:
+      description: Exact lookup by email, phone, or username (no ID).
+      parameters:
+      - description: Email, phone, or username
+        in: query
+        name: q
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.User'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Customer not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Look up a customer by natural identifier
       tags:
       - crm
   /crm/customers/phone/{phone}:
@@ -2958,6 +4085,256 @@ paths:
       summary: Get dashboard summary data
       tags:
       - dashboard
+  /features:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Effective feature flags
+      tags:
+      - system
+  /finance/accounts:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.Account'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List the chart of accounts
+      tags:
+      - finance
+  /finance/ap-aging:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_services.APAgingBucket'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Accounts payable aging report
+      tags:
+      - finance
+  /finance/ar-aging:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_services.ARAgingBucket'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Accounts receivable aging report
+      tags:
+      - finance
+  /finance/balance-sheet:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_services.BalanceSheet'
+      security:
+      - BearerAuth: []
+      summary: Balance sheet
+      tags:
+      - finance
+  /finance/income-statement:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_services.IncomeStatement'
+      security:
+      - BearerAuth: []
+      summary: Income statement (P&L)
+      tags:
+      - finance
+  /finance/journal-entries:
+    get:
+      responses: {}
+      summary: List journal entries for audit
+      tags:
+      - finance
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses: {}
+      summary: Post a balanced manual journal entry
+      tags:
+      - finance
+  /finance/payables:
+    get:
+      parameters:
+      - description: filter by supplier
+        in: query
+        name: supplierId
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.AccountsPayable'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List outstanding (unpaid) payables to suppliers
+      tags:
+      - finance
+  /finance/payments:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: payment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.RecordPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.Payment'
+      security:
+      - BearerAuth: []
+      summary: Record a customer payment against receivables
+      tags:
+      - finance
+  /finance/periods:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.AccountingPeriod'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List accounting periods
+      tags:
+      - finance
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses: {}
+      summary: Create an accounting period
+      tags:
+      - finance
+  /finance/periods/{id}/close:
+    post:
+      responses: {}
+      summary: Close an accounting period
+      tags:
+      - finance
+  /finance/periods/{id}/reopen:
+    post:
+      responses: {}
+      summary: Reopen a closed accounting period
+      tags:
+      - finance
+  /finance/receivables:
+    get:
+      parameters:
+      - description: filter by customer
+        in: query
+        name: customerId
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.AccountsReceivable'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List outstanding (unpaid) receivables
+      tags:
+      - finance
+  /finance/supplier-payments:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: payment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.RecordSupplierPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.SupplierPayment'
+      security:
+      - BearerAuth: []
+      summary: Record a payment to a supplier against payables
+      tags:
+      - finance
+  /finance/trial-balance:
+    get:
+      parameters:
+      - description: from date (RFC3339)
+        in: query
+        name: from
+        type: string
+      - description: to date (RFC3339)
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_services.TrialBalanceRow'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: General ledger trial balance
+      tags:
+      - finance
   /health:
     get:
       consumes:
@@ -3261,6 +4638,36 @@ paths:
       summary: Broadcast a notification to users with a specific permission
       tags:
       - notifications
+  /operations/retention/run:
+    post:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_services.RetentionResult'
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Run the deactivated-user retention pass
+      tags:
+      - operations
+  /operations/retention/status:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Report the retention policy and eligible user count
+      tags:
+      - operations
   /payment/bkash/callback:
     get:
       description: Processes bKash payment callback
@@ -3407,6 +4814,18 @@ paths:
       summary: List all available system permissions
       tags:
       - roles
+  /pricing/quote:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses: {}
+      security:
+      - BearerAuth: []
+      summary: Quote customer pricing
+      tags:
+      - pricing
   /products:
     get:
       consumes:
@@ -3877,45 +5296,6 @@ paths:
       summary: Get a product by Barcode
       tags:
       - products
-  /products/lookup:
-    get:
-      consumes:
-      - application/json
-      description: Retrieves product details by scanning its barcode or UPC
-      parameters:
-      - description: Barcode or UPC value
-        in: query
-        name: barcode
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Product not found
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Lookup a product by barcode/UPC
-      tags:
-      - barcodes
   /products/sku/{sku}:
     get:
       consumes:
@@ -3953,7 +5333,17 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get a list of all promotions
+      description: Get promotions. Archived promotions are excluded unless archived=true,
+        which returns only archived ones.
+      parameters:
+      - description: Only promotions running right now
+        in: query
+        name: active
+        type: boolean
+      - description: Return archived promotions instead of the working list
+        in: query
+        name: archived
+        type: boolean
       produces:
       - application/json
       responses:
@@ -4073,6 +5463,70 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a promotion
+      tags:
+      - promotions
+  /promotions/{id}/archive:
+    post:
+      description: Retire a promotion from the working list and stop it applying at
+        checkout. It is kept for history and can be restored.
+      parameters:
+      - description: Promotion ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.Promotion'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Archive a promotion
+      tags:
+      - promotions
+  /promotions/{id}/restore:
+    post:
+      description: Return an archived promotion to the working list. It comes back
+        paused so it does not start applying unexpectedly.
+      parameters:
+      - description: Promotion ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.Promotion'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Restore an archived promotion
       tags:
       - promotions
   /purchase-orders/{poId}:
@@ -5658,6 +7112,35 @@ paths:
       summary: Assign permissions to a role
       tags:
       - roles
+  /roles/sync:
+    post:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_services.RoleSyncResult'
+        "502":
+          description: Keycloak synchronization failed
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Reconcile all local roles and permissions into Keycloak
+      tags:
+      - roles
+  /roles/sync/status:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_services.RoleSyncValidation'
+      security:
+      - BearerAuth: []
+      summary: Report local-to-Keycloak role drift
+      tags:
+      - roles
   /sales/checkout:
     post:
       consumes:
@@ -6622,40 +8105,28 @@ paths:
       tags:
       - users
     get:
-      consumes:
-      - application/json
-      description: Get details of a specific user by ID
       parameters:
       - description: User ID
         in: path
         name: id
         required: true
-        type: integer
+        type: string
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/inventory_backend_internal_domain.User'
-        "401":
-          description: Unauthorized
-          schema:
             additionalProperties: true
             type: object
         "404":
-          description: User not found
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
+          description: Not Found
           schema:
             additionalProperties: true
             type: object
       security:
       - BearerAuth: []
-      summary: Get user details by ID
+      summary: Get a user by ID
       tags:
       - users
     put:
@@ -6680,7 +8151,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/inventory_backend_internal_domain.User'
+            additionalProperties: true
+            type: object
         "400":
           description: Bad Request
           schema:
@@ -6723,7 +8195,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/inventory_backend_internal_domain.User'
+            additionalProperties: true
+            type: object
         "401":
           description: Unauthorized
           schema:
@@ -6742,6 +8215,36 @@ paths:
       security:
       - BearerAuth: []
       summary: Approve a user
+      tags:
+      - users
+  /users/{id}/deactivate:
+    put:
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.User'
+        "403":
+          description: Only Admins may deactivate users
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: User not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Deactivate a user and start the retention clock
       tags:
       - users
   /users/{id}/notifications/subscriptions:
@@ -6842,6 +8345,57 @@ paths:
       summary: Set a user's opt-in/out for a specific alert type
       tags:
       - notifications
+  /users/{id}/password:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: New password
+        in: body
+        name: password
+        required: true
+        schema:
+          additionalProperties:
+            type: string
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: User not found
+          schema:
+            additionalProperties: true
+            type: object
+        "502":
+          description: Identity provider error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Reset a user's password through the identity provider
+      tags:
+      - users
   /users/{userId}/notification-settings:
     put:
       consumes:
@@ -7049,149 +8603,24 @@ paths:
       summary: Get the count of unread notifications for a user
       tags:
       - notifications
-  /users/login:
-    post:
-      consumes:
-      - application/json
-      description: Authenticate user and return a JWT token
-      parameters:
-      - description: User login request
-        in: body
-        name: user
-        required: true
-        schema:
-          $ref: '#/definitions/inventory_backend_internal_requests.UserLoginRequest'
+  /users/me:
+    get:
       produces:
       - application/json
       responses:
         "200":
-          description: Login successful, returns JWT token
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
+          description: OK
           schema:
             additionalProperties: true
             type: object
         "401":
-          description: 'Unauthorized: Invalid credentials'
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Log in a user
-      tags:
-      - users
-  /users/logout:
-    post:
-      consumes:
-      - application/json
-      description: Invalidate both the access and refresh tokens
-      parameters:
-      - description: Refresh token request
-        in: body
-        name: token
-        required: true
-        schema:
-          $ref: '#/definitions/inventory_backend_internal_requests.RefreshTokenRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Logout successful
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
+          description: Unauthorized
           schema:
             additionalProperties: true
             type: object
       security:
       - BearerAuth: []
-      summary: Log out a user
-      tags:
-      - users
-  /users/refresh-token:
-    post:
-      consumes:
-      - application/json
-      description: Get a new access token using a refresh token
-      parameters:
-      - description: Refresh token request
-        in: body
-        name: token
-        required: true
-        schema:
-          $ref: '#/definitions/inventory_backend_internal_requests.RefreshTokenRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: New access token
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "401":
-          description: 'Unauthorized: Invalid refresh token'
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Refresh access token
-      tags:
-      - users
-  /users/register:
-    post:
-      consumes:
-      - application/json
-      description: Create a new user account
-      parameters:
-      - description: User registration request
-        in: body
-        name: user
-        required: true
-        schema:
-          $ref: '#/definitions/inventory_backend_internal_requests.UserRegisterRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/inventory_backend_internal_domain.User'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Register a new user
+      summary: Get the authenticated user
       tags:
       - users
 securityDefinitions:

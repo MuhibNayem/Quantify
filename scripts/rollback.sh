@@ -37,6 +37,15 @@ fi
 echo "Rolling back quantify-backend to revision ${PREV_REVISION}..."
 helm rollback quantify-backend "$PREV_REVISION" -n "$NAMESPACE" --wait --timeout 5m
 
+if helm status quantify-identity -n "$NAMESPACE" >/dev/null 2>&1; then
+  PREV_IDENTITY_REVISION=$(helm history quantify-identity -n "$NAMESPACE" -o json \
+    | jq -r '[.[] | select(.status == "deployed")] | sort_by(.revision) | .[-2].revision // empty')
+  if [ -n "$PREV_IDENTITY_REVISION" ]; then
+    echo "Rolling back quantify-identity to revision ${PREV_IDENTITY_REVISION}..."
+    helm rollback quantify-identity "$PREV_IDENTITY_REVISION" -n "$NAMESPACE" --wait --timeout 10m
+  fi
+fi
+
 PREV_AI_REVISION=$(helm history quantify-ai-service -n "$NAMESPACE" -o json \
   | jq -r '[.[] | select(.status == "deployed")] | sort_by(.revision) | .[-2].revision // empty')
 

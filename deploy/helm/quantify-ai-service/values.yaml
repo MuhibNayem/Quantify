@@ -148,8 +148,9 @@ tolerations: []
 config:
   # Callback URL of the backend (same release namespace).
   BACKEND_URL: http://quantify-backend:8080
-  AI_USER_USERNAME: ai-agent
-  AI_USER_EMAIL: ai-agent@quantify.com
+  KEYCLOAK_URL: http://quantify-identity:8080
+  KEYCLOAK_REALM: quantify
+  AI_CLIENT_ID: quantify-ai-service
   ZAI_BASE_URL: https://api.z.ai/api/paas/v4/
   # Avoid writing .pyc files so the read-only root filesystem stays clean.
   PYTHONDONTWRITEBYTECODE: "1"
@@ -159,8 +160,7 @@ config:
 # ---------------------------------------------------------------------------
 secrets:
   ZAI_API_KEY: ""
-  AI_AGENT_PASSWORD: ""
-  BACKEND_API_TOKEN: ""
+  AI_CLIENT_SECRET: ""
 
 externalSecrets:
   enabled: false

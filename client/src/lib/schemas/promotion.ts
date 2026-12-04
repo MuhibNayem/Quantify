@@ -16,9 +16,10 @@ export const promotionSchema = z
 		subCategoryId: z.number().nullable().optional()
 	})
 	.refine(
-		(data) => !data.startDate || !data.endDate || new Date(data.endDate) > new Date(data.startDate),
+		// Dates are whole days ('YYYY-MM-DD'): a campaign may start and end on the same day.
+		(data) => !data.startDate || !data.endDate || data.endDate.slice(0, 10) >= data.startDate.slice(0, 10),
 		{
-			message: 'End date must be after start date',
+			message: 'End date cannot be before the start date',
 			path: ['endDate']
 		}
 	);

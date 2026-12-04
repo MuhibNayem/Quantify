@@ -18,5 +18,7 @@ func RegisterRoles(rg *gin.RouterGroup, c *app.Container, roleRepo repository.Ro
 		roles.PUT("/:id", middleware.RequirePermission(roleRepo, "roles.manage"), roleHandler.UpdateRole)
 		roles.DELETE("/:id", middleware.RequirePermission(roleRepo, "roles.manage"), roleHandler.DeleteRole)
 		roles.PUT("/:id/permissions", middleware.RequirePermission(roleRepo, "roles.manage"), roleHandler.UpdateRolePermissions)
+		roles.POST("/sync", middleware.RequirePermission(roleRepo, "roles.manage"), roleHandler.SyncRoles)
+		roles.GET("/sync/status", middleware.RequirePermission(roleRepo, "roles.view"), roleHandler.RoleSyncStatus)
 	}
 }

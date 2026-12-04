@@ -30,17 +30,13 @@ export function formatDate(dateString: string | Date): string {
 }
 
 // Format number as currency
-export function formatCurrency(amount: number): string {
-	// We can use Intl.NumberFormat if we had a proper currency Code (USD, EUR).
-	// The settings give us a Symbol ($).
-	// If backend returns 'currency_symbol' like '$', we can just prepend it or use a mapping.
-	// For now, let's assume 'USD' style formatting but replace symbol if needed,
-	// OR if we store Currency CODE in backend? Backend seeded 'currency_symbol' = '$'.
-	// Custom formatting:
+export function formatCurrency(amount: number | string | null | undefined): string {
+	const parsed = typeof amount === 'number' ? amount : parseFloat(String(amount ?? '0'));
+	const safeAmount = Number.isFinite(parsed) ? parsed : 0;
 	return new Intl.NumberFormat(globalConfig.locale, {
 		style: 'currency',
 		currency: globalConfig.currency_code || 'USD'
-	}).format(amount);
+	}).format(safeAmount);
 }
 
 export function formatDateTime(dateString?: string | null): string {

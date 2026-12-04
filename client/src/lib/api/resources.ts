@@ -2,6 +2,7 @@ import api, { API_BASE_URL } from '$lib/api';
 import { getCached, setCache, invalidateCache } from '$lib/cache';
 import type {
 	Alert,
+	ProductAlertRule,
 	Batch,
 	BulkImportJob,
 	Category,
@@ -20,6 +21,7 @@ import type {
 	PaginatedProducts,
 	PaginatedResponse,
 	Notification,
+	NotificationPageResponse,
 	DashboardSummary,
 	LoyaltyAccount,
 	TimeClock,
@@ -44,7 +46,12 @@ import type {
 	Payment,
 	AccountsPayable,
 	APAgingBucket,
-	SupplierPayment
+	SupplierPayment,
+	Account,
+	AccountingPeriodRow,
+	JournalEntryRow,
+	Expense,
+	TaxClass
 } from '$lib/types';
 import type { AxiosRequestConfig } from 'axios';
 
@@ -56,8 +63,32 @@ async function cachedGet<T>(key: string, url: string, config?: AxiosRequestConfi
 	return response.data;
 }
 
+export interface GlobalSearchHit {
+	entity_type: string;
+	entity_id: number;
+	title: string;
+	subtitle?: string;
+	badge?: string;
+	meta?: string;
+	route: string;
+	content?: string;
+	entity?: Record<string, unknown>;
+}
+
 export const searchApi = {
-	query: async (q: string) => (await api.get('/search', { params: { q } })).data
+	query: async (
+		q: string,
+		opts?: { types?: string[]; limit?: number; signal?: AbortSignal }
+	): Promise<GlobalSearchHit[]> => {
+		const params: Record<string, string | number> = { q };
+		if (opts?.types && opts.types.length > 0) {
+			params.types = opts.types.join(',');
+		}
+		if (opts?.limit) {
+			params.limit = opts.limit;
+		}
+		return (await api.get<GlobalSearchHit[]>('/search', { params, signal: opts?.signal })).data;
+	}
 };
 
 export const dashboardApi = {
@@ -65,11 +96,22 @@ export const dashboardApi = {
 };
 
 export const productsApi = {
-	list: async (page: number = 1, limit: number = 100, search?: string) =>
-		cachedGet<PaginatedProducts>(
-			`products:list:${page}:${limit}:${search ?? ''}`,
-			`/products?page=${page}&limit=${limit}${search ? `&search=${search}` : ''}`
-		),
+	list: async (
+		page: number = 1,
+		limit: number = 100,
+		search?: string,
+		extraParams?: Record<string, string | number | undefined>
+	) => {
+		const params: Record<string, string | number> = { page, limit };
+		if (search) params.search = search;
+		if (extraParams) {
+			for (const [k, v] of Object.entries(extraParams)) {
+				if (v !== undefined && String(v).trim() !== '') params[k] = v;
+			}
+		}
+		const cacheKey = `products:list:${JSON.stringify(params)}`;
+		return cachedGet<PaginatedProducts>(cacheKey, '/products', { params });
+	},
 	get: async (id: number) => cachedGet<Product>(`products:get:${id}`, `/products/${id}`),
 	getBySku: async (sku: string) =>
 		cachedGet<Product>(`products:sku:${sku}`, `/products/sku/${encodeURIComponent(sku)}`),
@@ -98,7 +140,17 @@ export const productsApi = {
 		),
 	stockHistory: async (id: number) =>
 		cachedGet<StockAdjustment[]>(`products:history:${id}`, `/products/${id}/history`),
-	createBatch: async (id: number, payload: Record<string, unknown>) => {
+	createBatch: async (
+		id: number,
+		payload: {
+			quantity: number;
+			unitId?: number;
+			unitCost?: number;
+			batchNumber: string;
+			expiryDate?: string | null;
+			fundingSource?: 'opening_balance' | 'adjustment';
+		}
+	) => {
 		const data = (await api.post<Batch>(`/products/${id}/stock/batches`, payload)).data;
 		invalidateCache(`products:stock:${id}`);
 		return data;
@@ -126,7 +178,15 @@ export const promotionsApi = {
 	},
 	delete: async (id: number) => {
 		await api.delete(`/promotions/${id}`);
-	}
+	},
+	listArchived: async () => {
+		const response = await api.get<{ promotions: Promotion[] }>('/promotions', {
+			params: { archived: true }
+		});
+		return response.data.promotions;
+	},
+	archive: async (id: number) => (await api.post<Promotion>(`/promotions/${id}/archive`)).data,
+	restore: async (id: number) => (await api.post<Promotion>(`/promotions/${id}/restore`)).data
 };
 
 export const categoriesApi = {
@@ -232,13 +292,99 @@ export const barcodeApi = {
 			})
 		).data,
 	/** Label generation is keyed by SKU, never by database ID. */
-	generate: async (params: { sku: string }) =>
+	generate: async (params: { sku: string; format?: 'code128' | 'qr'; unitId?: number }) =>
 		(await api.get('/barcode/generate', { params, responseType: 'blob' })).data as Blob
 };
 
 export const inventoryApi = {
-	transfer: async (payload: Record<string, unknown>) =>
-		(await api.post('/inventory/transfers', payload)).data
+	transfer: async (payload: Record<string, unknown>) => {
+		const data = (await api.post('/inventory/transfers', payload)).data;
+		invalidateCache('products:');
+		invalidateCache('dashboard:');
+		return data;
+	},
+	batches: async (params?: {
+		locationId?: number;
+		productId?: number;
+		expiry?: string;
+		search?: string;
+		batchNumber?: string;
+		product?: string;
+		location?: string;
+		sortBy?: string;
+		sortDir?: string;
+		includeEmpty?: boolean;
+		page?: number;
+		limit?: number;
+	}) =>
+		(
+			await api.get<{
+				batches: {
+					ID: number;
+					ProductID: number;
+					ProductName: string;
+					ProductSKU: string;
+					BaseUnitSymbol: string;
+					LocationID: number;
+					LocationName: string;
+					BatchNumber: string;
+					Quantity: number;
+					UnitCost: number;
+					Value: number;
+					ExpiryDate?: string | null;
+					CreatedAt: string;
+				}[];
+				summary: {
+					activeBatches: number;
+					totalUnits: number;
+					totalValue: number;
+					expiredCount: number;
+					expiringSoonCount: number;
+				};
+				total?: number;
+				page?: number;
+				limit?: number;
+			}>('/inventory/batches', { params })
+		).data,
+	movements: async (params?: {
+		locationId?: number;
+		productId?: number;
+		type?: string;
+		reasonCode?: string;
+		search?: string;
+		product?: string;
+		location?: string;
+		sortBy?: string;
+		sortDir?: string;
+		page?: number;
+		limit?: number;
+	}) =>
+		(
+			await api.get<{
+				movements: {
+					ID: number;
+					ProductID: number;
+					ProductName: string;
+					ProductSKU: string;
+					BaseUnitSymbol: string;
+					LocationID: number;
+					LocationName: string;
+					Type: string;
+					Quantity: number;
+					UnitCost: number;
+					ReasonCode: string;
+					Notes: string;
+					AdjustedBy: number;
+					AdjustedByName: string;
+					AdjustedAt: string;
+					PreviousQuantity: number;
+					NewQuantity: number;
+				}[];
+				total: number;
+				page?: number;
+				limit?: number;
+			}>('/inventory/movements', { params })
+		).data
 };
 
 export const replenishmentApi = {
@@ -251,6 +397,12 @@ export const replenishmentApi = {
 	listSuggestions: async (params?: Record<string, unknown>) =>
 		(await api.get<ReorderSuggestion[]>('/replenishment/suggestions', { params })).data,
 	generateSuggestions: async () => (await api.post('/replenishment/suggestions/generate')).data,
+	createPO: async (payload: {
+		supplierId: number;
+		orderDate: string;
+		expectedDeliveryDate?: string;
+		items: { productId: number; orderedQuantity: number; unitPrice: number; unitId?: number }[];
+	}) => (await api.post<PurchaseOrder>('/replenishment/purchase-orders', payload)).data,
 	createPOFromSuggestion: async (suggestionId: number) =>
 		(await api.post<PurchaseOrder>(`/replenishment/suggestions/${suggestionId}/create-po`)).data,
 	approvePO: async (poId: number) =>
@@ -259,8 +411,25 @@ export const replenishmentApi = {
 		(await api.post(`/replenishment/purchase-orders/${poId}/send`)).data,
 	updatePO: async (poId: number, payload: Record<string, unknown>) =>
 		(await api.put(`/replenishment/purchase-orders/${poId}`, payload)).data,
-	receivePO: async (poId: number, payload: Record<string, unknown>) =>
-		(await api.post(`/replenishment/purchase-orders/${poId}/receive`, payload)).data,
+	receivePO: async (
+		poId: number,
+		payload: {
+			items: {
+				purchaseOrderItemId: number;
+				receivedQuantity: number;
+				batchNumber: string;
+				expiryDate?: string | null;
+			}[];
+			inputVatAmount?: number;
+			landedCostAmount?: number;
+			landedCostMethod?: 'ap' | 'cash' | 'bank';
+		}
+	) => {
+		const data = (await api.post<PurchaseOrder>(`/replenishment/purchase-orders/${poId}/receive`, payload)).data;
+		invalidateCache('products:');
+		invalidateCache('dashboard:');
+		return data;
+	},
 	cancelPO: async (poId: number) =>
 		(await api.post(`/replenishment/purchase-orders/${poId}/cancel`)).data,
 	getDashboard: async () => (await api.get('/replenishment/dashboard')).data
@@ -301,8 +470,18 @@ export const reportsApi = {
 	basketAnalysis: async (params?: Record<string, unknown>) =>
 		(await api.get<PaginatedResponse<BasketAnalysisItem>>('/reports/basket-analysis', { params }))
 			.data,
-	exportReport: async (params: { format: string }) =>
-		(await api.post('/reports/sales-trends/export', null, { params })).data,
+	exportReport: async (params: { format: string; startDate?: string; endDate?: string }) =>
+		(
+			await api.post(
+				'/reports/sales-trends/export',
+				{
+					startDate: params.startDate,
+					endDate: params.endDate,
+					groupBy: 'daily'
+				},
+				{ params: { format: params.format } }
+			)
+		).data,
 	getJobStatus: async (jobId: string) => (await api.get(`/reports/jobs/${jobId}`)).data,
 	getDownloadUrl: (jobId: string) => `${API_BASE_URL}/reports/download/${jobId}`
 };
@@ -314,11 +493,17 @@ export const alertsApi = {
 	resolve: async (id: number) => (await api.patch(`/alerts/${id}/resolve`)).data,
 	updateProductSettings: async (productId: number, payload: Record<string, unknown>) =>
 		(await api.put(`/alerts/products/${productId}/settings`, payload)).data,
+	listRules: async () =>
+		(await api.get<{ rules: ProductAlertRule[] }>('/alerts/rules')).data.rules ?? [],
+	getProductSettings: async (productId: number) =>
+		(await api.get<ProductAlertRule>(`/alerts/products/${productId}/settings`)).data,
+	deleteProductSettings: async (productId: number) =>
+		(await api.delete(`/alerts/products/${productId}/settings`)).data,
 	updateUserNotifications: async (userId: number, payload: Record<string, unknown>) =>
 		(await api.put(`/alerts/users/${userId}/notification-settings`, payload)).data,
 	triggerCheck: async () => (await api.post('/alerts/check')).data,
 	getRoleSubscriptions: async () => (await api.get('/alerts/subscriptions')).data,
-	createRoleSubscription: async (data: { alertType: string; roleName: string }) =>
+	createRoleSubscription: async (data: { alertType: string; role: string }) =>
 		(await api.post('/alerts/subscriptions', data)).data,
 	deleteRoleSubscription: async (id: number) =>
 		(await api.delete(`/alerts/subscriptions/${id}`)).data
@@ -327,18 +512,39 @@ export const alertsApi = {
 export const notificationsApi = {
 	list: async (userId: number, params?: Record<string, unknown>) =>
 		(await api.get<Notification[]>(`/users/${userId}/notifications`, { params })).data,
+	listPage: async (
+		userId: number,
+		params?: { isRead?: boolean; type?: string; search?: string; limit?: number; offset?: number }
+	) =>
+		(
+			await api.get<NotificationPageResponse>(`/users/${userId}/notifications`, {
+				params: { ...params, includeMeta: true }
+			})
+		).data,
 	unreadCount: async (userId: number) =>
 		(await api.get<{ count: number }>(`/users/${userId}/notifications/unread/count`)).data.count,
 	markRead: async (userId: number, notificationId: number) =>
 		(await api.patch(`/users/${userId}/notifications/${notificationId}/read`)).data,
+	markUnread: async (userId: number, notificationId: number) =>
+		(await api.patch(`/users/${userId}/notifications/${notificationId}/unread`)).data,
 	markAllRead: async (userId: number) =>
 		(await api.patch(`/users/${userId}/notifications/read-all`)).data,
+	remove: async (userId: number, notificationId: number) =>
+		(await api.delete(`/users/${userId}/notifications/${notificationId}`)).data,
+	clearRead: async (userId: number) =>
+		(await api.delete<{ message: string; deleted: number }>(`/users/${userId}/notifications/read`))
+			.data,
 	getSubscriptions: async (userId: number) =>
 		(await api.get(`/users/${userId}/notifications/subscriptions`)).data,
 	updateSubscription: async (userId: number, type: string, enabled: boolean) =>
 		(await api.put(`/users/${userId}/notifications/subscriptions/${type}`, { enabled })).data,
-	broadcast: async (data: { title: string; message: string; type: string }) =>
-		(await api.post('/notifications/broadcast', data)).data
+	broadcast: async (data: { title: string; message: string; type: string; permission?: string }) =>
+		(
+			await api.post('/notifications/broadcast', {
+				...data,
+				permission: data.permission || 'notifications.read'
+			})
+		).data
 };
 
 export const bulkApi = {
@@ -361,6 +567,10 @@ export const usersApi = {
 	get: async (id: number) => (await api.get<UserSummary>(`/users/${id}`)).data,
 	update: async (id: number, payload: Record<string, unknown>) =>
 		(await api.put(`/users/${id}`, payload)).data,
+	resetPassword: async (id: number, password: string) =>
+		(await api.put(`/users/${id}/password`, { password })).data,
+	requestPasswordReset: async (email: string) =>
+		(await api.post('/auth/forgot-password', { email })).data,
 	approve: async (id: number) => (await api.put(`/users/${id}/approve`)).data,
 	remove: async (id: number) => (await api.delete(`/users/${id}`)).data
 };
@@ -398,8 +608,25 @@ export const purchaseOrdersApi = {
 	approve: async (id: number) =>
 		(await api.post(`/replenishment/purchase-orders/${id}/approve`)).data,
 	send: async (id: number) => (await api.post(`/replenishment/purchase-orders/${id}/send`)).data,
-	receive: async (id: number, data: Record<string, unknown>) =>
-		(await api.post(`/replenishment/purchase-orders/${id}/receive`, data)).data,
+	receive: async (
+		id: number,
+		data: {
+			items: {
+				purchaseOrderItemId: number;
+				receivedQuantity: number;
+				batchNumber: string;
+				expiryDate?: string | null;
+			}[];
+			inputVatAmount?: number;
+			landedCostAmount?: number;
+			landedCostMethod?: 'ap' | 'cash' | 'bank';
+		}
+	) => {
+		const res = (await api.post<PurchaseOrder>(`/replenishment/purchase-orders/${id}/receive`, data)).data;
+		invalidateCache('products:');
+		invalidateCache('dashboard:');
+		return res;
+	},
 	cancel: async (id: number) => (await api.post(`/replenishment/purchase-orders/${id}/cancel`)).data
 };
 
@@ -442,9 +669,14 @@ export const auditApi = {
 	list: (params?: {
 		action?: string;
 		entity?: string;
+		entityId?: string;
+		q?: string;
+		user?: string;
 		userId?: number;
 		start?: string;
 		end?: string;
+		sortBy?: string;
+		sortDir?: string;
 		page?: number;
 		limit?: number;
 	}) => api.get<PaginatedResponse<AuditLog>>('/audit-logs', { params }).then((r) => r.data)
@@ -453,18 +685,112 @@ export const auditApi = {
 export const unitsApi = {
 	list: () => api.get<Unit[]>('/units').then((r) => r.data),
 	dimensions: () => api.get<UnitDimension[]>('/units/dimensions').then((r) => r.data),
-	productUnits: (productId: number) =>
-		api.get<ProductUnit[]>(`/products/${productId}/units`).then((r) => r.data),
+	create: (data: {
+		code: string;
+		name: string;
+		symbol?: string;
+		dimensionId?: number;
+		dimensionCode?: string;
+		factor?: number;
+	}) => api.post<Unit>('/units', data).then((r) => r.data),
+	update: (
+		id: number,
+		data: { name?: string; symbol?: string; dimensionId?: number; factor?: number }
+	) => api.put<Unit>(`/units/${id}`, data).then((r) => r.data),
+	remove: (id: number) => api.delete(`/units/${id}`).then((r) => r.data),
+	productUnits: (productId: number, opts?: { includeCompatible?: boolean }) =>
+		api
+			.get<ProductUnit[]>(`/products/${productId}/units`, {
+				params: opts?.includeCompatible ? { includeCompatible: true } : undefined
+			})
+			.then((r) => r.data),
 	saveProductUnit: (productId: number, data: Record<string, unknown>) =>
 		api.post<ProductUnit>(`/products/${productId}/units`, data).then((r) => r.data),
 	deleteProductUnit: (productId: number, unitId: number) =>
 		api.delete(`/products/${productId}/units/${unitId}`).then((r) => r.data)
 };
 
+export const pricingApi = {
+	listBooks: () => api.get<{ priceBooks: any[] }>('/pricing/books').then((r) => r.data.priceBooks || []),
+	createBook: (data: Record<string, unknown>) => api.post('/pricing/books', data).then((r) => r.data),
+	updateBook: (id: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/books/${id}`, data).then((r) => r.data),
+	deleteBook: (id: number) => api.delete(`/pricing/books/${id}`).then((r) => r.data),
+	listRules: (bookId: number) =>
+		api.get<{ rules: any[] }>(`/pricing/books/${bookId}/rules`).then((r) => r.data.rules || []),
+	createRule: (bookId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/books/${bookId}/rules`, data).then((r) => r.data),
+	updateRule: (ruleId: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/rules/${ruleId}`, data).then((r) => r.data),
+	deleteRule: (ruleId: number) => api.delete(`/pricing/rules/${ruleId}`).then((r) => r.data),
+	listBookCustomers: (bookId: number) =>
+		api
+			.get<{ assignments: any[] }>(`/pricing/books/${bookId}/customers`)
+			.then((r) => r.data.assignments || []),
+	assignCustomerBook: (customerId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/customers/${customerId}/books`, data).then((r) => r.data),
+	deleteCustomerBook: (assignmentId: number) =>
+		api.delete(`/pricing/customer-books/${assignmentId}`).then((r) => r.data),
+	listAllCustomerPrices: (customerId?: number) =>
+		api
+			.get<{ prices: any[] }>('/pricing/customer-prices', {
+				params: customerId ? { customerId } : undefined
+			})
+			.then((r) => r.data.prices || []),
+	createCustomerPrice: (customerId: number, data: Record<string, unknown>) =>
+		api.post(`/pricing/customers/${customerId}/prices`, data).then((r) => r.data),
+	updateCustomerPrice: (priceId: number, data: Record<string, unknown>) =>
+		api.put(`/pricing/customer-prices/${priceId}`, data).then((r) => r.data),
+	deleteCustomerPrice: (priceId: number) =>
+		api.delete(`/pricing/customer-prices/${priceId}`).then((r) => r.data),
+	quote: (data: {
+		customerId?: number | null;
+		currency?: string;
+		items: Array<{ productId: number; quantity: number; unitId?: number }>;
+	}) =>
+		api
+			.post<{
+				currency: string;
+				items: Array<{
+					productId: number;
+					unitId?: number;
+					unitFactor: number;
+					quantity: number;
+					baseQuantity: number;
+					unitPrice: number;
+					catalogUnitPrice: number;
+					source: string;
+					label: string;
+					promotionId?: number;
+					promotionName?: string;
+					priceBookId?: number;
+					priceRuleId?: number;
+					customerPriceId?: number;
+				}>;
+			}>('/pricing/quote', data)
+			.then((r) => r.data),
+	approvePriceOverride: (data: {
+		productId: number;
+		unitId?: number;
+		customerId?: number;
+		approvedUnitPrice: string;
+		reason?: string;
+		ttlMinutes?: number;
+	}) =>
+		api
+			.post<{
+				ID: number;
+				Code: string;
+				ApprovedUnitPrice: number;
+				ExpiresAt: string;
+			}>('/sales/price-override/approve', data)
+			.then((r) => r.data)
+};
+
 export const cashDrawerApi = {
 	current: () =>
 		api
-			.get<{ session: Record<string, any> | null }>('/pos/cash-drawer/current')
+			.get<{ session: Record<string, unknown> | null }>('/pos/cash-drawer/current')
 			.then((r) => r.data),
 	open: (startingCash: number, locationId = 0) =>
 		api.post('/pos/cash-drawer/open', { startingCash, locationId }).then((r) => r.data),
@@ -473,7 +799,7 @@ export const cashDrawerApi = {
 	close: (endingCash: number, notes = '') =>
 		api.post('/pos/cash-drawer/close', { endingCash, notes }).then((r) => r.data),
 	sessions: () =>
-		api.get<{ sessions: Record<string, any>[] }>('/pos/cash-drawer/sessions').then((r) => r.data)
+		api.get<{ sessions: Record<string, unknown>[] }>('/pos/cash-drawer/sessions').then((r) => r.data)
 };
 
 export const financeApi = {
@@ -481,10 +807,10 @@ export const financeApi = {
 		api.get<{ rows: TrialBalanceRow[] }>('/finance/trial-balance', { params }).then((r) => r.data),
 	incomeStatement: (params?: { from?: string; to?: string }) =>
 		api.get<IncomeStatement>('/finance/income-statement', { params }).then((r) => r.data),
-	balanceSheet: (params?: { from?: string; to?: string }) =>
+	balanceSheet: (params?: { asOf?: string; from?: string; to?: string }) =>
 		api.get<BalanceSheet>('/finance/balance-sheet', { params }).then((r) => r.data),
 	arAging: () => api.get<{ buckets: ARAgingBucket[] }>('/finance/ar-aging').then((r) => r.data),
-	receivables: (params?: { customerId?: number }) =>
+	receivables: (params?: { customerId?: number; includePaid?: boolean }) =>
 		api
 			.get<{ receivables: AccountsReceivable[] }>('/finance/receivables', { params })
 			.then((r) => r.data),
@@ -495,8 +821,22 @@ export const financeApi = {
 		notes?: string;
 		allocations?: { AccountsReceivableID: number; Amount: number }[];
 	}) => api.post<Payment>('/finance/payments', data).then((r) => r.data),
+	writeOffReceivable: (id: number, reason?: string) =>
+		api.post<AccountsReceivable>(`/finance/receivables/${id}/write-off`, { reason }).then((r) => r.data),
+	customerAdvanceBalance: (customerId: number) =>
+		api
+			.get<{ customerId: number; available: string }>('/finance/advances', {
+				params: { customerId }
+			})
+			.then((r) => r.data),
+	applyAdvanceToAR: (data: {
+		customerId: number;
+		amount: number;
+		accountsReceivableId?: number;
+		notes?: string;
+	}) => api.post('/finance/advances/apply', data).then((r) => r.data),
 	apAging: () => api.get<{ buckets: APAgingBucket[] }>('/finance/ap-aging').then((r) => r.data),
-	payables: (params?: { supplierId?: number }) =>
+	payables: (params?: { supplierId?: number; includePaid?: boolean }) =>
 		api.get<{ payables: AccountsPayable[] }>('/finance/payables', { params }).then((r) => r.data),
 	recordSupplierPayment: (data: {
 		supplierId: number;
@@ -504,5 +844,94 @@ export const financeApi = {
 		method: string;
 		notes?: string;
 		allocations?: { AccountsPayableID: number; Amount: number }[];
-	}) => api.post<SupplierPayment>('/finance/supplier-payments', data).then((r) => r.data)
+	}) => api.post<SupplierPayment>('/finance/supplier-payments', data).then((r) => r.data),
+	accounts: (params?: { active?: boolean }) =>
+		api.get<{ accounts: Account[] }>('/finance/accounts', { params }).then((r) => r.data),
+	createAccount: (data: { code: string; name: string; type: string; description?: string }) =>
+		api.post<Account>('/finance/accounts', data).then((r) => r.data),
+	updateAccount: (id: number, data: { name?: string; description?: string; isActive?: boolean }) =>
+		api.put<Account>(`/finance/accounts/${id}`, data).then((r) => r.data),
+	deleteAccount: (id: number) =>
+		api.delete<{ deleted: boolean }>(`/finance/accounts/${id}`).then((r) => r.data),
+	periods: () => api.get<{ periods: AccountingPeriodRow[] }>('/finance/periods').then((r) => r.data),
+	createPeriod: (data: { name?: string; startDate: string; endDate: string; notes?: string }) =>
+		api.post<AccountingPeriodRow>('/finance/periods', data).then((r) => r.data),
+	closePeriod: (id: number) =>
+		api.post<AccountingPeriodRow>(`/finance/periods/${id}/close`).then((r) => r.data),
+	closeFiscalYear: (id: number) =>
+		api
+			.post<{ period: AccountingPeriodRow; closingEntry: JournalEntryRow }>(
+				`/finance/periods/${id}/close-year`
+			)
+			.then((r) => r.data),
+	reopenPeriod: (id: number) =>
+		api.post<AccountingPeriodRow>(`/finance/periods/${id}/reopen`).then((r) => r.data),
+	journalEntries: (params?: Record<string, unknown>) =>
+		api
+			.get<{ entries: JournalEntryRow[]; total: number }>('/finance/journal-entries', { params })
+			.then((r) => r.data),
+	createJournalEntry: (data: {
+		date?: string;
+		reference?: string;
+		description: string;
+		lines: { accountId: number; debit: string; credit: string; description?: string }[];
+	}) => api.post<JournalEntryRow>('/finance/journal-entries', data).then((r) => r.data),
+	reverseJournalEntry: (id: number, reason?: string) =>
+		api
+			.post<JournalEntryRow>(`/finance/journal-entries/${id}/reverse`, { reason })
+			.then((r) => r.data),
+	postOpeningBalances: (data: {
+		date?: string;
+		reference?: string;
+		description?: string;
+		balances: { accountId?: number; accountCode?: string; amount: string; description?: string }[];
+	}) => api.post<JournalEntryRow>('/finance/opening-balances', data).then((r) => r.data),
+	expenses: (params?: {
+		from?: string;
+		to?: string;
+		category?: string;
+		status?: string;
+		page?: number;
+		limit?: number;
+	}) =>
+		api
+			.get<{ expenses: Expense[]; total: number; page: number; limit: number }>('/finance/expenses', {
+				params
+			})
+			.then((r) => r.data),
+	createExpense: (data: {
+		date?: string;
+		category?: string;
+		accountId?: number;
+		paymentMethod?: string;
+		amount: number;
+		vendorName?: string;
+		notes?: string;
+		fromCashDrawer?: boolean;
+	}) => api.post<Expense>('/finance/expenses', data).then((r) => r.data),
+	voidExpense: (id: number, reason?: string) =>
+		api.post<Expense>(`/finance/expenses/${id}/void`, { reason }).then((r) => r.data),
+	taxClasses: () =>
+		api.get<{ taxClasses: TaxClass[] }>('/finance/tax-classes').then((r) => r.data),
+	createTaxClass: (data: {
+		code: string;
+		name: string;
+		rate: number;
+		isInclusive?: boolean;
+		isDefault?: boolean;
+		isActive?: boolean;
+	}) => api.post<TaxClass>('/finance/tax-classes', data).then((r) => r.data),
+	updateTaxClass: (
+		id: number,
+		data: {
+			code?: string;
+			name?: string;
+			rate: number;
+			isInclusive?: boolean;
+			isDefault?: boolean;
+			isActive?: boolean;
+		}
+	) => api.put<TaxClass>(`/finance/tax-classes/${id}`, data).then((r) => r.data),
+	deleteTaxClass: (id: number) =>
+		api.delete<{ deleted: boolean }>(`/finance/tax-classes/${id}`).then((r) => r.data)
 };

@@ -21,18 +21,20 @@ type CashDrawerSession struct {
 	Variance     float64 // EndingCash - SystemCash
 	Notes        string
 	Status       string `gorm:"default:'OPEN'"` // OPEN, CLOSED
-	TotalSales   float64
-	TotalRefunds float64
-	TotalDrops   float64 // Cash removed during the shift (e.g., safe drops)
+	TotalSales          float64
+	TotalRefunds        float64
+	TotalDrops          float64 // Cash removed during the shift (e.g., safe drops)
+	CloseJournalEntryID *uint   `json:"CloseJournalEntryID,omitempty"`
 }
 
 // CashDrop represents a removal of cash from the drawer during a session.
 type CashDrop struct {
 	gorm.Model
-	SessionID uint `gorm:"not null;index"`
-	Session   CashDrawerSession
-	Amount    float64 `gorm:"not null"`
-	Reason    string
-	DroppedBy uint `gorm:"not null"`
-	DroppedAt time.Time
+	SessionID      uint `gorm:"not null;index"`
+	Session        CashDrawerSession
+	Amount         float64 `gorm:"not null"`
+	Reason         string
+	DroppedBy      uint `gorm:"not null"`
+	DroppedAt      time.Time
+	JournalEntryID *uint `json:"JournalEntryID,omitempty"`
 }

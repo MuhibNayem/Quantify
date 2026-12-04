@@ -6,6 +6,7 @@ import (
 	"inventory/backend/internal/repository"
 	"inventory/backend/internal/requests"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -37,7 +38,8 @@ func CreateAlertRoleSubscription(c *gin.Context) {
 	}
 
 	if err := repository.DB().Create(&subscription).Error; err != nil {
-		if err.Error() == "UNIQUE constraint failed: alert_role_subscriptions.alert_type, alert_role_subscriptions.role" {
+		msg := err.Error()
+		if strings.Contains(msg, "duplicate key") || strings.Contains(msg, "23505") || strings.Contains(msg, "UNIQUE constraint") {
 			c.Error(appErrors.NewAppError("Subscription already exists", http.StatusConflict, err))
 			return
 		}

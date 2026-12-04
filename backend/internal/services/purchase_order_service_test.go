@@ -25,6 +25,8 @@ func setupPOTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.AutoMigrate(
 		&domain.Supplier{},
 		&domain.Product{},
+		&domain.ProductUnit{},
+		&domain.Unit{},
 		&domain.Location{},
 		&domain.Batch{},
 		&domain.StockAdjustment{},
@@ -193,6 +195,57 @@ func TestUpdatePO_RejectsDeleteOfReceivedItem(t *testing.T) {
 	var item1 domain.PurchaseOrderItem
 	require.NoError(t, db.Where("purchase_order_id = ? AND product_id = ?", po.ID, 1).First(&item1).Error)
 	assert.Equal(t, float64(30), item1.ReceivedQuantity, "received product must remain intact")
+}
+
+func TestPOReceive_UnitAwareOrderingConvertsToBaseStock(t *testing.T) {
+	db := setupPOTestDB(t)
+	supplier := domain.Supplier{Name: "Coil Supplier"}
+	require.NoError(t, db.Create(&supplier).Error)
+	unit := domain.Unit{Code: "coil-p7", Name: "Coil", Symbol: "coil", DimensionID: 1, Factor: 100}
+	require.NoError(t, db.Create(&unit).Error)
+	product := domain.Product{SKU: "P7-COIL", Name: "Wire coil", SupplierID: supplier.ID, PurchasePrice: 40}
+	require.NoError(t, db.Create(&product).Error)
+	require.NoError(t, db.Create(&domain.ProductUnit{
+		ProductID: product.ID, UnitID: unit.ID, Factor: 100, PurchasePrice: 45, IsActive: true,
+	}).Error)
+
+	svc := NewPurchaseOrderServiceWithUOM(db, nil, true)
+	po, err := svc.CreatePurchaseOrder(domain.PurchaseOrder{
+		SupplierID: supplier.ID,
+		Status:     "DRAFT",
+		OrderDate:  time.Now(),
+		PurchaseOrderItems: []domain.PurchaseOrderItem{{
+			ProductID: product.ID, OrderedQuantity: 2, UnitPrice: 45, UnitID: &unit.ID,
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, po.PurchaseOrderItems, 1)
+	assert.Equal(t, 100.0, po.PurchaseOrderItems[0].UnitFactor)
+	assert.Equal(t, 200.0, po.PurchaseOrderItems[0].BaseOrderedQuantity)
+	_, err = svc.ApprovePurchaseOrder(formatID(po.ID), 1)
+	require.NoError(t, err)
+
+	_, err = svc.ReceivePurchaseOrder(context.Background(), formatID(po.ID), 1, []struct {
+		PurchaseOrderItemID uint
+		ReceivedQuantity    float64
+		BatchNumber         string
+		ExpiryDate          *time.Time
+	}{{
+		PurchaseOrderItemID: po.PurchaseOrderItems[0].ID,
+		ReceivedQuantity:    2,
+		BatchNumber:         "COIL-BATCH",
+	}})
+	require.NoError(t, err)
+
+	var batch domain.Batch
+	require.NoError(t, db.Where("product_id = ?", product.ID).First(&batch).Error)
+	assert.Equal(t, 200.0, batch.Quantity)
+	assert.InDelta(t, 0.45, batch.UnitCost, 0.0001)
+
+	var item domain.PurchaseOrderItem
+	require.NoError(t, db.First(&item, po.PurchaseOrderItems[0].ID).Error)
+	assert.Equal(t, 200.0, item.BaseReceivedQuantity)
+	assert.Equal(t, 100.0, item.UnitFactor)
 }
 
 func TestPOFromSuggestion_UsesLatestPurchasePrice(t *testing.T) {

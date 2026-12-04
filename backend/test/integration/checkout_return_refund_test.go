@@ -23,7 +23,7 @@ func (s stubSettings) GetSetting(key string) (string, error) {
 	}
 	return "", nil
 }
-func (s stubSettings) GetPublicSettings() (map[string]string, error)    { return nil, nil }
+func (s stubSettings) GetPublicSettings() (map[string]string, error)      { return nil, nil }
 func (s stubSettings) UpdateSetting(key, value string, userID uint) error { return nil }
 
 func TestCheckoutReturnRefundFlow(t *testing.T) {
@@ -43,14 +43,20 @@ func TestCheckoutReturnRefundFlow(t *testing.T) {
 
 	cat := domain.Category{Name: "Electronics"}
 	require.NoError(t, db.Create(&cat).Error)
+	sub := domain.SubCategory{Name: "Widgets", CategoryID: cat.ID}
+	require.NoError(t, db.Create(&sub).Error)
+	supplier := domain.Supplier{Name: "Widget Supplier", Email: "supplier@test.com"}
+	require.NoError(t, db.Create(&supplier).Error)
 
 	product := domain.Product{
-		SKU:          "SKU-001",
-		Name:         "Widget",
-		CategoryID:   cat.ID,
-		LocationID:   loc.ID,
-		SellingPrice: 100.0,
-		Status:       "Active",
+		SKU:           "SKU-001",
+		Name:          "Widget",
+		CategoryID:    cat.ID,
+		SubCategoryID: &sub.ID,
+		SupplierID:    supplier.ID,
+		LocationID:    loc.ID,
+		SellingPrice:  100.0,
+		Status:        "Active",
 	}
 	require.NoError(t, db.Create(&product).Error)
 
@@ -62,10 +68,13 @@ func TestCheckoutReturnRefundFlow(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&batch).Error)
 
+	customerRole := domain.Role{Name: "Customer"}
+	require.NoError(t, db.Create(&customerRole).Error)
+
 	customer := domain.User{
 		Username: "customer1",
-		Password: "pass",
 		Email:    "cust1@test.com",
+		RoleID:   customerRole.ID,
 		IsActive: true,
 	}
 	require.NoError(t, db.Create(&customer).Error)
@@ -90,7 +99,7 @@ func TestCheckoutReturnRefundFlow(t *testing.T) {
 
 	var batchAfter domain.Batch
 	require.NoError(t, db.First(&batchAfter, batch.ID).Error)
-	assert.Equal(t, 48, batchAfter.Quantity)
+	assert.Equal(t, 48.0, batchAfter.Quantity)
 
 	returnRecord := domain.Return{
 		OrderID:      order.ID,

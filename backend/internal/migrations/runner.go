@@ -15,6 +15,9 @@ import (
 //go:embed sql/*.sql
 var sqlFS embed.FS
 
+// SQLFiles exposes the embedded SQL migration filesystem for tooling and integration tests.
+var SQLFiles = sqlFS
+
 // Run applies all pending SQL migrations to the database behind the given
 // GORM handle. Safe to call on every boot: golang-migrate tracks the applied
 // version in `schema_migrations` and skips versions already applied.

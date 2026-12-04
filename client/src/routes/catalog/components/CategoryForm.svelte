@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { superForm } from 'sveltekit-superforms';
 	import { zod4 } from 'sveltekit-superforms/adapters';
 	import { categorySchema } from '$lib/schemas/category';
@@ -8,13 +9,23 @@
 	import { t } from '$lib/i18n';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
+	import FormDrawer from '$lib/components/ui/form-drawer.svelte';
+	import { FolderTree, Loader2 } from 'lucide-svelte';
 
-	let { editing = null, onsaved }: { editing: Category | null; onsaved: () => void } = $props();
+	let {
+		open = $bindable(false),
+		editing = null,
+		onsaved,
+		oncancel
+	}: {
+		open?: boolean;
+		editing: Category | null;
+		onsaved: () => void;
+		oncancel?: () => void;
+	} = $props();
 
-	const inputClass =
-		'glass-input h-10 w-full px-3 text-sm text-foreground placeholder:text-muted-foreground';
-	const btnPrimary = 'btn-soothe h-10 px-4 text-sm font-semibold';
-	const btnSecondary = 'btn-soft h-10 px-4 text-sm font-medium';
+	let saving = $state(false);
+	const formId = 'catalog-category-form';
 
 	const { form, errors, enhance, reset } = superForm(
 		{ name: '' },
@@ -23,6 +34,7 @@
 			onSubmit: async ({ cancel }) => {
 				cancel();
 				const data = $form;
+				saving = true;
 				try {
 					if (editing) {
 						await categoriesApi.update(editing.ID, { name: data.name });
@@ -31,55 +43,87 @@
 					}
 					toast.success($t('catalog.toasts.category_saved'));
 					reset();
+					open = false;
 					onsaved();
 				} catch (error) {
 					const errorMessage = (error as any)?.response?.data?.error || 'Unable to save category';
 					toast.error($t('catalog.toasts.category_save_fail'), { description: errorMessage });
+				} finally {
+					saving = false;
 				}
 			}
 		}
 	);
 
 	$effect(() => {
-		if (editing) {
-			$form.name = editing.Name;
-		} else {
-			reset();
-		}
+		const current = editing;
+		const isOpen = open;
+		untrack(() => {
+			if (!isOpen) return;
+			if (current) {
+				$form.name = current.Name;
+			} else {
+				reset();
+			}
+		});
 	});
 </script>
 
-<div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay:180ms">
-	<div class="panel-header flex-col items-start gap-1">
-		<h3 class="section-title">
-			{editing
-				? $t('catalog.categories.form.update_title')
-				: $t('catalog.categories.form.create_title')}
-		</h3>
-	</div>
-	<div class="panel-body">
-		<form method="POST" use:enhance class="space-y-4">
-			<div class="space-y-1">
+<FormDrawer
+	bind:open
+	size="sm"
+	overline="Catalog · Category"
+	title={editing
+		? $t('catalog.categories.form.update_title')
+		: $t('catalog.categories.form.create_title')}
+	subtitle={editing
+		? 'Rename this top-level product category.'
+		: 'Create a new top-level category to organize your inventory.'}
+	icon={FolderTree}
+>
+	<form id={formId} method="POST" use:enhance class="space-y-4">
+		<fieldset class="form-section space-y-3">
+			<legend class="form-legend">Category Details</legend>
+			<div>
+				<label for="cat-name" class="field-label">
+					{$t('catalog.categories.form.name')} <span class="text-danger" aria-hidden="true">*</span>
+				</label>
 				<Input
-					class={inputClass}
-					placeholder={$t('catalog.categories.form.name')}
+					id="cat-name"
+					name="name"
+					required
+					class="glass-input h-10 w-full px-3 text-sm"
+					placeholder="e.g. Cables & Wiring, Groceries"
+					aria-invalid={$errors.name ? 'true' : undefined}
 					bind:value={$form.name}
 				/>
+				<p class="field-hint">Shown across catalog filters, promotions, and POS tabs.</p>
 				{#if $errors.name}
-					<p class="text-xs font-medium text-danger">{$errors.name}</p>
+					<p class="mt-1 text-xs font-medium text-danger" role="alert">{$errors.name}</p>
 				{/if}
 			</div>
-			<div class="flex flex-col gap-3 pt-1 sm:flex-row">
-				<Button type="submit" class="{btnPrimary} w-full sm:flex-1"
-					>{editing ? $t('catalog.common.update') : $t('catalog.common.create')}</Button
-				>
-				<Button
-					type="button"
-					variant="secondary"
-					class="{btnSecondary} w-full sm:flex-1"
-					onclick={() => reset()}>{$t('catalog.common.reset')}</Button
-				>
-			</div>
-		</form>
-	</div>
-</div>
+		</fieldset>
+	</form>
+
+	{#snippet footer()}
+		<div class="flex items-center justify-between gap-3">
+			<Button
+				type="button"
+				variant="ghost"
+				onclick={() => {
+					reset();
+					open = false;
+					oncancel?.();
+				}}
+			>
+				Cancel
+			</Button>
+			<Button type="submit" form={formId} class="btn-soothe h-10 px-5 text-sm font-semibold" disabled={saving}>
+				{#if saving}
+					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+				{/if}
+				{editing ? $t('catalog.common.update') : $t('catalog.common.create')}
+			</Button>
+		</div>
+	{/snippet}
+</FormDrawer>

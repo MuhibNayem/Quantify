@@ -13,9 +13,8 @@ import (
 )
 
 func RegisterPublic(r *gin.Engine, c *app.Container, roleRepo repository.RoleRepository) {
-	readyHandler := handlers.NewReadyHandler(c.DB, c.Redis, c.AMQP, c.Uploader)
+	readyHandler := handlers.NewReadyHandler(c.DB, c.Redis, c.AMQP, c.Uploader).WithRoleSync(c.RoleSync)
 	paymentHandler := c.PaymentHandler
-	userHandler := c.User
 
 	publicRoutes := r.Group("/")
 	{
@@ -46,14 +45,17 @@ func RegisterPublic(r *gin.Engine, c *app.Container, roleRepo repository.RoleRep
 
 	publicAPI := r.Group("/api/v1")
 	{
-		userRoutes := publicAPI.Group("/users")
+		publicAPI.GET("/features", c.Feature.GetFeatures)
+		authRoutes := publicAPI.Group("/auth")
 		{
-			userRoutes.POST("/register", authLimit, userHandler.RegisterUser)
-			userRoutes.POST("/login", authLimit, userHandler.LoginUser)
-			// Refresh and logout must work when the access cookie has expired;
-			// both authenticate from the refresh cookie / session cookies.
-			userRoutes.POST("/refresh-token", authLimit, userHandler.RefreshToken)
-			userRoutes.POST("/logout", userHandler.LogoutUser)
+			authRoutes.POST("/login", authLimit, c.Auth.Login)
+			authRoutes.POST("/login/mfa", authLimit, c.Auth.LoginMFA)
+			authRoutes.POST("/oidc/exchange", authLimit, c.Auth.ExchangeOIDC)
+			authRoutes.POST("/register", authLimit, c.Auth.Register)
+			authRoutes.POST("/forgot-password", authLimit, c.Auth.ForgotPassword)
+			authRoutes.POST("/reset-password", authLimit, c.Auth.ResetPassword)
+			authRoutes.POST("/refresh", authLimit, c.Auth.Refresh)
+			authRoutes.POST("/logout", c.Auth.Logout)
 		}
 	}
 }

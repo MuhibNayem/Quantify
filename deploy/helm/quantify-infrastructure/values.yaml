@@ -69,6 +69,11 @@ postgresql:
       max_connections = 200
       shared_buffers = 256MB
       wal_level = replica
+    initdb:
+      scripts:
+        create-keycloak.sql: |
+          CREATE ROLE keycloak LOGIN PASSWORD 'CHANGE_ME_KEYCLOAK_DB_PASSWORD';
+          CREATE DATABASE keycloak OWNER keycloak;
   readReplicas:
     name: read
     replicaCount: 2

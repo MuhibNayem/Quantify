@@ -1,7 +1,10 @@
 package repository
 
 import (
+	"strings"
+
 	"inventory/backend/internal/domain"
+	"inventory/backend/internal/pii"
 
 	"gorm.io/gorm"
 )
@@ -92,7 +95,36 @@ func (r *userRepository) GetUserByID(id string) (*domain.User, error) {
 
 func (r *userRepository) GetUserByUsername(username string) (*domain.User, error) {
 	var user domain.User
-	if err := r.db.Preload("Role.Permissions").Where("username = ?", username).First(&user).Error; err != nil {
+	if err := r.db.Preload("Role.Permissions").Where("LOWER(username) = LOWER(?)", username).First(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func (r *userRepository) GetUserByEmail(email string) (*domain.User, error) {
+	var user domain.User
+	query := r.db.Preload("Role.Permissions")
+	if pii.Enabled() {
+		encrypted, err := pii.EncryptDeterministic(strings.ToLower(strings.TrimSpace(email)))
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("email = ?", encrypted)
+	} else {
+		query = query.Where("LOWER(email) = LOWER(?)", email)
+	}
+	if err := query.First(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func (r *userRepository) GetUserByKeycloakSub(sub string) (*domain.User, error) {
+	if sub == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var user domain.User
+	if err := r.db.Preload("Role.Permissions").Where("keycloak_sub = ?", sub).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil

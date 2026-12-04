@@ -172,6 +172,72 @@ generated report artifacts.
 
 ---
 
+### 1.6 Keycloak down or unready
+
+**Symptoms**: login, registration, password reset, and MFA challenge all fail;
+`/ready` is unaffected because the backend does not make Keycloak a readiness
+dependency; the backend logs `identity_unreachable` or `Sign-in is temporarily
+unavailable`.
+
+**Diagnosis**
+```bash
+docker compose ps keycloak keycloak-db
+docker compose logs --tail=200 keycloak keycloak-bootstrap
+curl -fsS http://localhost:9005/health/ready
+curl -fsS http://localhost:8081/realms/quantify/.well-known/openid-configuration
+```
+
+**Recovery**
+1. Restart `keycloak-db`, then `keycloak`; wait for the healthcheck.
+2. Re-run `keycloak-bootstrap` if client secrets or service-account roles were
+   lost.
+3. Verify discovery and JWKS:
+   `curl -fsS http://localhost:8081/realms/quantify/protocol/openid-connect/certs`.
+4. Test a login from the app-owned `/login` page. Existing opaque sessions keep
+   working while Keycloak is down; new logins and refreshes fail until it
+   recovers.
+
+**Data volume**: `keycloak_db_data` (Compose) or the `keycloak` database in the
+infrastructure PostgreSQL release (Helm). Back it up separately from business
+data.
+
+### 1.7 Keycloak bootstrap failed
+
+**Symptoms**: Keycloak is healthy but login fails with `invalid_client` or the
+provisioner cannot create users.
+
+**Diagnosis**
+```bash
+docker compose logs keycloak-bootstrap
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh get clients -r quantify \
+  -q clientId=quantify-backend --fields clientId,secret
+```
+
+**Recovery**
+1. Confirm `KEYCLOAK_BACKEND_CLIENT_SECRET` and
+   `KEYCLOAK_PROVISIONER_CLIENT_SECRET` are set in the root `.env`.
+2. Re-run the one-shot bootstrap service:
+   `docker compose up -d --force-recreate keycloak-bootstrap`.
+3. Confirm the backend can obtain a userinfo response for a test login.
+
+### 1.8 Password reset email not delivered
+
+**Symptoms**: `/auth/forgot-password` returns 202 but no email arrives.
+
+**Diagnosis**
+```bash
+docker compose exec backend printenv SMTP_HOST SMTP_PORT SMTPSENDER
+docker compose logs --tail=100 backend | grep -i 'password reset\\|smtp'
+```
+For local development, open MailHog at `http://localhost:8025`.
+
+**Recovery**
+1. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTPSENDER`.
+2. If the relay does not require authentication, leave the user/password empty;
+   the backend then skips `PlainAuth`.
+3. Restart the backend and request a new link. Keycloak action links are
+   single-use and expire after 15 minutes.
+
 ## 2. Deploy procedure
 
 The reference target is Docker Compose. Adapt the build/push steps for your
@@ -180,13 +246,18 @@ orchestrator.
 ### 2.1 Pre-flight
 
 1. Confirm the working tree is clean and migrations are present under
-   `backend/migrations/`.
+   `backend/internal/migrations/sql/`.
 2. Ensure all required secrets are set to non-default values
-   (`JWT_SECRET`, `REFRESH_TOKEN_SECRET`, `MINIO_*`, `SSLCOMMERZ_STORE_PASSWORD`,
-   `RABBITMQ_URL`). The backend **fails fast** otherwise (see
-   [security.md §3](./security.md)).
+   (`SESSION_SECRET`, `KEYCLOAK_BACKEND_CLIENT_SECRET`,
+   `KEYCLOAK_PROVISIONER_CLIENT_SECRET`, `MINIO_*`,
+   `SSLCOMMERZ_STORE_PASSWORD`, `RABBITMQ_URL`). The backend **fails fast** on
+   legacy defaults (see [security.md §3](./security.md)).
 3. Set `APP_ENV` appropriately. In production/staging, GORM `AutoMigrate` is
    **skipped** — schema changes only come from the migrator.
+4. Back up the business database **and** the Keycloak database
+   (`pg_dump -Fc keycloak`) before applying identity migrations.
+5. Confirm Keycloak discovery and JWKS are reachable through the public ingress
+   and the admin console is not.
 
 ### 2.2 Apply migrations
 
@@ -213,9 +284,13 @@ HTTP server (10s timeout), stops cron, flushes traces, and closes DB/Redis/AMQP.
 ### 2.4 Verify
 
 1. `GET /health` → 200 and `GET /ready` → healthy (DB, Redis, AMQP, MinIO).
-2. Smoke-test a login and a permission-guarded endpoint.
-3. Check logs for consumer startup and cron registration.
-4. Confirm `/metrics` is scraping in Prometheus and dashboards are green.
+2. Keycloak management `/health/ready` → 200; discovery and JWKS reachable;
+   admin console not routed by the public ingress.
+3. Smoke-test login, the Keycloak OTP prompt, logout, the Keycloak recovery
+   action email, and a permission-guarded endpoint.
+4. Check logs for consumer startup and cron registration.
+5. Confirm `/metrics` and the Keycloak management `/metrics` are scraping in
+   Prometheus and dashboards are green.
 
 ---
 
@@ -270,6 +345,11 @@ consumers reconnect to the broker on startup.
 | Revert one migration | `go run ./cmd/migrator -cmd down -dsn "$DATABASE_URL"` |
 | Force alert sweep | `POST /api/v1/alerts/check` |
 | Readiness probe | `curl -fsS http://localhost:8080/ready` |
+| Keycloak readiness | `curl -fsS http://localhost:9005/health/ready` |
+| Keycloak discovery | `curl -fsS http://localhost:8081/realms/quantify/.well-known/openid-configuration` |
+| Keycloak JWKS | `curl -fsS http://localhost:8081/realms/quantify/protocol/openid-connect/certs` |
+| Bootstrap clients/roles | `docker compose up -d --force-recreate keycloak-bootstrap` |
+| Identity DB backup | `docker compose exec -T keycloak-db pg_dump -U keycloak -Fc keycloak > keycloak.dump` |
 
 ---
 
@@ -506,6 +586,74 @@ terraform plan -detailed-exitcode -out=/dev/null || \
 | Over-provisioned instances | Right-size via Terraform variables |
 
 ---
+
+### 5.8 Keycloak database backup and restore
+
+Back up the identity database separately from the business database. The Helm
+chart ships a `CronJob` that writes compressed `pg_dump` files to a PVC and
+prunes files older than `backup.retentionDays`.
+
+**Manual backup**
+```bash
+docker compose exec -T keycloak-db pg_dump -U keycloak -Fc keycloak \
+  > keycloak-$(date +%Y%m%d-%H%M%S).dump
+```
+
+**Restore into a fresh identity database**
+1. Stop `keycloak` and `keycloak-bootstrap`.
+2. Recreate the `keycloak` database and role.
+3. Restore:
+   ```bash
+   docker compose exec -T keycloak-db pg_restore -U keycloak -d keycloak --clean --if-exists \
+     < keycloak-YYYYMMDD-HHMMSS.dump
+   ```
+4. Start Keycloak, wait for `/health/ready`, and run `keycloak-bootstrap`.
+5. Test discovery, JWKS, and a login.
+6. Export the realm after configuration changes for a portable second copy:
+   `kcadm.sh get realms/quantify > realm-quantify-export.json`.
+
+**Admin console**: not exposed publicly. Use
+`kubectl -n quantify port-forward svc/quantify-identity 8080 8080` (Helm) or
+`http://localhost:8081/admin` (Compose development only).
+
+### 5.9 Application database backup and restore
+
+The backend Helm chart ships a daily `CronJob` (`<release>-db-backup`) that
+writes `pg_dump -Fc` files to a dedicated PVC and prunes files older than
+`backup.retentionDays` (default 30). The Keycloak chart has a separate CronJob
+(§5.8). Store both off-host and encrypt the storage.
+
+**Manual backup**
+```bash
+docker compose exec -T db pg_dump -U user -Fc inventory_db \
+  > quantify-app-$(date +%Y%m%d-%H%M%S).dump
+```
+
+**Restore into a fresh database**
+```bash
+docker compose exec -T db psql -U user -d postgres -c 'CREATE DATABASE inventory_db_restore;'
+docker compose exec -T db pg_restore -U user -d inventory_db_restore \
+  --no-owner --no-privileges < quantify-app-YYYYMMDD-HHMMSS.dump
+```
+Then point `DB_NAME` at the restored database, start the backend, and verify
+`/ready`, the migration version, user counts, and the latest audit entry.
+
+### 5.10 Disaster-recovery drill
+
+Run the local full-stack drill before accepting a customer backup policy:
+
+```bash
+bash scripts/phase12-dr-drill.sh
+```
+
+It dumps and restores the application database, Keycloak database, and MinIO
+bucket into disposable targets, verifies row/object counts and a unique marker,
+and records RTO/RPO. The Phase 12 local run completed with
+`DR_RESTORE=PASS` (RTO 11s, RPO 1s). Production drills must be scheduled by the
+customer; the repository deliberately does not touch staging/production.
+
+`PII_ENCRYPTION_KEY` must be backed up separately from the database dumps. A
+restore without the key leaves encrypted PII unreadable and fails closed.
 
 ## 6. Related documents
 
