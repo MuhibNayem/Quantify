@@ -1119,4 +1119,43 @@
 	.liquid-hoverable:hover {
 		transform: none;
 	}
+	.notify-highlight {
+		animation: none !important;
+	}
+}
+
+/* ── Notification Deep-Link Item Spotlight Highlight ── */
+.notify-highlight {
+	position: relative;
+	background-color: hsl(var(--primary) / 0.1) !important;
+	box-shadow:
+		inset 3px 0 0 0 hsl(var(--primary)),
+		0 0 0 2px hsl(var(--primary) / 0.45),
+		0 8px 24px -6px hsl(var(--primary) / 0.28);
+	transition: background-color 300ms ease, box-shadow 300ms ease;
+	animation: notifySpotlightPulse 1.5s ease-in-out 3;
+}
+
+tr.notify-highlight > td {
+	background-color: hsl(var(--primary) / 0.09) !important;
+}
+
+tr.notify-highlight > td:first-child {
+	box-shadow: inset 3.5px 0 0 0 hsl(var(--primary));
+}
+
+@keyframes notifySpotlightPulse {
+	0%,
+	100% {
+		box-shadow:
+			inset 3px 0 0 0 hsl(var(--primary)),
+			0 0 0 2px hsl(var(--primary) / 0.4),
+			0 8px 24px -6px hsl(var(--primary) / 0.25);
+	}
+	50% {
+		box-shadow:
+			inset 3px 0 0 0 hsl(var(--primary)),
+			0 0 0 4px hsl(var(--primary) / 0.22),
+			0 12px 32px -4px hsl(var(--primary) / 0.36);
+	}
 }

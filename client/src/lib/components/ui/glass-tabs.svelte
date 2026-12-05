@@ -13,10 +13,12 @@
 	let {
 		tabs,
 		value = $bindable(),
+		onChange,
 		class: className
 	} = $props<{
 		tabs: Tab[];
 		value: string;
+		onChange?: (value: string) => void;
 		class?: string;
 	}>();
 </script>
@@ -35,7 +37,10 @@
 				variant="ghost"
 				role="tab"
 				aria-selected={value === tab.value}
-				onclick={() => (value = tab.value)}
+				onclick={() => {
+					value = tab.value;
+					onChange?.(tab.value);
+				}}
 				class={cn(
 					'relative isolate h-8.5 shrink-0 rounded-lg border border-transparent px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-200 sm:text-sm',
 					value === tab.value

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page as pageUrl } from '$app/stores';
 	import { purchaseOrdersApi, suppliersApi } from '$lib/api/resources';
 	import { auth } from '$lib/stores/auth';
 	import { settings } from '$lib/stores/settings';
@@ -24,12 +25,26 @@
 	import type { PurchaseOrder, Supplier } from '$lib/types';
 	import ReceivePOModal from './ReceivePOModal.svelte';
 	import CreatePOModal from './CreatePOModal.svelte';
+	import SendPOModal from './SendPOModal.svelte';
 
 	let purchaseOrders = $state<PurchaseOrder[]>([]);
 	let suppliers = $state<Supplier[]>([]);
 	let loading = $state(true);
 	let total = $state(0);
 	let createOpen = $state(false);
+	// Deep link from an alert or forecast: /purchase-orders?new=1&productId=..&qty=..&supplierId=..
+	let poPrefill = $state<{ productId: number; qty?: number; supplierId?: number } | null>(null);
+	$effect(() => {
+		const q = $pageUrl.url.searchParams;
+		const pid = Number(q.get('productId'));
+		if (q.get('new') === '1' && pid > 0 && auth.hasPermission('replenishment.write')) {
+			poPrefill = { productId: pid, qty: Number(q.get('qty')) || undefined, supplierId: Number(q.get('supplierId')) || undefined };
+			createOpen = true;
+			const url = new URL($pageUrl.url);
+			['new', 'productId', 'qty', 'supplierId', 'alert'].forEach((k) => url.searchParams.delete(k));
+			goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		}
+	});
 	let page = $state(1);
 	let limit = $state(20);
 	let statusFilter = $state('');
@@ -40,6 +55,8 @@
 	let actionLoading = $state<number | null>(null);
 	let receiveOpen = $state(false);
 	let receiveTarget = $state<PurchaseOrder | null>(null);
+	let sendOpen = $state(false);
+	let sendTarget = $state<PurchaseOrder | null>(null);
 
 	const statusOptions = [
 		{ value: '', label: 'All Statuses' },
@@ -201,14 +218,13 @@
 		}
 	}
 
-	async function handleSend(po: PurchaseOrder) {
+	async function openSendModal(po: PurchaseOrder) {
 		actionLoading = po.ID;
 		try {
-			await purchaseOrdersApi.send(po.ID);
-			toast.success(`${poNumber(po.ID)} sent`);
-			await loadPurchaseOrders();
+			sendTarget = await purchaseOrdersApi.get(po.ID);
+			sendOpen = true;
 		} catch (e: any) {
-			toast.error('Failed to send', { description: e?.response?.data?.error || e.message });
+			toast.error('Failed to load PO', { description: e?.response?.data?.error || e.message });
 		} finally {
 			actionLoading = null;
 		}
@@ -339,9 +355,26 @@
 						{(po as any).Supplier?.Name || `Supplier #${po.SupplierID}`}
 					</span>
 				{:else if column.key === 'status'}
-					<span class={cn('uppercase', getStatusColor(po.Status))}>
-						{po.Status.replace('_', ' ')}
-					</span>
+					<div class="flex flex-wrap items-center gap-1.5">
+						<span class={cn('uppercase', getStatusColor(po.Status))}>
+							{po.Status.replace('_', ' ')}
+						</span>
+						{#if po.SupplierAcknowledgedAt}
+							<span
+								class="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+								title={po.SupplierNote ? `Supplier note: ${po.SupplierNote}` : 'Supplier confirmed this order'}
+							>
+								Confirmed
+							</span>
+						{:else if po.SupplierViewedAt}
+							<span
+								class="inline-flex items-center rounded-full bg-sky-500/12 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
+								title="Supplier opened the public PO link"
+							>
+								Viewed
+							</span>
+						{/if}
+					</div>
 				{:else if column.key === 'total'}
 					<span class="font-semibold text-foreground">{money(getPoTotal(po))}</span>
 				{:else if column.key === 'orderDate'}
@@ -364,16 +397,16 @@
 									Approve
 								</Button>
 							{/if}
-							{#if po.Status === 'APPROVED'}
+							{#if !['CANCELLED', 'RECEIVED'].includes(po.Status)}
 								<Button
-									variant="ghost"
+									variant="outline"
 									size="sm"
-									class="h-8 w-8 p-0 text-muted-foreground hover:text-info"
-									title="Send to Supplier"
-									aria-label="Send purchase order"
-									onclick={() => handleSend(po)}
+									class="h-7 gap-1 px-2 text-xs text-info hover:bg-info/10"
+									title="Email supplier or copy public supplier link"
+									onclick={() => void openSendModal(po)}
 								>
 									<Send class="h-3.5 w-3.5" />
+									{po.Status === 'SENT' ? 'Share' : 'Send'}
 								</Button>
 							{/if}
 							{#if po.Status === 'APPROVED' || po.Status === 'SENT' || po.Status === 'PARTIALLY_RECEIVED'}
@@ -428,4 +461,5 @@
 </div>
 
 <ReceivePOModal bind:open={receiveOpen} po={receiveTarget} onreceived={() => loadPurchaseOrders()} />
-<CreatePOModal bind:open={createOpen} oncreated={() => loadPurchaseOrders()} />
+<CreatePOModal bind:open={createOpen} prefill={poPrefill} oncreated={() => { poPrefill = null; loadPurchaseOrders(); }} />
+<SendPOModal bind:open={sendOpen} po={sendTarget} onSent={() => loadPurchaseOrders()} />

@@ -23,6 +23,15 @@ func CSRFMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		// CSRF only threatens ambient credentials (cookies). A request that
+		// authenticated with an explicit Authorization: Bearer token, such as the
+		// AI service's client-credentials token, cannot be forged cross-site.
+		// AuthMiddleware checks the session cookie first, so this is only set
+		// when no session cookie was presented.
+		if method, _ := c.Get("auth_method"); method == "keycloak_bearer" {
+			c.Next()
+			return
+		}
 
 		token := c.GetHeader("X-CSRF-Token")
 		if token == "" {

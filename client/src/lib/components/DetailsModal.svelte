@@ -45,6 +45,12 @@
 		extras: Record<string, unknown>;
 	};
 
+	export type DetailHeaderLink = {
+		label: string;
+		href: string;
+		primary?: boolean;
+	};
+
 	export type DetailExtraFetcher = {
 		key: string;
 		request: (resourceId: string | number) => Promise<unknown>;
@@ -54,7 +60,7 @@
 <script lang="ts">
 	import type { ComponentType } from 'svelte';
 	import { createEventDispatcher, onMount } from 'svelte';
-	import { AlertCircle, RefreshCcw, X } from 'lucide-svelte';
+	import { AlertCircle, ExternalLink, RefreshCcw, X } from 'lucide-svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import api from '$lib/api';
@@ -71,6 +77,7 @@
 	export let subtitle: string | null = null;
 	export let extraFetchers: DetailExtraFetcher[] = [];
 	export let buildSections: (ctx: DetailBuilderContext) => DetailSection[] = () => [];
+	export let headerLinks: DetailHeaderLink[] = [];
 	export let showRefresh = true;
 
 	const dispatch = createEventDispatcher<{ close: void }>();
@@ -206,41 +213,63 @@
 			class="detail-drawer absolute top-0 right-0 flex h-full w-full flex-col rounded-l-lg border-l border-border/80 bg-card shadow-xl sm:w-[600px] md:w-[700px]"
 			transition:fly={{ x: 400, duration: 350, delay: 80, easing: cubicOut }}
 		>
-			<div class="flex items-start justify-between gap-4 border-b border-border/80 p-5 sm:p-6">
-				<div class="min-w-0">
-					<h2
-						class="font-display text-xl font-semibold tracking-tight break-words text-foreground sm:text-2xl"
-					>
-						{title}
-					</h2>
-					{#if subtitle}
-						<p class="mt-1 text-sm break-words text-muted-foreground">{subtitle}</p>
-					{/if}
-				</div>
+			<div class="border-b border-border/80 p-5 sm:p-6">
+				<div class="flex items-start justify-between gap-4">
+					<div class="min-w-0">
+						<h2
+							class="font-display text-xl font-semibold tracking-tight break-words text-foreground sm:text-2xl"
+						>
+							{title}
+						</h2>
+						{#if subtitle}
+							<p class="mt-1 text-sm break-words text-muted-foreground">{subtitle}</p>
+						{/if}
+					</div>
 
-				<div class="flex shrink-0 items-center gap-1">
-					{#if showRefresh && resourceId}
+					<div class="flex shrink-0 items-center gap-1">
+						{#if showRefresh && resourceId}
+							<Button
+								variant="ghost"
+								size="icon"
+								class="h-9 w-9 rounded-md text-muted-foreground transition-all active:scale-95"
+								onclick={fetchData}
+								disabled={loading}
+								aria-label="Refresh details"
+							>
+								<RefreshCcw class={cn('h-4 w-4', loading && 'animate-spin')} />
+							</Button>
+						{/if}
 						<Button
 							variant="ghost"
 							size="icon"
-							class="h-9 w-9 rounded-md text-muted-foreground transition-all active:scale-95"
-							onclick={fetchData}
-							disabled={loading}
-							aria-label="Refresh details"
+							class="h-9 w-9 rounded-md text-muted-foreground transition-all hover:text-foreground"
+							onclick={closeDrawer}
+							aria-label="Close details"
 						>
-							<RefreshCcw class={cn('h-4 w-4', loading && 'animate-spin')} />
+							<X class="h-5 w-5" />
 						</Button>
-					{/if}
-					<Button
-						variant="ghost"
-						size="icon"
-						class="h-9 w-9 rounded-md text-muted-foreground transition-all hover:text-foreground"
-						onclick={closeDrawer}
-						aria-label="Close details"
-					>
-						<X class="h-5 w-5" />
-					</Button>
+					</div>
 				</div>
+
+				{#if headerLinks.length > 0}
+					<div class="mt-3.5 flex flex-wrap items-center gap-2">
+						{#each headerLinks as link (link.href)}
+							<a
+								href={link.href}
+								on:click={closeDrawer}
+								class={cn(
+									'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors',
+									link.primary
+										? 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90'
+										: 'border border-border/80 bg-muted/50 text-foreground hover:bg-muted'
+								)}
+							>
+								<span>{link.label}</span>
+								<ExternalLink class="h-3 w-3 opacity-80" aria-hidden="true" />
+							</a>
+						{/each}
+					</div>
+				{/if}
 			</div>
 
 			<!-- Body -->

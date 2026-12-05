@@ -561,7 +561,12 @@
 							{#each createForm.items as item}
 								<tr>
 									<td class="text-sm font-medium text-foreground">
-										{item.productName || `Product #${item.productId}`}
+										<a
+											href="/products/{encodeURIComponent(String(item.productId))}?tab=stock"
+											class="hover:text-primary hover:underline"
+										>
+											{item.productName || `Product #${item.productId}`}
+										</a>
 									</td>
 									<td class="text-right">
 										<Input

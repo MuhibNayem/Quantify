@@ -20,23 +20,23 @@ type Order struct {
 	OfflineOrderRef     string  `gorm:"size:80;index;default:''" json:"OfflineOrderRef,omitempty"`
 	StockOversold       bool    `gorm:"default:false;index" json:"StockOversold"`
 	ReconciliationNotes string  `gorm:"type:text;default:''" json:"ReconciliationNotes,omitempty"`
-	User            User
-	CustomerID      *uint     `gorm:"index"` // Customer ID (nullable)
-	Customer        *User     `gorm:"foreignKey:CustomerID"`
-	Subtotal        float64   `gorm:"type:decimal(12,2);default:0"` // Pre-tax, post-promo-discount
-	TaxAmount       float64   `gorm:"type:decimal(10,2);default:0"` // Tax portion captured at checkout (P3.T7)
-	TotalAmount     float64   `gorm:"not null"`                     // Post-tax, post-loyalty-discount
-	Status          string    `gorm:"default:'COMPLETED';index"`    // PENDING, COMPLETED, CANCELLED, RETURNED
-	PaymentMethod   string    `gorm:"not null"`
-	OrderDate       time.Time `gorm:"index"`
-	PointsRedeemed  int       `gorm:"default:0"`
-	DiscountAmount  float64   `gorm:"default:0"`
+	User                User
+	CustomerID          *uint     `gorm:"index"` // Customer ID (nullable)
+	Customer            *User     `gorm:"foreignKey:CustomerID"`
+	Subtotal            float64   `gorm:"type:decimal(12,2);default:0"` // Pre-tax, post-promo-discount
+	TaxAmount           float64   `gorm:"type:decimal(10,2);default:0"` // Tax portion captured at checkout (P3.T7)
+	TotalAmount         float64   `gorm:"not null"`                     // Post-tax, post-loyalty-discount
+	Status              string    `gorm:"default:'COMPLETED';index"`    // PENDING, COMPLETED, CANCELLED, RETURNED
+	PaymentMethod       string    `gorm:"not null"`
+	OrderDate           time.Time `gorm:"index"`
+	PointsRedeemed      int       `gorm:"default:0"`
+	DiscountAmount      float64   `gorm:"default:0"`
 	// Manual discount applied by an employee at checkout (admin opt-in).
 	ManualDiscountType   string  `gorm:"default:''" json:"ManualDiscountType"`                     // "percent" | "fixed" | ""
 	ManualDiscountValue  float64 `gorm:"default:0" json:"ManualDiscountValue"`                     // the entered value (% or amount)
 	ManualDiscountAmount float64 `gorm:"type:decimal(12,2);default:0" json:"ManualDiscountAmount"` // computed currency amount
-	ManualDiscountReason string         `json:"ManualDiscountReason"`
-	ManualDiscountBy     uint           `json:"ManualDiscountBy"` // employee who applied it
+	ManualDiscountReason string  `json:"ManualDiscountReason"`
+	ManualDiscountBy     uint    `json:"ManualDiscountBy"` // employee who applied it
 	OrderItems           []OrderItem
 	Payments             []OrderPayment `gorm:"foreignKey:OrderID" json:"Payments,omitempty"`
 	Returns              []Return       `gorm:"foreignKey:OrderID" json:"Returns"`
@@ -73,7 +73,10 @@ type OrderItem struct {
 	LineCost     *decimal.Decimal `gorm:"type:numeric(19,4)" json:"LineCost,omitempty"`
 	ReturnedCost decimal.Decimal  `gorm:"type:numeric(19,4);not null;default:0" json:"ReturnedCost"`
 	UnitPrice    float64          `gorm:"not null"`
-	TotalPrice   float64 `gorm:"not null"`
+	// Batches this line was drawn from. Filled by checkout and saved to
+	// order_item_batches right after the line (not auto-saved by GORM).
+	Batches    []OrderItemBatch `gorm:"-" json:"Batches,omitempty"`
+	TotalPrice float64          `gorm:"not null"`
 	// CatalogUnitPrice is the untiered catalog price at sale time. PriceSource
 	// records which commercial rule produced UnitPrice for audit/replay.
 	CatalogUnitPrice float64 `gorm:"type:numeric(14,4);default:0" json:"CatalogUnitPrice"`
@@ -91,6 +94,11 @@ type OrderItem struct {
 	TaxInclusive   bool    `gorm:"default:false" json:"TaxInclusive"`
 	IsReturned     bool    `gorm:"default:false"`
 	ReturnedQty    float64 `gorm:"default:0"`
+	// SerialNumbers sold on this line (serial/IMEI), comma separated, so
+	// receipts, invoices and warranty lookups need no extra join.
+	SerialNumbers string `gorm:"type:text;default:''" json:"SerialNumbers"`
+	// Warranties issued for this line; loaded on demand, never auto-saved.
+	Warranties []Warranty `gorm:"-" json:"Warranties,omitempty"`
 }
 
 // Return represents a return request or processed return.

@@ -14,8 +14,15 @@ import {
 import type {
 	DetailBuilderContext,
 	DetailExtraFetcher,
+	DetailHeaderLink,
 	DetailSection
 } from '$lib/components/DetailsModal.svelte';
+import {
+	locationHref,
+	productHref,
+	subCategoryHref,
+	supplierHref
+} from '$lib/products/links';
 import { productsApi, subCategoriesApi, suppliersApi } from '$lib/api/resources';
 import type {
 	Category,
@@ -29,7 +36,7 @@ import type {
 import { formatCurrency, formatDateTime, formatPercent } from '$lib/utils';
 import { t } from '$lib/i18n';
 
-export type CatalogTab = 'products' | 'categories' | 'sub-categories' | 'suppliers' | 'locations';
+export type CatalogTab = 'products' | 'categories' | 'sub-categories' | 'suppliers' | 'locations' | 'mappings';
 
 type StockSnapshot = Awaited<ReturnType<typeof productsApi.stock>>;
 
@@ -390,6 +397,7 @@ export type DetailConfig = {
 	endpoint: string;
 	title: string;
 	subtitle: string | null;
+	headerLinks: DetailHeaderLink[];
 	extraFetchers: DetailExtraFetcher[];
 	buildSections: (ctx: DetailBuilderContext) => DetailSection[];
 };
@@ -403,40 +411,55 @@ export function getDetailConfig(type: CatalogTab, resource: Record<string, any>)
 		case 'products':
 			return {
 				endpoint: '/products',
-				title: baseTitle,
+				title: resource.Name || baseTitle,
 				subtitle: resource.SKU ? `SKU ${resource.SKU}` : (resource.Name ?? null),
+				headerLinks: [
+					{ label: 'Full product page', href: productHref(resource) },
+					{ label: 'Stock & batches', href: productHref(resource, { tab: 'stock' }), primary: true },
+					{ label: 'Sales performance', href: productHref(resource, { tab: 'performance' }) }
+				],
 				extraFetchers: productDetailExtraFetchers,
 				buildSections: buildProductSections
 			};
 		case 'categories':
 			return {
 				endpoint: '/categories',
-				title: baseTitle,
-				subtitle: resource.Name ?? null,
+				title: resource.Name || baseTitle,
+				subtitle: 'Category',
+				headerLinks: [],
 				extraFetchers: categoryDetailExtraFetchers,
 				buildSections: buildCategorySections
 			};
 		case 'sub-categories':
 			return {
 				endpoint: '/sub-categories',
-				title: baseTitle,
-				subtitle: resource.Name ?? null,
+				title: resource.Name || baseTitle,
+				subtitle: 'Sub-category',
+				headerLinks: resource.ID
+					? [{ label: 'Open sub-category page', href: subCategoryHref(resource.ID), primary: true }]
+					: [],
 				extraFetchers: [],
 				buildSections: buildSubCategorySections
 			};
 		case 'suppliers':
 			return {
 				endpoint: '/suppliers',
-				title: baseTitle,
-				subtitle: resource.Name ?? null,
+				title: resource.Name || baseTitle,
+				subtitle: 'Supplier',
+				headerLinks: resource.ID
+					? [{ label: 'Open supplier page', href: supplierHref(resource.ID), primary: true }]
+					: [],
 				extraFetchers: supplierDetailExtraFetchers,
 				buildSections: buildSupplierSections
 			};
 		case 'locations':
 			return {
 				endpoint: '/locations',
-				title: baseTitle,
-				subtitle: resource.Name ?? null,
+				title: resource.Name || baseTitle,
+				subtitle: 'Location',
+				headerLinks: resource.ID
+					? [{ label: 'Open location page', href: locationHref(resource.ID), primary: true }]
+					: [],
 				extraFetchers: [],
 				buildSections: buildLocationSections
 			};
@@ -445,6 +468,7 @@ export function getDetailConfig(type: CatalogTab, resource: Record<string, any>)
 				endpoint: `/${type}`,
 				title: baseTitle,
 				subtitle: resource?.Name ?? resource?.SKU ?? null,
+				headerLinks: [],
 				extraFetchers: [],
 				buildSections: emptySectionBuilder
 			};

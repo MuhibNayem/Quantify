@@ -88,6 +88,8 @@ export interface Product extends BaseEntity {
 	Location?: Location;
 	BaseUnitID?: number;
 	BaseUnit?: Unit;
+	OnHand?: number;
+	BatchCount?: number;
 	AllowFractional?: boolean;
 	ProductUnits?: ProductUnit[];
 	TaxClassID?: number | null;
@@ -160,7 +162,92 @@ export interface PurchaseOrder extends BaseEntity {
 	ApprovedBy?: number | null;
 	InputVATAmount?: string;
 	LandedCostAmount?: string;
+	ShareToken?: string;
+	SharedAt?: string | null;
+	SentToEmail?: string;
+	SupplierViewedAt?: string | null;
+	SupplierAcknowledgedAt?: string | null;
+	SupplierNote?: string;
+	Notes?: string;
 	PurchaseOrderItems?: PurchaseOrderItem[];
+}
+
+export interface DocumentTemplate {
+	id: number;
+	code: string;
+	kind: 'email' | 'invoice';
+	name: string;
+	description: string;
+	subject: string;
+	body_html: string;
+	accent_color: string;
+	config_json: string;
+	is_active: boolean;
+	updated_by?: number | null;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface RenderedTemplate {
+	code: string;
+	kind: string;
+	subject: string;
+	html: string;
+	text: string;
+	variables: Record<string, string>;
+	public_url?: string;
+}
+
+export interface SMTPStatus {
+	configured: boolean;
+	host: string;
+	port: number;
+	sender: string;
+	sender_name?: string;
+	needs_verified_sender?: boolean;
+	provider: string;
+}
+
+export interface PublicPurchaseOrder {
+	po_number: string;
+	id: number;
+	status: string;
+	order_date: string;
+	expected_delivery_date?: string | null;
+	notes?: string;
+	supplier_viewed_at?: string | null;
+	supplier_acknowledged_at?: string | null;
+	supplier_note?: string;
+	business: {
+		name: string;
+		address: string;
+		phone: string;
+		email: string;
+		currency: string;
+		locale: string;
+	};
+	supplier: {
+		name: string;
+		contact_person?: string;
+		email?: string;
+		phone?: string;
+		address?: string;
+	};
+	items: Array<{
+		id: number;
+		product_name: string;
+		sku: string;
+		ordered_quantity: number;
+		received_quantity: number;
+		unit_symbol: string;
+		unit_price: number;
+		line_total: number;
+	}>;
+	subtotal: number;
+	total_amount: number;
+	template_accent?: string;
+	template_body?: string;
+	template_config?: Record<string, any>;
 }
 
 export interface PurchaseOrderItem extends BaseEntity {

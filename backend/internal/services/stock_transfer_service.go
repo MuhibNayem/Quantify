@@ -105,11 +105,12 @@ func (s *StockTransferService) Transfer(ctx context.Context, req StockTransferRe
 		if dstBatch.ID == 0 {
 			dstRemVal := transferCostDec
 			dstBatch = domain.Batch{
-				ProductID:      req.ProductID,
-				LocationID:     req.DestLocationID,
-				Quantity:       reqQtyDec.InexactFloat64(),
-				UnitCost:       transferUnitCostDec.InexactFloat64(),
-				RemainingValue: &dstRemVal,
+				ProductID:        req.ProductID,
+				LocationID:       req.DestLocationID,
+				Quantity:         reqQtyDec.InexactFloat64(),
+				UnitCost:         transferUnitCostDec.InexactFloat64(),
+				ReceivedUnitCost: transferUnitCostDec.InexactFloat64(),
+				RemainingValue:   &dstRemVal,
 			}
 			if err := tx.Create(&dstBatch).Error; err != nil {
 				return err

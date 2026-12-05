@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inventory/backend/internal/aiclient"
 	"inventory/backend/internal/config"
 	"inventory/backend/internal/domain"
 	"inventory/backend/internal/repository"
@@ -331,8 +332,10 @@ func (s *crmService) GetChurnRisk(customerID uint) (*domain.ChurnRisk, error) {
 		return nil, fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Post(s.cfg.AIServiceURL+"/predict-churn", "application/json", bytes.NewBuffer(jsonData))
+	// LLM analysis typically takes 5-40s; the AI service itself falls back
+	// to a heuristic when its provider fails.
+	ai := aiclient.New(s.cfg.AIServiceURL, s.cfg.AIServiceKey, 60*time.Second)
+	resp, err := ai.Do(context.Background(), http.MethodPost, "/predict-churn", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return computeHeuristicChurnRisk(orders, "Heuristic RFM fallback (AI service unreachable)"), nil
 	}

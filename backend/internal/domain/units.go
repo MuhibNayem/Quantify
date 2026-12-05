@@ -31,10 +31,10 @@ const UnitDimensionPackaging = "packaging"
 
 type Unit struct {
 	gorm.Model
-	Code        string  `gorm:"uniqueIndex;not null" json:"Code"` // ft, in, m, kg, lb, each, dozen, coil
-	Name        string  `gorm:"not null" json:"Name"`             // Foot, Inch, Meter, Coil
-	Symbol      string  `json:"Symbol"`                           // ft, in, m, coil
-	DimensionID uint    `gorm:"not null;index" json:"DimensionID"`
+	Code        string `gorm:"uniqueIndex;not null" json:"Code"` // ft, in, m, kg, lb, each, dozen, coil
+	Name        string `gorm:"not null" json:"Name"`             // Foot, Inch, Meter, Coil
+	Symbol      string `json:"Symbol"`                           // ft, in, m, coil
+	DimensionID uint   `gorm:"not null;index" json:"DimensionID"`
 	Dimension   UnitDimension
 	Factor      float64 `gorm:"not null;default:1" json:"Factor"` // relative to dimension base unit
 	IsBase      bool    `gorm:"default:false" json:"IsBase"`

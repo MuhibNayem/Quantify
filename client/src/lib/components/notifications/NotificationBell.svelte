@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { notificationRoute } from '$lib/alerts/links';
 	import { onMount } from 'svelte';
 	import { notifications } from '$lib/stores/notifications';
 	import { auth, checkUserPermission } from '$lib/stores/auth';
@@ -121,18 +122,11 @@
 			await handleMarkRead(notification.ID);
 		}
 
-		// 2. Deep link if route exists
-		if (notification.Payload) {
-			try {
-				const payload = JSON.parse(notification.Payload);
-				if (typeof payload.route === 'string' && payload.route.startsWith('/')) {
-					// Note: lowercase 'route' from JSON tag
-					popoverOpen = false; // Close popover
-					await goto(resolve(payload.route as '/'));
-				}
-			} catch (e) {
-				console.error('Failed to parse notification payload', e);
-			}
+		// 2. Go to the exact item / order / return / job it is about.
+		const route = notificationRoute(notification);
+		if (route) {
+			popoverOpen = false;
+			await goto(resolve(route as '/'));
 		}
 	};
 

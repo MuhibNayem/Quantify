@@ -58,15 +58,17 @@ type Config struct {
 	ProfitMarginCacheTTL      time.Duration `koanf:"PROFIT_MARGIN_CACHE_TTL"`
 	ConsumerConcurrency       int           `koanf:"CONSUMER_CONCURRENCY"`
 	AIServiceURL              string        `koanf:"AI_SERVICE_URL"`
-	AppEnv                    string        `koanf:"APP_ENV"`
-	OTLPEndpoint              string        `koanf:"OTLP_ENDPOINT"`
-	ServiceName               string        `koanf:"SERVICE_NAME"`
-	RateLimitRequests         int           `koanf:"RATE_LIMIT_REQUESTS"`
-	RateLimitWindow           time.Duration `koanf:"RATE_LIMIT_WINDOW"`
-	AuthRateLimitRequests     int           `koanf:"AUTH_RATE_LIMIT_REQUESTS"`
-	AuthRateLimitWindow       time.Duration `koanf:"AUTH_RATE_LIMIT_WINDOW"`
-	TrustedProxies            []string      `koanf:"TRUSTED_PROXIES"`
-	MFAEnforcedRoles          []string      `koanf:"MFA_ENFORCED_ROLES"`
+	// Shared secret the backend sends to the AI service (X-AI-Service-Key).
+	AIServiceKey          string        `koanf:"AI_SERVICE_SHARED_KEY"`
+	AppEnv                string        `koanf:"APP_ENV"`
+	OTLPEndpoint          string        `koanf:"OTLP_ENDPOINT"`
+	ServiceName           string        `koanf:"SERVICE_NAME"`
+	RateLimitRequests     int           `koanf:"RATE_LIMIT_REQUESTS"`
+	RateLimitWindow       time.Duration `koanf:"RATE_LIMIT_WINDOW"`
+	AuthRateLimitRequests int           `koanf:"AUTH_RATE_LIMIT_REQUESTS"`
+	AuthRateLimitWindow   time.Duration `koanf:"AUTH_RATE_LIMIT_WINDOW"`
+	TrustedProxies        []string      `koanf:"TRUSTED_PROXIES"`
+	MFAEnforcedRoles      []string      `koanf:"MFA_ENFORCED_ROLES"`
 
 	PricingEngine                   bool          `koanf:"PRICING_ENGINE"`
 	UOMPurchasing                   bool          `koanf:"UOM_PURCHASING"`
@@ -263,6 +265,9 @@ func validateCriticalConfig(cfg *Config) error {
 		parsed, err := url.Parse(issuer)
 		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 			return fmt.Errorf("OIDC_ISSUER_URL must be an absolute https URL in production")
+		}
+		if strings.TrimSpace(cfg.AIServiceURL) != "" && len(strings.TrimSpace(cfg.AIServiceKey)) < 16 {
+			return fmt.Errorf("AI_SERVICE_SHARED_KEY (at least 16 characters) is required in production when AI_SERVICE_URL is set")
 		}
 	}
 	if strings.TrimSpace(cfg.SSLCommerzStorePassword) == "" {

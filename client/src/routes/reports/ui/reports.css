@@ -1,0 +1,91 @@
+/* Shared report table / chip styles (used by several views). */
+.rpt-t {
+	width: 100%;
+	font-size: 0.8125rem;
+	border-collapse: collapse;
+}
+.rpt-t th {
+	padding: 0.625rem 1.25rem;
+	font-size: 0.6875rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-align: left;
+	text-transform: uppercase;
+	color: hsl(var(--muted-foreground));
+	background: hsl(var(--muted) / 0.35);
+}
+.rpt-t th.text-right {
+	text-align: right;
+}
+.rpt-t td {
+	padding: 0.6875rem 1.25rem;
+	border-top: 1px solid hsl(var(--border) / 0.6);
+	white-space: nowrap;
+}
+.rpt-t tbody tr:hover {
+	background: hsl(var(--muted) / 0.3);
+}
+.rpt-pill {
+	padding: 0.125rem 0.5rem;
+	border-radius: 999px;
+	font-size: 0.75rem;
+	font-weight: 600;
+	color: hsl(var(--primary));
+	background: hsl(var(--primary) / 0.1);
+}
+.rpt-csv {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	color: hsl(var(--primary));
+}
+.rpt-csv:hover {
+	text-decoration: underline;
+}
+.rpt-t td.wrap {
+	white-space: normal;
+}
+.rpt-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.0625rem 0.5rem;
+	border-radius: 999px;
+	font-size: 0.6875rem;
+	font-weight: 600;
+	color: hsl(var(--muted-foreground));
+	background: hsl(var(--muted));
+}
+.rpt-badge[data-tone='success'] {
+	color: hsl(var(--success));
+	background: hsl(var(--success) / 0.12);
+}
+.rpt-badge[data-tone='warning'] {
+	color: hsl(var(--warning));
+	background: hsl(var(--warning) / 0.14);
+}
+.rpt-badge[data-tone='danger'] {
+	color: hsl(var(--destructive));
+	background: hsl(var(--destructive) / 0.1);
+}
+.rpt-click {
+	cursor: pointer;
+}
+.rpt-click:hover td {
+	background: hsl(var(--primary) / 0.05);
+}
+.rpt-click:hover td:first-child {
+	color: hsl(var(--primary));
+}
+.rpt-li {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	width: 100%;
+	padding: 0.75rem 1.25rem;
+	text-align: left;
+}
+.rpt-li:hover {
+	background: hsl(var(--muted) / 0.5);
+}

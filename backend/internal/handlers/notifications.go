@@ -458,7 +458,7 @@ func (h *NotificationHandler) UpdateSubscription(c *gin.Context) {
 		Enabled: req.Enabled,
 	}
 	if err := h.db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "user_id"}, {Name: "type"}},
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "type"}},
 		DoUpdates: clause.AssignmentColumns([]string{"enabled", "updated_at"}),
 	}).Create(&sub).Error; err != nil {
 		c.Error(appErrors.NewAppError("Failed to save subscription", http.StatusInternalServerError, err))

@@ -61,6 +61,8 @@ const (
 	AccountCodeSalariesExpense         = "5700"
 	AccountCodeTransportExpense        = "5800"
 	AccountCodeGeneralExpense          = "5900"
+	AccountCodeWarrantyExpense         = "5450" // expense: replacement/repair cost of warranty claims the shop bears
+	AccountCodeVendorClaimsReceivable  = "1310" // asset: warranty claims recoverable from suppliers/brands
 )
 
 // TenderAccountCode maps a payment method name to its GL asset/clearing account code.
@@ -219,7 +221,7 @@ type AccountsPayable struct {
 	Amount          decimal.Decimal `gorm:"type:decimal(19,4);not null" json:"Amount"` // total owed for this receipt
 	PaidAmount      decimal.Decimal `gorm:"type:decimal(19,4);default:0" json:"PaidAmount"`
 	CreditedAmount  decimal.Decimal `gorm:"type:decimal(19,4);default:0" json:"CreditedAmount"` // vendor returns / debit memos reducing AP
-	Status          string          `gorm:"index;default:'UNPAID'" json:"Status"`              // UNPAID, PARTIAL, PAID
+	Status          string          `gorm:"index;default:'UNPAID'" json:"Status"`               // UNPAID, PARTIAL, PAID
 	DueDate         *time.Time      `json:"DueDate"`
 	JournalEntryID  uint            `json:"JournalEntryID"`
 }

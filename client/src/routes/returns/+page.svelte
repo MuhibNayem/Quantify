@@ -326,6 +326,16 @@
 		}
 	});
 
+	// Deep link `/returns?return=<id>` from notifications: open that return.
+	let handledReturnParam = 0;
+	$effect(() => {
+		const id = Number($page.url.searchParams.get('return'));
+		if (id > 0 && id !== handledReturnParam) {
+			handledReturnParam = id;
+			void openDetails({ ID: id } as CustomerReturnRow);
+		}
+	});
+
 	const summary = $derived(serverSummary);
 
 	onMount(() => {
@@ -773,14 +783,16 @@
 								class="flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-card/70 p-3.5"
 							>
 								<div class="min-w-0">
-									{#if item.Product?.SKU}
+									{#if item.Product?.SKU || item.ProductID}
 										<a
-											href="/products/{encodeURIComponent(item.Product.SKU)}"
+											href="/products/{encodeURIComponent(item.Product?.SKU || String(item.ProductID))}?tab=stock"
 											class="font-medium text-foreground hover:text-primary hover:underline"
 										>
-											{item.Product.Name}
+											{item.Product?.Name || `Product #${item.ProductID}`}
 										</a>
-										<p class="num-mono text-xs text-muted-foreground">{item.Product.SKU}</p>
+										{#if item.Product?.SKU}
+											<p class="num-mono text-xs text-muted-foreground">{item.Product.SKU}</p>
+										{/if}
 									{:else}
 										<p class="font-medium text-foreground">
 											{item.Product?.Name || `Product #${item.ProductID}`}

@@ -12,7 +12,9 @@
 	import { categoriesApi, subCategoriesApi } from '$lib/api/resources';
 	import type { Category, SubCategory } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
-	import { Layers, Loader2, PlusCircle } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
+	import { Layers, Loader2, PanelRightOpen, PlusCircle } from 'lucide-svelte';
+	import { subCategoryHref } from '$lib/products/links';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 
@@ -71,9 +73,7 @@
 
 	const subCategoryColumns = $derived([
 		{ header: $t('catalog.sub_categories.form.name'), accessorKey: 'Name' },
-		...(auth.hasPermission('categories.write')
-			? [{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }]
-			: [])
+		{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }
 	]);
 
 	const loadCategories = async () => {
@@ -198,16 +198,39 @@
 		</div>
 	{:else}
 		<EntityTable
+			caption="Sub-categories catalog"
+			itemLabel="sub-categories"
 			data={subCategories.filter((sc) => sc.CategoryID === Number(selectedCategoryFilter))}
 			columns={subCategoryColumns}
 			{loading}
-			onRowClick={(subCategory) => onViewDetails(subCategory, 'sub-categories')}
+			onRowClick={(subCategory) => goto(subCategoryHref(subCategory.ID))}
 		>
 			{#snippet children(subCategory)}
-				<td class="font-medium text-foreground">{subCategory.Name}</td>
-				{#if auth.hasPermission('categories.write')}
-					<td class="text-right">
-						<div class="flex items-center justify-end gap-1">
+				<td class="font-medium text-foreground">
+					<a
+						href={subCategoryHref(subCategory.ID)}
+						onclick={(e) => e.stopPropagation()}
+						class="hover:text-primary hover:underline"
+					>
+						{subCategory.Name}
+					</a>
+				</td>
+				<td class="text-right">
+					<div class="flex items-center justify-end gap-1">
+						<Button
+							size="icon"
+							variant="ghost"
+							class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+							aria-label={`Quick view ${subCategory.Name}`}
+							title="Quick view side sheet"
+							onclick={(event) => {
+								event.stopPropagation();
+								onViewDetails(subCategory, 'sub-categories');
+							}}
+						>
+							<PanelRightOpen class="h-3.5 w-3.5" />
+						</Button>
+						{#if auth.hasPermission('categories.write')}
 							<Button
 								size="sm"
 								variant="ghost"
@@ -230,9 +253,9 @@
 							>
 								{$t('catalog.common.delete')}
 							</Button>
-						</div>
-					</td>
-				{/if}
+						{/if}
+					</div>
+				</td>
 			{/snippet}
 		</EntityTable>
 	{/if}

@@ -172,6 +172,7 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 		Type:        "RETURN_REQUESTED",
 		Title:       "New Customer Return Request",
 		Message:     fmt.Sprintf("Order #%s has a return request.", req.OrderNumber),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", returnRecord.ID), "return", returnRecord.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("returns.manage", managerNotif)
@@ -180,6 +181,7 @@ func (h *ReturnHandler) RequestReturn(c *gin.Context) {
 		Type:        "RETURN_REQUESTED",
 		Title:       "New Return Request",
 		Message:     fmt.Sprintf("Return requested for Order #%s.", req.OrderNumber),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", returnRecord.ID), "return", returnRecord.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("pos.view", salesNotif)

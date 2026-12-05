@@ -3,7 +3,9 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Camera, SwitchCamera, Keyboard, CheckCircle2, AlertTriangle } from 'lucide-svelte';
+	import { Camera, SwitchCamera, Keyboard, CheckCircle2, AlertTriangle, Flashlight } from 'lucide-svelte';
+	import { parseScan } from '$lib/scanner/codes';
+	import { scanFeedback } from '$lib/scanner/wedge';
 
 	type CameraOption = { id: string; label: string };
 	type Props = {
@@ -31,6 +33,8 @@
 
 	type QrInstance = {
 		stop: () => Promise<void>;
+		applyVideoConstraints?: (c: MediaTrackConstraints) => Promise<void>;
+		getRunningTrackCapabilities?: () => MediaTrackCapabilities & { torch?: boolean };
 		clear: () => void;
 		start: (
 			cameraIdOrConfig: string | { facingMode: string },
@@ -42,27 +46,17 @@
 	let scanner: QrInstance | null = null;
 	let runSeq = 0;
 
-	function beepSuccess() {
+	let torchAvailable = $state(false);
+	let torchOn = $state(false);
+	let rejected = $state('');
+
+	async function toggleTorch() {
+		if (!scanner?.applyVideoConstraints) return;
 		try {
-			const AudioCtx =
-				window.AudioContext ||
-				(window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-			if (!AudioCtx) return;
-			const ctx = new AudioCtx();
-			const osc = ctx.createOscillator();
-			const gain = ctx.createGain();
-			osc.type = 'sine';
-			osc.frequency.value = 1046;
-			gain.gain.value = 0.08;
-			osc.connect(gain);
-			gain.connect(ctx.destination);
-			osc.start();
-			osc.stop(ctx.currentTime + 0.09);
-			setTimeout(() => {
-				void ctx.close();
-			}, 150);
+			await scanner.applyVideoConstraints({ advanced: [{ torch: !torchOn } as any] });
+			torchOn = !torchOn;
 		} catch {
-			// Audio feedback is optional on restricted browsers.
+			torchAvailable = false;
 		}
 	}
 
@@ -83,14 +77,21 @@
 		}
 	}
 
-	function handleDecoded(code: string) {
-		const clean = code.trim();
+	function handleDecoded(code: string, fromCamera = true) {
+		const parsed = parseScan(code);
+		const clean = parsed.code;
 		if (!clean) return;
+		// A wrong GTIN check digit from the camera is a misread: keep scanning.
+		if (fromCamera && parsed.checksumOk === false) {
+			rejected = clean;
+			return;
+		}
+		rejected = '';
 		const now = Date.now();
-		if (clean === lastScanned && now - lastScanAt < 1200) return;
+		if (clean === lastScanned && now - lastScanAt < 1500) return;
 		lastScanned = clean;
 		lastScanAt = now;
-		beepSuccess();
+		scanFeedback(true);
 		onscan(clean);
 		if (!continuous) {
 			open = false;
@@ -133,7 +134,14 @@
 
 			const instance = new Html5Qrcode(elementId, {
 				verbose: false,
+				// Uses the browser's native BarcodeDetector where available
+				// (Chrome, Edge, Android): faster and far more accurate on 1-D codes.
+				experimentalFeatures: { useBarCodeDetectorIfSupported: true },
 				formatsToSupport: [
+					Html5QrcodeSupportedFormats.ITF,
+					Html5QrcodeSupportedFormats.CODABAR,
+					Html5QrcodeSupportedFormats.CODE_93,
+					Html5QrcodeSupportedFormats.DATA_MATRIX,
 					Html5QrcodeSupportedFormats.QR_CODE,
 					Html5QrcodeSupportedFormats.CODE_128,
 					Html5QrcodeSupportedFormats.EAN_13,
@@ -149,10 +157,24 @@
 				preferredCameraId || selectedCameraId || { facingMode: 'environment' };
 			await instance.start(
 				camConfig,
-				{ fps: 12, qrbox: { width: 240, height: 240 }, aspectRatio: 1.333 },
+				{
+					fps: 15,
+					// A wide, short window suits 1-D barcodes; QR codes still fit.
+					qrbox: (w: number, h: number) => ({
+						width: Math.floor(Math.min(w * 0.86, 420)),
+						height: Math.floor(Math.min(h * 0.5, 200))
+					}),
+					aspectRatio: 1.6
+				},
 				(text) => handleDecoded(text),
 				() => {}
 			);
+			try {
+				torchAvailable = !!instance.getRunningTrackCapabilities?.()?.torch;
+			} catch {
+				torchAvailable = false;
+			}
+			torchOn = false;
 		} catch (err) {
 			if (seq !== runSeq || !open) {
 				await stopScanner();
@@ -185,7 +207,7 @@
 		const clean = manualCode.trim();
 		if (!clean) return;
 		manualCode = '';
-		handleDecoded(clean);
+		handleDecoded(clean, false);
 	}
 
 	$effect(() => {
@@ -217,7 +239,7 @@
 				{title}
 			</Dialog.Title>
 			<Dialog.Description>
-				Point your phone or webcam at a product QR sticker or barcode label.
+				Hold the barcode inside the frame. A USB or Bluetooth scanner works too: just scan.
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -243,6 +265,13 @@
 				</div>
 			{/if}
 
+			{#if rejected}
+				<div class="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs">
+					<AlertTriangle class="h-4 w-4 shrink-0 text-warning" />
+					<span>Unclear read ({rejected}). Hold steady and closer.</span>
+				</div>
+			{/if}
+
 			{#if lastScanned}
 				<div
 					class="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-foreground"
@@ -257,12 +286,20 @@
 					<input type="checkbox" bind:checked={continuous} class="rounded border-border" />
 					Keep scanning multiple items
 				</label>
+				<div class="flex items-center gap-2">
+				{#if torchAvailable}
+					<Button variant="outline" size="sm" onclick={toggleTorch} class="h-8 gap-1.5 text-xs" aria-pressed={torchOn}>
+						<Flashlight class="h-3.5 w-3.5" />
+						{torchOn ? 'Light off' : 'Light on'}
+					</Button>
+				{/if}
 				{#if cameras.length > 1}
 					<Button variant="outline" size="sm" onclick={switchCamera} class="h-8 gap-1.5 text-xs">
 						<SwitchCamera class="h-3.5 w-3.5" />
 						Switch Camera
 					</Button>
 				{/if}
+				</div>
 			</div>
 
 			<div class="flex items-center gap-2 pt-1">

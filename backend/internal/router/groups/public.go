@@ -46,6 +46,13 @@ func RegisterPublic(r *gin.Engine, c *app.Container, roleRepo repository.RoleRep
 	publicAPI := r.Group("/api/v1")
 	{
 		publicAPI.GET("/features", c.Feature.GetFeatures)
+		if c.PublicPOHandler != nil {
+			publicPO := publicAPI.Group("/public/po")
+			{
+				publicPO.GET("/:token", c.PublicPOHandler.GetPublicPurchaseOrder)
+				publicPO.POST("/:token/acknowledge", c.PublicPOHandler.AcknowledgePublicPurchaseOrder)
+			}
+		}
 		authRoutes := publicAPI.Group("/auth")
 		{
 			authRoutes.POST("/login", authLimit, c.Auth.Login)

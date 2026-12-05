@@ -7,6 +7,9 @@
 	import { t } from '$lib/i18n';
 	import { auth } from '$lib/stores/auth';
 	import { formatDate, timeAgo } from '$lib/utils';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
+	import TodaySalesProfit from '$lib/components/sales/TodaySalesProfit.svelte';
+	import { productHref, supplierHref } from '$lib/products/links';
 	import { AlertTriangle, Boxes, Plus, RefreshCcw, ShoppingCart } from 'lucide-svelte';
 	import { Area, AreaChart, LinearGradient, PieChart, Tooltip } from 'layerchart';
 	import { curveMonotoneX } from 'd3-shape';
@@ -327,6 +330,11 @@
 				<RefreshCcw class="h-3.5 w-3.5" />
 				{$t('dashboard.refresh')}
 			</Button>
+			{#if auth.hasPermission('reports.sales')}
+				<Button href="/reports?view=items" variant="outline" size="sm" class="h-9 px-4 text-[13px]">
+					Items sold
+				</Button>
+			{/if}
 			<Button href="/pos" size="sm" class="btn-soothe h-9 px-4 text-[13px]">
 				<Plus class="h-3.5 w-3.5" />
 				New Sale
@@ -387,6 +395,9 @@
 			)}
 		{/if}
 	</section>
+
+	<!-- ── TODAY'S SALES & PROFIT ── -->
+	<div class="mt-4"><TodaySalesProfit /></div>
 
 	<!-- ── DEMAND PULSE HERO ── -->
 	{#if auth.hasPermission('reports.sales')}
@@ -664,9 +675,12 @@
 							{:else}
 								{#each recentProducts as product}
 									<tr>
-										<td class="num-mono text-[0.8125rem] font-medium text-primary">{product.SKU}</td
-										>
-										<td class="max-w-48 truncate">{product.Name}</td>
+										<td class="num-mono text-[0.8125rem] font-medium text-primary">
+											<a href={productHref(product)} class="hover:underline">{product.SKU}</a>
+										</td>
+										<td class="max-w-48 truncate">
+											<ProductLink {product} />
+										</td>
 										<td class="text-right">
 											<span
 												class={(product.Status ?? 'active').toLowerCase() === 'active'
@@ -717,15 +731,25 @@
 							{#each suggestions as s}
 								<tr>
 									<td class="max-w-44 truncate font-medium">
-										{s.Product?.Name ?? `Product ${s.ProductID}`}
+										<ProductLink product={s.Product} id={s.ProductID} tab="stock" />
 									</td>
-									<td class="col-num">{s.CurrentStock ?? '—'}</td>
+									<td class="col-num">
+										<a href={productHref(s.Product, { fallbackId: s.ProductID, tab: 'stock' })} class="hover:text-primary hover:underline">
+											{s.CurrentStock ?? '—'}
+										</a>
+									</td>
 									<td class="col-num font-semibold text-primary"
 										>{s.SuggestedOrderQuantity ?? '—'}</td
 									>
-									<td class="max-w-32 truncate text-muted-foreground"
-										>{s.Supplier?.Name ?? s.SupplierID}</td
-									>
+									<td class="max-w-32 truncate text-muted-foreground">
+										{#if s.SupplierID}
+											<a href={supplierHref(s.SupplierID)} class="hover:text-foreground hover:underline">
+												{s.Supplier?.Name ?? `Supplier #${s.SupplierID}`}
+											</a>
+										{:else}
+											{s.Supplier?.Name ?? '—'}
+										{/if}
+									</td>
 									<td class="text-right">
 										<span class="badge-info"
 											>{s.Status ?? $t('dashboard.procurement.ready_to_order')}</span

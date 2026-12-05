@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
 	import { bulkApi, categoriesApi, suppliersApi } from '$lib/api/resources';
 	import api from '$lib/api';
@@ -258,6 +259,19 @@
 	const viewJobDetails = (job: BulkImportJob) => {
 		lookupJob = job;
 	};
+
+	// Deep link `/bulk?job=<id>` from a job-status notification.
+	let handledJobParam = '';
+	$effect(() => {
+		const id = $page.url.searchParams.get('job') || '';
+		if (/^\d+$/.test(id) && id !== handledJobParam) {
+			handledJobParam = id;
+			jobIdQuery = id;
+			void loadJobStatus().then(() => {
+				document.getElementById('job-lookup')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			});
+		}
+	});
 
 	// --- Websocket / Event Handling ---
 	const applyJobStatusUpdate = (detail: JobStatusEventDetail) => {
@@ -821,6 +835,7 @@
 
 				<!-- DETAILS PANEL -->
 				<div class="lg:col-span-1">
+					<span id="job-lookup"></span>
 					{#if lookupJob}
 						{@const summary = parseValidationResult(lookupJob.result)}
 						<div class="panel sticky top-24 overflow-hidden">

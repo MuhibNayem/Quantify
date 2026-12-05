@@ -20,7 +20,12 @@ func RegisterReplenishment(rg *gin.RouterGroup, c *app.Container, roleRepo repos
 		replenishment.GET("/suggestions", middleware.RequirePermission(roleRepo, "replenishment.read"), replenishmentHandler.ListReorderSuggestions)
 		replenishment.POST("/suggestions/:suggestionId/create-po", middleware.RequirePermission(roleRepo, "replenishment.write"), replenishmentHandler.CreatePOFromSuggestion)
 		replenishment.POST("/purchase-orders/:poId/approve", middleware.RequirePermission(roleRepo, "replenishment.write"), replenishmentHandler.ApprovePurchaseOrder)
-		replenishment.POST("/purchase-orders/:poId/send", middleware.RequirePermission(roleRepo, "replenishment.write"), replenishmentHandler.SendPurchaseOrder)
+		if c.TemplateHandler != nil {
+			replenishment.POST("/purchase-orders/:poId/share", middleware.RequirePermission(roleRepo, "replenishment.read"), c.TemplateHandler.SharePurchaseOrder)
+			replenishment.POST("/purchase-orders/:poId/send", middleware.RequirePermission(roleRepo, "replenishment.write"), c.TemplateHandler.SendPurchaseOrderWithTemplate)
+		} else {
+			replenishment.POST("/purchase-orders/:poId/send", middleware.RequirePermission(roleRepo, "replenishment.write"), replenishmentHandler.SendPurchaseOrder)
+		}
 		replenishment.GET("/purchase-orders/:poId", middleware.RequirePermission(roleRepo, "replenishment.read"), replenishmentHandler.GetPurchaseOrder)
 		replenishment.PUT("/purchase-orders/:poId", middleware.RequirePermission(roleRepo, "inventory.write"), replenishmentHandler.UpdatePurchaseOrder)
 		replenishment.POST("/purchase-orders/:poId/receive", middleware.RequirePermission(roleRepo, "inventory.write"), replenishmentHandler.ReceivePurchaseOrder)

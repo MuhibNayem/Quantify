@@ -6,7 +6,7 @@
 	import { ArrowLeft, Info, History, QrCode, Download, Printer } from 'lucide-svelte';
 	import Breadcrumbs from '$lib/components/ui/breadcrumbs.svelte';
 	import ActivityHistory from '$lib/components/activity-history.svelte';
-	import { barcodeApi } from '$lib/api/resources';
+	import { alertsApi, barcodeApi } from '$lib/api/resources';
 	import { formatCurrency } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import type { PageData } from './$types';
@@ -14,6 +14,13 @@
 	import { settings } from '$lib/stores/settings';
 	import { goto } from '$app/navigation';
 	import { addRecent } from '$lib/recent';
+	import AlertFocus from '$lib/components/alerts/AlertFocus.svelte';
+	import ProductStockPanel from '$lib/components/products/ProductStockPanel.svelte';
+	import ProductPerformance from '$lib/components/products/ProductPerformance.svelte';
+	import { catalogTabHref, locationHref, subCategoryHref, supplierHref } from '$lib/products/links';
+	import { DateRangeInput } from '$lib/components/ui/date-input';
+	import { addDays, todayIn } from '$lib/analytics/range';
+	import { LayoutGrid, Boxes, LineChart } from 'lucide-svelte';
 
 	const formatMoney = (amount?: number | null) =>
 		amount != null
@@ -74,6 +81,45 @@
 	let { data }: { data: PageData } = $props();
 
 	let product = $derived(data.product);
+	const focusAlertId = $derived(Number($page.url.searchParams.get('alert')) || 0);
+
+	// Sections: overview, stock & batches, sales performance (kept in ?tab=).
+	const PRODUCT_TABS = [
+		{ id: 'overview', label: 'Overview', icon: LayoutGrid },
+		{ id: 'stock', label: 'Stock & batches', icon: Boxes },
+		{ id: 'performance', label: 'Sales performance', icon: LineChart }
+	] as const;
+	type ProductTab = (typeof PRODUCT_TABS)[number]['id'];
+	const tab = $derived.by<ProductTab>(() => {
+		const t = $page.url.searchParams.get('tab');
+		return t === 'stock' || t === 'performance' ? t : 'overview';
+	});
+	function setTab(t: ProductTab) {
+		const url = new URL($page.url);
+		if (t === 'overview') url.searchParams.delete('tab');
+		else url.searchParams.set('tab', t);
+		goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+	}
+	const tz = $derived($settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+	let perfTo = $state(todayIn($settings.timezone || 'UTC'));
+	let perfFrom = $state(addDays(todayIn($settings.timezone || 'UTC'), -89));
+	// Without a specific alert in the link, still surface this product's open
+	// alerts with their next steps (e.g. links from older notifications).
+	let openAlertIds = $state<number[]>([]);
+	$effect(() => {
+		const pid = product?.ID;
+		if (!pid || focusAlertId || !auth.hasPermission('alerts.view')) {
+			openAlertIds = [];
+			return;
+		}
+		alertsApi
+			.list({ productId: pid, status: 'ACTIVE' })
+			.then((res: any) => {
+				const rows = Array.isArray(res) ? res : (res?.alerts ?? res?.data ?? []);
+				openAlertIds = rows.filter((a: any) => a.ProductID === pid).slice(0, 3).map((a: any) => a.ID);
+			})
+			.catch(() => (openAlertIds = []));
+	});
 	let stockHistory = $derived(data.stockHistory);
 
 	$effect(() => {
@@ -132,6 +178,31 @@
 				</div>
 			</div>
 
+			{#if focusAlertId}
+				<AlertFocus alertId={focusAlertId} {product} />
+			{:else}
+				{#each openAlertIds as id (id)}
+					<AlertFocus alertId={id} {product} />
+				{/each}
+			{/if}
+
+			<nav class="pt-tabs" aria-label="Product sections">
+				{#each PRODUCT_TABS as t (t.id)}
+					<button type="button" class="pt-tab" class:pt-on={tab === t.id} aria-current={tab === t.id ? 'page' : undefined} onclick={() => setTab(t.id)}>
+						<t.icon class="h-4 w-4" /> {t.label}
+					</button>
+				{/each}
+			</nav>
+
+			{#if tab === 'stock'}
+				<ProductStockPanel productId={product.ID} serialTracking={(product as any).SerialTracking ?? 'none'} onviewsales={() => setTab('performance')} />
+			{:else if tab === 'performance'}
+				<div class="flex flex-wrap items-center gap-3">
+					<DateRangeInput from={perfFrom} to={perfTo} class="w-[19rem] max-w-full" ariaLabel="Sales period" onchange={(f, t) => { perfFrom = f || addDays(perfTo, -364); perfTo = t || todayIn(tz); }} />
+					<span class="text-xs text-muted-foreground">Sales of this product in the selected period.</span>
+				</div>
+				<ProductPerformance productId={product.ID} from={perfFrom} to={perfTo} {tz} onviewstock={() => setTab('stock')} />
+			{:else}
 			<div class="grid gap-6 lg:grid-cols-3">
 				<!-- Product Details -->
 				<div class="min-w-0 lg:col-span-2">
@@ -154,19 +225,51 @@
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Category</dt>
-									<dd class="mt-1 text-foreground">{product.Category?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Category?.Name}
+											<a href={catalogTabHref('categories')} class="font-medium text-primary hover:underline">
+												{product.Category.Name}
+											</a>
+										{:else}
+											N/A
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Sub-Category</dt>
-									<dd class="mt-1 text-foreground">{product.SubCategory?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.SubCategory?.Name && product.SubCategoryID}
+											<a href={subCategoryHref(product.SubCategoryID)} class="font-medium text-primary hover:underline">
+												{product.SubCategory.Name}
+											</a>
+										{:else}
+											{product.SubCategory?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Supplier</dt>
-									<dd class="mt-1 text-foreground">{product.Supplier?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Supplier?.Name && product.SupplierID}
+											<a href={supplierHref(product.SupplierID)} class="font-medium text-primary hover:underline">
+												{product.Supplier.Name}
+											</a>
+										{:else}
+											{product.Supplier?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Location</dt>
-									<dd class="mt-1 text-foreground">{product.Location?.Name || 'N/A'}</dd>
+									<dd class="mt-1 text-foreground">
+										{#if product.Location?.Name && product.LocationID}
+											<a href={locationHref(product.LocationID)} class="font-medium text-primary hover:underline">
+												{product.Location.Name}
+											</a>
+										{:else}
+											{product.Location?.Name || 'N/A'}
+										{/if}
+									</dd>
 								</div>
 								<div class="min-w-0">
 									<dt class="overline">Purchase Price</dt>
@@ -213,7 +316,13 @@
 								<History class="h-4 w-4 text-primary" />
 								<h2 class="section-title">Stock History</h2>
 							</div>
-							<span class="text-xs text-muted-foreground">Recent</span>
+							<button
+								type="button"
+								onclick={() => setTab('stock')}
+								class="text-xs font-semibold text-primary hover:underline"
+							>
+								Stock & batches →
+							</button>
 						</div>
 						<div class="custom-scrollbar max-h-[26rem] overflow-y-auto">
 							<table class="glass-table">
@@ -315,6 +424,7 @@
 					</div>
 				</div>
 			</div>
+			{/if}
 		</div>
 	{:else}
 		<!-- Loading State -->
@@ -331,3 +441,36 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	.pt-tabs {
+		display: flex;
+		gap: 0.25rem;
+		padding: 0.25rem;
+		width: fit-content;
+		max-width: 100%;
+		overflow-x: auto;
+		border-radius: var(--radius-lg);
+		background: hsl(var(--muted) / 0.6);
+	}
+	.pt-tab {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		height: 2.25rem;
+		padding: 0 1rem;
+		border-radius: var(--radius-md);
+		font-size: 0.875rem;
+		font-weight: 500;
+		color: hsl(var(--muted-foreground));
+		white-space: nowrap;
+	}
+	.pt-tab:hover {
+		color: hsl(var(--foreground));
+	}
+	.pt-on {
+		color: hsl(var(--foreground));
+		background: hsl(var(--card));
+		box-shadow: var(--shadow-sm);
+	}
+</style>

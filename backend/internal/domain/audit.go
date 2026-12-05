@@ -14,8 +14,8 @@ type AuditLog struct {
 	EntityID  string `gorm:"not null;index"` // ID of the affected entity
 	UserID    uint   `gorm:"not null;index"` // Who performed the action
 	User      User
-	Changes   string // JSON string describing the changes (old vs new values)
-	IPAddress string // Optional: IP address of the user
-	UserAgent string // Optional: User agent string
+	Changes   string    // JSON string describing the changes (old vs new values)
+	IPAddress string    // Optional: IP address of the user
+	UserAgent string    // Optional: User agent string
 	Timestamp time.Time `gorm:"index"`
 }

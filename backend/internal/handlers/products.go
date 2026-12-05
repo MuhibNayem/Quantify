@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -118,7 +119,9 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 		BaseUnitID:      baseUnitID,
 		AllowFractional: allowFractional,
 		TaxClassID:      taxClassID,
+		SerialTracking:  "none",
 	}
+	applyWarrantyPolicy(&product, req.WarrantyDays, req.WarrantyType, req.WarrantyProvider, req.WarrantyTerms, req.SerialTracking)
 
 	if err := h.productRepo.CreateProduct(&product); err != nil {
 		// Check for unique constraint violation (e.g., SKU, BarcodeUPC)
@@ -128,6 +131,76 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 		}
 		c.Error(appErrors.NewAppError("Failed to create product", http.StatusInternalServerError, err))
 		return
+	}
+
+	// Optional Opening Stock: atomically post an initial FIFO batch so the new product is immediately sellable.
+	if req.OpeningStock != nil && req.OpeningStock.Quantity > 0 {
+		locID := product.LocationID
+		if req.OpeningStock.LocationID != nil && *req.OpeningStock.LocationID > 0 {
+			locID = *req.OpeningStock.LocationID
+		}
+		unitCost := product.PurchasePrice
+		if req.OpeningStock.UnitCost != nil && *req.OpeningStock.UnitCost >= 0 {
+			unitCost = *req.OpeningStock.UnitCost
+		}
+		batchNum := strings.TrimSpace(req.OpeningStock.BatchNumber)
+		if batchNum == "" {
+			batchNum = fmt.Sprintf("OPEN-%s-%s", strings.ToUpper(product.SKU), time.Now().Format("20060102"))
+			if len(batchNum) > 64 {
+				batchNum = batchNum[:64]
+			}
+		}
+		var expiry *time.Time
+		if rawExp := strings.TrimSpace(req.OpeningStock.ExpiryDate); rawExp != "" {
+			if parsed, perr := time.Parse("2006-01-02", rawExp); perr == nil {
+				expiry = &parsed
+			}
+		}
+		remVal := decimal.NewFromFloat(req.OpeningStock.Quantity).Mul(decimal.NewFromFloat(unitCost)).Round(4)
+		var supID *uint
+		if product.SupplierID > 0 {
+			sid := product.SupplierID
+			supID = &sid
+		}
+		batch := domain.Batch{
+			ProductID:        product.ID,
+			LocationID:       locID,
+			BatchNumber:      batchNum,
+			Quantity:         req.OpeningStock.Quantity,
+			UnitCost:         unitCost,
+			ReceivedUnitCost: unitCost,
+			RemainingValue:   &remVal,
+			ExpiryDate:       expiry,
+			SupplierID:       supID,
+		}
+		if bErr := h.db.Create(&batch).Error; bErr != nil {
+			logrus.WithError(bErr).WithField("product_id", product.ID).Warn("Failed to post opening stock batch")
+		} else {
+			product.OnHand = req.OpeningStock.Quantity
+			product.BatchCount = 1
+			var adjustedBy uint
+			if uidVal, exists := c.Get("userID"); exists {
+				if uid, ok := uidVal.(uint); ok {
+					adjustedBy = uid
+				}
+			}
+			adj := domain.StockAdjustment{
+				ProductID:      product.ID,
+				LocationID:     locID,
+				Type:           "STOCK_IN",
+				Quantity:       req.OpeningStock.Quantity,
+				ReasonCode:     "OPENING_STOCK",
+				Notes:          fmt.Sprintf("Opening stock batch %s posted on product creation", batchNum),
+				AdjustedBy:     adjustedBy,
+				AdjustedAt:     time.Now(),
+				UnitCost:         unitCost,
+				PreviousQuantity: 0,
+				NewQuantity:      req.OpeningStock.Quantity,
+			}
+			if aErr := h.db.Create(&adj).Error; aErr != nil {
+				logrus.WithError(aErr).WithField("product_id", product.ID).Warn("Failed to record opening stock adjustment")
+			}
+		}
 	}
 
 	// Invalidate relevant caches
@@ -210,22 +283,34 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 	if locationID := c.Query("location"); locationID != "" {
 		db = db.Where("location_id = ?", locationID)
 	}
+	stockStatus := strings.ToLower(strings.TrimSpace(c.Query("stock_status")))
+	if stockStatus != "" {
+		onHandExpr := "COALESCE((SELECT SUM(b.quantity) FROM batches b WHERE b.product_id = products.id AND b.deleted_at IS NULL), 0)"
+		switch stockStatus {
+		case "out_of_stock":
+			db = db.Where(onHandExpr + " <= 0")
+		case "low_stock":
+			db = db.Where(onHandExpr + " > 0 AND " + onHandExpr + " <= 10")
+		case "in_stock":
+			db = db.Where(onHandExpr + " > 0")
+		}
+	}
 
 	orderClause := parseGridSort(c, map[string]string{
-		"sku":           "sku",
-		"name":          "name",
-		"sellingprice":  "selling_price",
-		"selling_price": "selling_price",
-		"purchaseprice": "purchase_price",
+		"sku":            "sku",
+		"name":           "name",
+		"sellingprice":   "selling_price",
+		"selling_price":  "selling_price",
+		"purchaseprice":  "purchase_price",
 		"purchase_price": "purchase_price",
-		"status":        "status",
-		"createdat":     "created_at",
-		"created_at":    "created_at",
+		"status":         "status",
+		"createdat":      "created_at",
+		"created_at":     "created_at",
 	}, "id DESC")
 
-	cacheKey := fmt.Sprintf("products:page:%d:limit:%d:search:%s:sku:%s:name:%s:sp:%s:pp:%s:category:%s:supplier:%s:status:%s:location:%s:order:%s",
+	cacheKey := fmt.Sprintf("products:page:%d:limit:%d:search:%s:sku:%s:name:%s:sp:%s:pp:%s:category:%s:supplier:%s:status:%s:location:%s:stock:%s:order:%s",
 		page, limit, c.Query("search"), c.Query("sku"), c.Query("name"), c.Query("sellingPrice"), c.Query("purchasePrice"),
-		c.Query("category"), c.Query("supplier"), c.Query("status"), c.Query("location"), orderClause)
+		c.Query("category"), c.Query("supplier"), c.Query("status"), c.Query("location"), stockStatus, orderClause)
 
 	// Try to get from cache first
 	if cachedProducts, err := repository.GetCache(cacheKey); err == nil && cachedProducts != "" {
@@ -248,6 +333,9 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to fetch products", http.StatusInternalServerError, err))
 		return
 	}
+
+	// Hydrate live OnHand & BatchCount in a single aggregated query.
+	h.hydrateProductStock(products)
 
 	response := gin.H{
 		"products":     products,
@@ -301,6 +389,10 @@ func (h *ProductHandler) GetProduct(c *gin.Context) {
 		c.Error(appErrors.NewAppError("Failed to fetch product", http.StatusInternalServerError, err))
 		return
 	}
+
+	single := []domain.Product{product}
+	h.hydrateProductStock(single)
+	product = single[0]
 
 	// Set to cache
 	if productJSON, err := json.Marshal(product); err == nil {
@@ -461,6 +553,21 @@ func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 			updates["sub_category_id"] = *req.SubCategoryID
 		}
 	}
+	if req.WarrantyDays != nil {
+		updates["warranty_days"] = *req.WarrantyDays
+	}
+	if req.WarrantyType != nil {
+		updates["warranty_type"] = *req.WarrantyType
+	}
+	if req.WarrantyProvider != nil {
+		updates["warranty_provider"] = *req.WarrantyProvider
+	}
+	if req.WarrantyTerms != nil {
+		updates["warranty_terms"] = *req.WarrantyTerms
+	}
+	if req.SerialTracking != nil {
+		updates["serial_tracking"] = *req.SerialTracking
+	}
 	if req.BaseUnitID != nil {
 		if *req.BaseUnitID == 0 {
 			updates["base_unit_id"] = nil
@@ -608,4 +715,57 @@ func (h *ProductHandler) ArchiveProduct(c *gin.Context) {
 	repository.DeleteCachePattern("products:*") // Invalidate all product list caches
 
 	c.JSON(http.StatusOK, product)
+}
+
+// applyWarrantyPolicy copies optional warranty/serial fields onto a product.
+func applyWarrantyPolicy(p *domain.Product, days *int, typ, provider, terms, serial *string) {
+	if days != nil {
+		p.WarrantyDays = *days
+	}
+	if typ != nil {
+		p.WarrantyType = *typ
+	}
+	if provider != nil {
+		p.WarrantyProvider = *provider
+	}
+	if terms != nil {
+		p.WarrantyTerms = *terms
+	}
+	if serial != nil && *serial != "" {
+		p.SerialTracking = *serial
+	}
+}
+
+func (h *ProductHandler) hydrateProductStock(products []domain.Product) {
+	if len(products) == 0 || h.db == nil {
+		return
+	}
+	ids := make([]uint, 0, len(products))
+	for _, p := range products {
+		ids = append(ids, p.ID)
+	}
+	type stockAgg struct {
+		ProductID  uint
+		OnHand     float64
+		BatchCount int
+	}
+	var rows []stockAgg
+	if err := h.db.Model(&domain.Batch{}).
+		Select("product_id, COALESCE(SUM(quantity), 0) AS on_hand, SUM(CASE WHEN quantity > 0 THEN 1 ELSE 0 END) AS batch_count").
+		Where("product_id IN ? AND deleted_at IS NULL", ids).
+		Group("product_id").
+		Scan(&rows).Error; err != nil {
+		logrus.WithError(err).Warn("Failed to hydrate product stock totals")
+		return
+	}
+	byID := make(map[uint]stockAgg, len(rows))
+	for _, r := range rows {
+		byID[r.ProductID] = r
+	}
+	for i := range products {
+		if agg, ok := byID[products[i].ID]; ok {
+			products[i].OnHand = agg.OnHand
+			products[i].BatchCount = agg.BatchCount
+		}
+	}
 }

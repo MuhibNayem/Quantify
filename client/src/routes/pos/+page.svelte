@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { codeVariants, parseScan } from '$lib/scanner/codes';
 	import { t } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { browser } from '$app/environment';
@@ -82,9 +83,11 @@
 	import Cart from './components/Cart.svelte';
 	import SplitPaymentPanel, { type SplitLeg } from './components/SplitPaymentPanel.svelte';
 	import CashDrawerBar from './components/CashDrawerBar.svelte';
+	import TodaySalesProfit from '$lib/components/sales/TodaySalesProfit.svelte';
 	import HeldCartsDialog, { type HeldCartSnapshot } from './components/HeldCartsDialog.svelte';
 	import ShortcutsDialog from './components/ShortcutsDialog.svelte';
 	import { DateInput, todayIso } from '$lib/components/ui/date-input';
+	import { batchPricingApi, previewBatchPrice, type SellableBatches } from '$lib/api/commerce';
 
 	type PosProductLike = {
 		ID: number;
@@ -103,6 +106,8 @@
 		TaxClassID?: number | null;
 		TaxRate?: number;
 		TaxInclusive?: boolean;
+		SerialTracking?: string;
+		WarrantyDays?: number;
 		stock?: { currentQuantity: number };
 	};
 
@@ -124,6 +129,10 @@
 		overrideReason: string;
 		overrideApprovalCode: string;
 		saveAsCustomerPrice: boolean;
+		/** Cashier-pinned batch (batch picker); undefined = automatic FEFO/FIFO. */
+		batchId?: number;
+		/** Serial / IMEI numbers scanned for this line. */
+		serialNumbers?: string[];
 	};
 
 	type PosCustomer = UserSummary & {
@@ -222,6 +231,19 @@
 			}
 		>
 	>({});
+	// Sellable batches per product: drives batch-specific prices, the MRP cap
+	// and the batch picker. Server checkout re-computes the same numbers.
+	let batchInfo = $state<Record<number, SellableBatches>>({});
+	async function loadBatchInfo(productId: number, force = false) {
+		if (!isOnline || (!force && batchInfo[productId])) return;
+		try {
+			const info = await batchPricingApi.sellable(productId);
+			batchInfo = { ...batchInfo, [productId]: info };
+		} catch {
+			/* offline or no permission: catalog pricing applies */
+		}
+	}
+
 	let quoteSequence = 0;
 	let isQuoting = $state(false);
 	let quoteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -238,6 +260,21 @@
 	let receiptOrder = $state<ReceiptOrder | null>(null);
 	let heldOpen = $state(false);
 	let shortcutsOpen = $state(false);
+	// Reactive currency formatter tied to $settings so POS header/empty cart never flash "$0.00"
+	const money = $derived.by(() => {
+		void $settings.currency_code;
+		void $settings.locale;
+		return (n: number) => formatCurrency(Number.isFinite(n) ? n : 0);
+	});
+
+	// Walk-in warranty holder details (used when selling warranty items without a CRM customer)
+	let warrantyCustomerName = $state('');
+	let warrantyCustomerPhone = $state('');
+	const cartHasWarranty = $derived(
+		$settings.warranty_enabled !== 'false' &&
+			cart.some((i) => Number((i as any).WarrantyDays ?? 0) > 0)
+	);
+
 	let drawerModalOpen = $state(false);
 
 	// Inline quick-create customer & inline discount expand state
@@ -528,11 +565,13 @@
 		}, 120);
 	}
 
-	async function findProductByCode(code: string) {
+	async function findProductByCode(rawCode: string) {
+		const code = parseScan(rawCode).code;
 		const lower = code.toLowerCase();
+		const variants = new Set(codeVariants(code));
 		const exactLocal = products.find(
 			(p) =>
-				(p.BarcodeUPC && p.BarcodeUPC.toLowerCase() === lower) ||
+				(p.BarcodeUPC && variants.has(p.BarcodeUPC.toLowerCase())) ||
 				(p.SKU && p.SKU.toLowerCase() === lower)
 		);
 		if (exactLocal) return { product: exactLocal, unit: null };
@@ -1050,6 +1089,7 @@
 			cart = [...cart, item];
 		}
 		selectedLineKey = targetKey;
+		void loadBatchInfo(product.ID);
 		void refreshQuote();
 		return true;
 	};
@@ -1237,6 +1277,8 @@
 		discountReason = '';
 		pointsToRedeem = 0;
 		dueDate = '';
+		warrantyCustomerName = '';
+		warrantyCustomerPhone = '';
 		omniboxError = null;
 		focusOmnibox();
 	};
@@ -1335,16 +1377,67 @@
 		return Number.isFinite(n) ? n : fallback;
 	}
 
+	/**
+	 * Batch pricing: the batches this line will actually be drawn from set the
+	 * shelf price (quantity-weighted when the line spans batches), and the
+	 * printed MRP caps it. Mirrors the server's checkout calculation.
+	 */
+	const batchAdjusted = <
+		T extends Pick<PosCartItem, 'ID' | 'Name' | 'SellingPrice' | 'unitFactor' | 'explicitUnitPrice'>
+	>(
+		item: T & {
+			quantity?: number;
+			batchId?: number;
+		}
+	): { product: T; explicit?: number; mrpCap: number | null } | null => {
+		const info = batchInfo[item.ID];
+		if (!info || info.batches.length === 0) return null;
+		const factor = item.unitFactor || 1;
+		const baseQty = Math.max(0, (item.quantity ?? 1) * factor);
+		const pv = previewBatchPrice(info.batches, baseQty || factor, info.catalogPrice, item.batchId ?? null);
+		const mrpCap = info.enforceMRP && pv.mrpCap ? Math.round(pv.mrpCap * factor * 10000) / 10000 : null;
+		if (info.pricingMode !== 'batch' || !pv.usesBatchPrice) return { product: item, explicit: item.explicitUnitPrice, mrpCap };
+		const explicit =
+			item.explicitUnitPrice && item.SellingPrice > 0
+				? Math.round(((item.explicitUnitPrice * pv.unitPrice) / item.SellingPrice) * 10000) / 10000
+				: undefined;
+		return { product: { ...item, SellingPrice: pv.unitPrice }, explicit, mrpCap };
+	};
+
 	const getLineBasePrice = (
 		item: Pick<
 			PosCartItem,
 			'lineKey' | 'unitFactor' | 'explicitUnitPrice' | 'ID' | 'Name' | 'SellingPrice' | 'CategoryID' | 'SubCategoryID'
-		>
+		> & { quantity?: number; batchId?: number }
 	): number => {
 		const quoted = quotedPrices[item.lineKey];
-		if (quoted && quoted.source !== 'catalog') return quoted.unitPrice;
-		return getProductPrice(item, item.unitFactor || 1, item.explicitUnitPrice).price;
+		if (quoted && quoted.source !== 'catalog' && quoted.source !== 'batch') return quoted.unitPrice;
+		const adj = batchAdjusted(item);
+		const price = adj
+			? getProductPrice(adj.product, item.unitFactor || 1, adj.explicit).price
+			: getProductPrice(item, item.unitFactor || 1, item.explicitUnitPrice).price;
+		return adj?.mrpCap != null ? Math.min(price, adj.mrpCap) : price;
 	};
+
+	const updateLineBatch = (lineKey: string, batchId: number | undefined) => {
+		const item = cart.find((i) => i.lineKey === lineKey);
+		if (!item) return;
+		item.batchId = batchId;
+		cart = [...cart];
+	};
+	const updateLineSerials = (lineKey: string, serials: string[]) => {
+		const item = cart.find((i) => i.lineKey === lineKey);
+		if (!item) return;
+		item.serialNumbers = serials;
+		cart = [...cart];
+	};
+	const missingSerialLine = $derived(
+		cart.find(
+			(i) =>
+				i.SerialTracking === 'required' &&
+				(i.serialNumbers?.length ?? 0) < Math.round(i.quantity * (i.unitFactor || 1))
+		)
+	);
 
 	const getLinePrice = (
 		item: Pick<
@@ -1661,6 +1754,15 @@
 			toast.error('Redeemed points exceed the order total');
 			return;
 		}
+		if (missingSerialLine) {
+			toast.error(`Scan the serial/IMEI for ${missingSerialLine.Name}`, {
+				description: `${missingSerialLine.serialNumbers?.length ?? 0} of ${Math.round(
+					missingSerialLine.quantity * (missingSerialLine.unitFactor || 1)
+				)} scanned — open the # chip on the line.`
+			});
+			selectedLineKey = missingSerialLine.lineKey;
+			return;
+		}
 		if (discountInvalid) {
 			toast.error(
 				discountValueInvalid
@@ -1726,6 +1828,10 @@
 					productId: item.id,
 					quantity: item.quantity,
 					...(item.unitId ? { unitId: item.unitId } : {}),
+					...(item.batchId ? { batchId: item.batchId } : {}),
+					...(item.serialNumbers && item.serialNumbers.length > 0
+						? { serialNumbers: item.serialNumbers }
+						: {}),
 					...(item.overrideUnitPrice != null
 						? {
 								overrideUnitPrice: String(item.overrideUnitPrice),
@@ -1738,6 +1844,12 @@
 						: {})
 				})),
 				customerId: selectedCustomer ? selectedCustomer.ID : null,
+				...(!selectedCustomer && warrantyCustomerName.trim()
+					? { warrantyCustomerName: warrantyCustomerName.trim() }
+					: {}),
+				...(!selectedCustomer && warrantyCustomerPhone.trim()
+					? { warrantyCustomerPhone: warrantyCustomerPhone.trim() }
+					: {}),
 				paymentMethod: paymentMethod ? paymentMethod.toLowerCase() : paymentMethod,
 				pointsToRedeem: redeemablePoints,
 				manualDiscountType: manualDiscountAmount > 0 ? discountType : '',
@@ -1830,21 +1942,37 @@
 						TotalPrice: round2(getLinePrice(i) * i.quantity)
 					}))
 				};
-				receiptOpen = true;
-			} else {
-				toast.success($t('pos.toasts.order_success'), { id: toastId });
-				if (selectedCustomer && potentialPoints > 0) {
-					toast.info($t('pos.toasts.loyalty_earned', { points: potentialPoints }));
+				if ($settings.print_auto_open_pos !== 'false') {
+					receiptOpen = true;
 				}
+			} else {
+				const shouldAutoPrint = $settings.print_auto_open_pos !== 'false';
 				if (checkoutRes?.order) {
 					receiptOrder = checkoutRes.order;
-					receiptOpen = true;
+					if (shouldAutoPrint) {
+						receiptOpen = true;
+					}
+				}
+				toast.success($t('pos.toasts.order_success'), {
+					id: toastId,
+					...(!shouldAutoPrint && checkoutRes?.order
+						? {
+								action: {
+									label: 'Print / PDF',
+									onClick: () => (receiptOpen = true)
+								}
+							}
+						: {})
+				});
+				if (selectedCustomer && potentialPoints > 0) {
+					toast.info($t('pos.toasts.loyalty_earned', { points: potentialPoints }));
 				}
 			}
 
 			cart = [];
 			selectedLineKey = null;
 			quotedPrices = {};
+			batchInfo = {}; // stock moved: refetch batches on next add
 			quoteSequence++;
 			paymentMethod = 'CASH';
 			cashTendered = '';
@@ -1853,6 +1981,8 @@
 			selectedCustomer = null;
 			customerAdvance = 0;
 			customerSearchTerm = '';
+			warrantyCustomerName = '';
+			warrantyCustomerPhone = '';
 			pointsToRedeem = 0;
 			dueDate = '';
 			discountType = 'percent';
@@ -2279,7 +2409,7 @@
 					aria-hidden="true"
 				></span>
 				<span class="num-mono">
-					{drawerOpenState ? `Drawer ${formatCurrency(drawerExpectedCash)}` : 'Drawer'}
+					{drawerOpenState ? `Drawer ${money(drawerExpectedCash)}` : 'Drawer'}
 				</span>
 				<kbd class="hidden rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground sm:inline">
 					Alt+D
@@ -2289,6 +2419,8 @@
 
 		<!-- Secondary Utility Triggers (Held, Sound, Shortcuts — Customer & Discount are inline in the Cart!) -->
 		<div class="flex flex-wrap items-center gap-1">
+			<TodaySalesProfit compact />
+			<span class="mx-0.5 h-4 w-px bg-border/80" aria-hidden="true"></span>
 			<button
 				type="button"
 				onclick={() => (heldOpen = true)}
@@ -2453,7 +2585,7 @@
 							{/if}
 							{#if customerAdvance > 0}
 								<span class="num-mono shrink-0 rounded bg-violet-500/15 px-1.5 py-0 text-[10px] font-semibold text-violet-700">
-									Adv {formatCurrency(customerAdvance)}
+									Adv {money(customerAdvance)}
 								</span>
 							{/if}
 						</div>
@@ -2678,6 +2810,26 @@
 				{/if}
 			</div>
 
+			{#if !selectedCustomer && cartHasWarranty}
+				<div class="flex flex-wrap items-center gap-1.5 border-b border-emerald-500/20 bg-emerald-500/[0.05] px-3 py-1.5 text-xs">
+					<span class="font-medium text-emerald-700 dark:text-emerald-300">Warranty holder:</span>
+					<input
+						type="text"
+						bind:value={warrantyCustomerName}
+						placeholder="Buyer name (optional)"
+						aria-label="Walk-in warranty buyer name"
+						class="glass-input h-6.5 min-w-[120px] flex-1 rounded-md px-2 text-[11px]"
+					/>
+					<input
+						type="tel"
+						bind:value={warrantyCustomerPhone}
+						placeholder="Phone for lookup (optional)"
+						aria-label="Walk-in warranty buyer phone"
+						class="glass-input num-mono h-6.5 min-w-[130px] flex-1 rounded-md px-2 text-[11px]"
+					/>
+				</div>
+			{/if}
+
 			<Cart
 				{cart}
 				{quotedPrices}
@@ -2708,6 +2860,9 @@
 				onUpdateUnit={updateUnit}
 				onAddAnotherUnit={addAnotherUnit}
 				onUpdatePriceOverride={updatePriceOverride}
+				{batchInfo}
+				onUpdateBatch={updateLineBatch}
+				onUpdateSerials={updateLineSerials}
 				onGenerateApprovalCode={handleGenerateApprovalCode}
 				onHold={holdCurrentCart}
 				onClear={clearCart}
@@ -2724,12 +2879,12 @@
 				<div class="space-y-1 text-[11px]">
 					<div class="flex items-center justify-between gap-2 text-muted-foreground">
 						<div class="flex items-center gap-2">
-							<span>Subtotal <strong class="num-mono text-foreground">{formatCurrency(subtotal)}</strong></span>
+							<span>Subtotal <strong class="num-mono text-foreground">{money(subtotal)}</strong></span>
 							{#if tax > 0}
-								<span>· Tax <strong class="num-mono text-foreground">{formatCurrency(tax)}</strong></span>
+								<span>· Tax <strong class="num-mono text-foreground">{money(tax)}</strong></span>
 							{/if}
 							{#if loyaltyDiscount > 0}
-								<span class="text-emerald-600">· Pts −{formatCurrency(loyaltyDiscount)}</span>
+								<span class="text-emerald-600">· Pts −{money(loyaltyDiscount)}</span>
 							{/if}
 						</div>
 						{#if discountAvailable && !inlineDiscountOpen && manualDiscountAmount === 0}
@@ -2814,7 +2969,7 @@
 								/>
 								{#if manualDiscountAmount > 0}
 									<span class="num-mono shrink-0 text-[11px] font-semibold text-emerald-600">
-										−{formatCurrency(manualDiscountAmount)}
+										−{money(manualDiscountAmount)}
 									</span>
 								{/if}
 								<button
@@ -2854,7 +3009,7 @@
 							{/if}
 						</div>
 						<span class="num-mono text-lg font-extrabold tracking-tight text-foreground">
-							{formatCurrency(total)}
+							{money(total)}
 						</span>
 					</div>
 				</div>
@@ -2947,9 +3102,9 @@
 						</div>
 						<div class="num-mono font-bold {cashShortfall ? 'text-destructive' : 'text-emerald-600'}">
 							{#if cashShortfall}
-								Short {formatCurrency(Math.abs(cashChangeDue))}
+								Short {money(Math.abs(cashChangeDue))}
 							{:else}
-								Change {formatCurrency(Math.max(0, cashChangeDue))}
+								Change {money(Math.max(0, cashChangeDue))}
 							{/if}
 						</div>
 					</div>
@@ -2971,7 +3126,7 @@
 						{:else}
 							<span class="text-muted-foreground">Available Advance</span>
 							<span class="num-mono font-bold {total > customerAdvance + 0.001 ? 'text-destructive' : 'text-violet-700'}">
-								{formatCurrency(customerAdvance)}
+								{money(customerAdvance)}
 							</span>
 						{/if}
 					</div>
@@ -3137,25 +3292,17 @@
 		void refreshDrawerSummary();
 		focusOmnibox();
 	}}
+	onclick={(e) => {
+		if (e.target === drawerDialogEl) drawerModalOpen = false;
+	}}
 	aria-labelledby="pos-drawer-dialog-title"
-	class="pos-utility-dialog w-full max-w-2xl rounded-2xl border border-border/80 bg-card p-0 text-foreground shadow-2xl"
+	class="pos-utility-dialog pos-drawer-dialog w-[calc(100%-2rem)] max-w-[39rem] overflow-hidden rounded-2xl border border-border/80 bg-card/95 p-0 text-foreground shadow-2xl backdrop-blur-xl"
 >
-	<div class="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
-		<h1 id="pos-drawer-dialog-title" class="text-sm font-semibold text-foreground">
-			Cash Drawer Session
-		</h1>
-		<button
-			type="button"
-			onclick={() => (drawerModalOpen = false)}
-			aria-label="Close cash drawer dialog"
-			class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-		>
-			<X class="h-4 w-4" />
-		</button>
-	</div>
-	<div class="p-4">
-		<CashDrawerBar />
-	</div>
+	<CashDrawerBar
+		open={drawerModalOpen}
+		onChange={() => void refreshDrawerSummary()}
+		onClose={() => (drawerModalOpen = false)}
+	/>
 </dialog>
 
 <CameraScanner
@@ -3192,5 +3339,23 @@
 		backdrop-filter: blur(4px);
 		overflow: hidden;
 		overscroll-behavior: contain;
+	}
+	.pos-drawer-dialog[open] {
+		animation: pos-drawer-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	@keyframes pos-drawer-in {
+		from {
+			opacity: 0;
+			transform: translateY(6px) scale(0.985);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pos-drawer-dialog[open] {
+			animation: none;
+		}
 	}
 </style>

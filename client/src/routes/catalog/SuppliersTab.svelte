@@ -7,7 +7,9 @@
 	import { suppliersApi } from '$lib/api/resources';
 	import type { Supplier } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
-	import { PlusCircle, Search } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
+	import { PanelRightOpen, PlusCircle, Search } from 'lucide-svelte';
+	import { supplierHref } from '$lib/products/links';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 
@@ -32,9 +34,7 @@
 	const supplierColumns = $derived([
 		{ header: $t('catalog.suppliers.form.name'), accessorKey: 'Name' },
 		{ header: $t('catalog.suppliers.columns.contact'), accessorKey: 'ContactPerson' },
-		...(auth.hasPermission('suppliers.write')
-			? [{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }]
-			: [])
+		{ header: $t('catalog.common.actions'), accessorKey: 'id', class: 'text-right' }
 	]);
 
 	const loadSuppliers = async () => {
@@ -56,7 +56,7 @@
 		try {
 			const supplier = await suppliersApi.getByName(supplierSearchTerm.trim());
 			if (supplier) {
-				onViewDetails(supplier, 'suppliers');
+				goto(supplierHref(supplier.ID));
 			} else {
 				toast.error('Supplier not found');
 			}
@@ -140,20 +140,43 @@
 	</div>
 
 	<EntityTable
+		caption="Suppliers catalog"
+		itemLabel="suppliers"
 		data={suppliers}
 		columns={supplierColumns}
 		{loading}
-		onRowClick={(supplier) => onViewDetails(supplier, 'suppliers')}
+		onRowClick={(supplier) => goto(supplierHref(supplier.ID))}
 	>
 		{#snippet children(supplier)}
-			<td class="font-medium text-foreground">{supplier.Name}</td>
+			<td class="font-medium text-foreground">
+				<a
+					href={supplierHref(supplier.ID)}
+					onclick={(e) => e.stopPropagation()}
+					class="hover:text-primary hover:underline"
+				>
+					{supplier.Name}
+				</a>
+			</td>
 			<td>
 				<p class="text-sm font-medium text-foreground">{supplier.ContactPerson ?? '—'}</p>
 				<p class="text-xs text-muted-foreground">{supplier.Email ?? supplier.Phone ?? ''}</p>
 			</td>
-			{#if auth.hasPermission('suppliers.write')}
-				<td class="text-right">
-					<div class="flex items-center justify-end gap-1">
+			<td class="text-right">
+				<div class="flex items-center justify-end gap-1">
+					<Button
+						size="icon"
+						variant="ghost"
+						class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+						aria-label={`Quick view ${supplier.Name}`}
+						title="Quick view side sheet"
+						onclick={(event) => {
+							event.stopPropagation();
+							onViewDetails(supplier, 'suppliers');
+						}}
+					>
+						<PanelRightOpen class="h-3.5 w-3.5" />
+					</Button>
+					{#if auth.hasPermission('suppliers.write')}
 						<Button
 							size="sm"
 							variant="ghost"
@@ -177,9 +200,9 @@
 						>
 							{$t('catalog.common.delete')}
 						</Button>
-					</div>
-				</td>
-			{/if}
+					{/if}
+				</div>
+			</td>
 		{/snippet}
 	</EntityTable>
 </div>

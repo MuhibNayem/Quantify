@@ -41,8 +41,11 @@
 		initialExpiry = '',
 		canWriteProducts,
 		canWriteInventory,
-		onNavigate
-	}: Props = $props();
+		onNavigate,
+		focusProductId = 0,
+		focusBatchId = 0
+	}: Props & { focusProductId?: number; focusBatchId?: number } = $props();
+
 
 	let loading = $state(true);
 	let batches = $state<BatchRow[]>([]);
@@ -62,6 +65,18 @@
 	let expiryFilter = $state(untrack(() => initialExpiry));
 	let columnFilters = $state<Record<string, string>>({});
 	let sortState = $state<DataGridSort>({ key: 'expiry', direction: 'ascending' });
+
+	// Deep link from an expiry alert: show only that product's batches and
+	// highlight the exact batch.
+	let productFilter = $state(untrack(() => focusProductId));
+	$effect(() => {
+		if (focusProductId !== untrack(() => productFilter)) {
+			productFilter = focusProductId;
+			page = 1;
+			void loadBatches();
+		}
+	});
+	const focusedName = $derived(productFilter ? batches.find((b) => b.ProductID === productFilter)?.ProductName : '');
 
 	$effect(() => {
 		if (initialExpiry !== undefined && initialExpiry !== expiryFilter) {
@@ -153,6 +168,7 @@
 				page,
 				limit,
 				locationId: locationId ? Number(locationId) : undefined,
+				productId: productFilter || undefined,
 				expiry: effectiveExpiry || undefined,
 				search: search.trim() || undefined,
 				batchNumber: columnFilters.batchNumber?.trim() || undefined,
@@ -206,11 +222,22 @@
 	</section>
 
 	<section data-animate="fade-up">
+		{#if productFilter}
+			<div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
+				<span class="rounded-full bg-primary/10 px-3 py-1 font-medium text-primary">
+					Showing batches for {focusedName || `product #${productFilter}`}{#if focusBatchId} · batch highlighted{/if}
+				</span>
+				<button type="button" class="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline" onclick={() => { productFilter = 0; page = 1; void loadBatches(); }}>
+					Show all batches
+				</button>
+			</div>
+		{/if}
 		<DataGrid
 			caption="Batches and Lots"
 			rows={batches}
 			{columns}
 			getRowKey={(b) => b.ID}
+			rowClass={(b) => (focusBatchId && b.ID === focusBatchId ? 'batch-focus' : '')}
 			{loading}
 			serverSide
 			bind:page={page}
@@ -290,7 +317,7 @@
 				{:else if column.key === 'product'}
 					<div class="flex flex-col">
 						<a
-							href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}"
+							href="/products/{encodeURIComponent(b.ProductSKU || String(b.ProductID))}?tab=stock"
 							class="font-medium text-foreground hover:text-primary hover:underline"
 						>
 							{b.ProductName || `Product #${b.ProductID}`}
@@ -393,3 +420,10 @@
 		</DataGrid>
 	</section>
 </div>
+
+<style>
+	:global(tr.batch-focus) {
+		background: hsl(var(--warning) / 0.12) !important;
+		box-shadow: inset 3px 0 0 hsl(var(--warning));
+	}
+</style>

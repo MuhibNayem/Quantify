@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import GlassTabs from '$lib/components/ui/glass-tabs.svelte';
@@ -8,14 +10,87 @@
 	import SubCategoriesTab from './SubCategoriesTab.svelte';
 	import SuppliersTab from './SuppliersTab.svelte';
 	import LocationsTab from './LocationsTab.svelte';
+	import CategoryMappingsTab from './CategoryMappingsTab.svelte';
 	import { getDetailConfig, type CatalogTab, type DetailConfig } from '$lib/catalog/detailSections';
 	import { PlusCircle, RefreshCcw, Zap } from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { invalidateCache } from '$lib/cache';
-	import { goto } from '$app/navigation';
 	import { t } from '$lib/i18n';
 
-	let activeTab = $state<CatalogTab>('products');
+	const TABS: CatalogTab[] = [
+		'products',
+		'categories',
+		'sub-categories',
+		'suppliers',
+		'locations',
+		'mappings'
+	];
+
+	const canViewMappings = $derived(auth.hasPermission('categories.read'));
+
+	// Active tab lives in ?tab= so breadcrumbs, deep links, and Back/Forward stay in sync.
+	const activeTab = $derived.by<CatalogTab>(() => {
+		const raw = $page.url.searchParams.get('tab') as CatalogTab | null;
+		if (raw && TABS.includes(raw)) {
+			if (raw === 'mappings' && !canViewMappings) return 'products';
+			return raw;
+		}
+		return 'products';
+	});
+
+	function setTab(tab: CatalogTab) {
+		if (tab === activeTab) return;
+		const url = new URL($page.url);
+		if (tab === 'products') {
+			url.searchParams.delete('tab');
+		} else {
+			url.searchParams.set('tab', tab);
+		}
+		url.searchParams.delete('new');
+		goto(url, { replaceState: false, noScroll: true, keepFocus: true });
+	}
+
+	const headerMeta = $derived.by(() => {
+		switch (activeTab) {
+			case 'categories':
+				return {
+					overline: 'Catalog · Categories',
+					title: $t('catalog.tabs.categories'),
+					description: $t('catalog.categories.subtitle')
+				};
+			case 'sub-categories':
+				return {
+					overline: 'Catalog · Sub-Categories',
+					title: $t('catalog.tabs.sub_categories'),
+					description: $t('catalog.sub_categories.subtitle')
+				};
+			case 'suppliers':
+				return {
+					overline: 'Catalog · Suppliers',
+					title: $t('catalog.tabs.suppliers'),
+					description: $t('catalog.suppliers.subtitle')
+				};
+			case 'locations':
+				return {
+					overline: 'Catalog · Locations',
+					title: $t('catalog.tabs.locations'),
+					description: $t('catalog.locations.subtitle')
+				};
+			case 'mappings':
+				return {
+					overline: 'Catalog · Barcode Categories',
+					title: 'Barcode Categories',
+					description: 'Map global barcode taxonomies onto your local store categories.'
+				};
+			default:
+				return {
+					overline: $t('catalog.hero.subtitle'),
+					title: $t('catalog.tabs.products'),
+					description: $t('catalog.products.subtitle')
+				};
+		}
+	});
+
 	let refreshToken = $state(0);
 
 	function syncCatalog() {
@@ -34,7 +109,7 @@
 
 	const btnPrimary = 'btn-soothe h-10 px-5 text-sm font-semibold';
 	const btnSecondary = 'btn-soft h-10 px-5 text-sm font-medium';
-	const tabsClass = 'mb-8 overflow-x-auto rounded-xl';
+	const tabsClass = 'mb-6 overflow-x-auto rounded-xl';
 
 	$effect(() => {
 		if (!auth.hasPermission('products.read')) {
@@ -45,6 +120,7 @@
 		}
 	});
 
+	// Side sheet (Quick View) stays available alongside full entity pages.
 	const viewDetails = (resource: Record<string, any>, type: CatalogTab) => {
 		selectedResourceId = resource.ID;
 		modalConfig = getDetailConfig(type, resource);
@@ -59,6 +135,7 @@
 		endpoint={modalConfig.endpoint}
 		title={modalConfig.title}
 		subtitle={modalConfig.subtitle}
+		headerLinks={modalConfig.headerLinks}
 		extraFetchers={modalConfig.extraFetchers}
 		buildSections={modalConfig.buildSections}
 	/>
@@ -66,17 +143,17 @@
 
 <!-- ===== HEADER ===== -->
 <section class="w-full">
-	<div class="mx-auto max-w-7xl px-4 pt-10 pb-6 sm:px-6 sm:pt-14 lg:px-8">
+	<div class="mx-auto max-w-7xl px-4 pt-6 pb-4 sm:px-6 sm:pt-8 lg:px-8">
 		<div class="page-header" data-animate="fade-up">
-			<div class="min-w-0 space-y-2">
+			<div class="min-w-0 space-y-1.5">
 				<p class="flex items-center gap-2 overline">
 					<span class="inline-flex rounded-md bg-primary/10 p-1.5 text-primary">
 						<Zap class="h-4 w-4" />
 					</span>
-					{$t('catalog.hero.subtitle')}
+					{headerMeta.overline}
 				</p>
-				<h1 class="page-title">{$t('catalog.hero.title')}</h1>
-				<p class="page-sub">{$t('catalog.hero.description')}</p>
+				<h1 class="page-title">{headerMeta.title}</h1>
+				<p class="page-sub">{headerMeta.description}</p>
 			</div>
 
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -94,15 +171,17 @@
 </section>
 
 <!-- ===== TABS ===== -->
-<div class="mx-auto mt-2 max-w-7xl px-4 sm:px-6 lg:px-8">
+<div class="mx-auto mt-1 max-w-7xl px-4 sm:px-6 lg:px-8">
 	<GlassTabs
-		bind:value={activeTab}
+		value={activeTab}
+		onChange={(next) => setTab(next as CatalogTab)}
 		tabs={[
 			{ value: 'products', label: $t('catalog.tabs.products') },
 			{ value: 'categories', label: $t('catalog.tabs.categories') },
 			{ value: 'sub-categories', label: $t('catalog.tabs.sub_categories') },
 			{ value: 'suppliers', label: $t('catalog.tabs.suppliers') },
-			{ value: 'locations', label: $t('catalog.tabs.locations') }
+			{ value: 'locations', label: $t('catalog.tabs.locations') },
+			...(canViewMappings ? [{ value: 'mappings', label: 'Barcode categories' }] : [])
 		]}
 		class={tabsClass}
 	/>
@@ -113,7 +192,7 @@
 				<ProductsTab
 					{refreshToken}
 					onViewDetails={viewDetails}
-					onNavigate={(tab) => (activeTab = tab)}
+					onNavigate={setTab}
 				/>
 			{:else if activeTab === 'categories'}
 				<CategoriesTab {refreshToken} onViewDetails={viewDetails} />
@@ -123,6 +202,8 @@
 				<SuppliersTab {refreshToken} onViewDetails={viewDetails} />
 			{:else if activeTab === 'locations'}
 				<LocationsTab {refreshToken} onViewDetails={viewDetails} />
+			{:else if activeTab === 'mappings'}
+				<CategoryMappingsTab {refreshToken} />
 			{/if}
 		{/key}
 	</section>

@@ -45,6 +45,14 @@ export interface DataGridColumn<T = Record<string, unknown>> {
 	defaultHidden?: boolean;
 	/** Optional CSS min-width (e.g. '10rem'). */
 	minWidth?: string;
+	/** Optional initial pixel width when column resizing is active. */
+	width?: number;
+	/** Optional minimum pixel width while resizing (defaults to parsed minWidth or 72px). */
+	minWidthPx?: number;
+	/** Optional maximum pixel width while resizing (defaults to 720px). */
+	maxWidthPx?: number;
+	/** Whether the user can drag-resize this column. Defaults to true. */
+	resizable?: boolean;
 	/** Optional extra classes for the <th>. */
 	headerClass?: string;
 	/** Optional extra classes for the <td>. */

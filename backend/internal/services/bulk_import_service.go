@@ -197,8 +197,8 @@ func (s *BulkImportService) validateAndParseProduct(row []string, cache *entityC
 		Description:   description,
 		CategoryID:    categoryID, // Will be 0 for new categories
 		SubCategoryID: subCatPtr,  // Nil when omitted or new sub-category
-		SupplierID:    supplierID,    // Will be 0 for new suppliers
-		LocationID:    locationID,    // Will be 0 for new locations
+		SupplierID:    supplierID, // Will be 0 for new suppliers
+		LocationID:    locationID, // Will be 0 for new locations
 		Brand:         brand,
 		PurchasePrice: purchasePrice,
 		SellingPrice:  sellingPrice,

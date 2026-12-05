@@ -18,6 +18,23 @@ type ProductCreateRequest struct {
 	BaseUnitID      *uint   `json:"baseUnitId"`
 	AllowFractional *bool   `json:"allowFractional"`
 	TaxClassID      *uint   `json:"taxClassId"`
+	// Warranty & serial policy.
+	WarrantyDays     *int    `json:"warrantyDays" binding:"omitempty,gte=0,lte=3650"`
+	WarrantyType     *string `json:"warrantyType" binding:"omitempty,oneof='' replacement repair replacement_then_repair"`
+	WarrantyProvider *string `json:"warrantyProvider" binding:"omitempty,oneof='' shop brand supplier"`
+	WarrantyTerms    *string `json:"warrantyTerms" binding:"omitempty,max=4000"`
+	SerialTracking   *string `json:"serialTracking" binding:"omitempty,oneof=none optional required"`
+	// Optional opening stock posted atomically as an initial FIFO batch on creation.
+	OpeningStock *OpeningStockRequest `json:"openingStock,omitempty"`
+}
+
+// OpeningStockRequest optionally creates an initial inventory batch alongside a new product.
+type OpeningStockRequest struct {
+	Quantity    float64  `json:"quantity" binding:"gt=0"`
+	LocationID  *uint    `json:"locationId"`
+	UnitCost    *float64 `json:"unitCost" binding:"omitempty,gte=0"`
+	BatchNumber string   `json:"batchNumber" binding:"omitempty,max=64"`
+	ExpiryDate  string   `json:"expiryDate"` // optional YYYY-MM-DD
 }
 
 // ProductUpdateRequest represents the request body for updating an existing product.
@@ -37,6 +54,12 @@ type ProductUpdateRequest struct {
 	BaseUnitID      *uint   `json:"baseUnitId"`
 	AllowFractional *bool   `json:"allowFractional"`
 	TaxClassID      *uint   `json:"taxClassId"`
+	// Warranty & serial policy.
+	WarrantyDays     *int    `json:"warrantyDays" binding:"omitempty,gte=0,lte=3650"`
+	WarrantyType     *string `json:"warrantyType" binding:"omitempty,oneof='' replacement repair replacement_then_repair"`
+	WarrantyProvider *string `json:"warrantyProvider" binding:"omitempty,oneof='' shop brand supplier"`
+	WarrantyTerms    *string `json:"warrantyTerms" binding:"omitempty,max=4000"`
+	SerialTracking   *string `json:"serialTracking" binding:"omitempty,oneof=none optional required"`
 }
 
 // ProductArchiveRequest represents the request body for archiving a product.

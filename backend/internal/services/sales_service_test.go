@@ -529,3 +529,33 @@ func assertLedgerBalancedWithDiscount(t *testing.T, db *gorm.DB, expectedDiscoun
 	assert.True(t, salesDiscount.Equal(decimal.NewFromFloat(expectedDiscount)),
 		"sales discounts expected %v, got %s", expectedDiscount, salesDiscount)
 }
+
+// A sale that spans two batches records both, each with its own cost, so the
+// product's performance can be shown batch by batch.
+func TestCheckout_RecordsBatchesSoldFrom(t *testing.T) {
+	db := setupSalesTestDB(t)
+	require.NoError(t, db.AutoMigrate(&domain.OrderItemBatch{}))
+	prod := seedProductWithLocation(t, db, "SKU-B", 1)
+	soon := seedBatch(t, db, prod.ID, 1, 10, time.Now().Add(30*24*time.Hour))
+	later := seedBatch(t, db, prod.ID, 1, 50, time.Now().Add(200*24*time.Hour))
+	require.NoError(t, db.Model(&domain.Batch{}).Where("id = ?", soon.ID).Updates(map[string]any{"unit_cost": 40, "batch_number": "LOT-A"}).Error)
+	require.NoError(t, db.Model(&domain.Batch{}).Where("id = ?", later.ID).Updates(map[string]any{"unit_cost": 46, "batch_number": "LOT-B"}).Error)
+
+	svc := NewSalesService(db, stubSettingsService{}, nil)
+	require.NoError(t, svc.ProcessCheckout(requests.CheckoutRequest{
+		Items:         []requests.CheckoutItem{{ProductID: prod.ID, Quantity: 14}},
+		PaymentMethod: "cash",
+	}, 1))
+
+	var rows []domain.OrderItemBatch
+	require.NoError(t, db.Order("id").Find(&rows).Error)
+	require.Len(t, rows, 2, "FEFO drew from both batches")
+	assert.Equal(t, "LOT-A", rows[0].BatchNumber)
+	assert.InDelta(t, 10, rows[0].Quantity, 1e-9)
+	assert.InDelta(t, 40, rows[0].UnitCost, 1e-9)
+	assert.Equal(t, "LOT-B", rows[1].BatchNumber)
+	assert.InDelta(t, 4, rows[1].Quantity, 1e-9)
+	assert.InDelta(t, 46, rows[1].UnitCost, 1e-9)
+	assert.NotZero(t, rows[0].OrderItemID)
+	assert.Equal(t, rows[0].OrderItemID, rows[1].OrderItemID)
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -143,7 +144,14 @@ func CreateBatch(c *gin.Context) {
 		batchValDec := unitCostBaseDec.Mul(reqQtyDec).Round(4)
 		batch.Quantity = reqQtyDec.InexactFloat64()
 		batch.UnitCost = unitCostBaseDec.InexactFloat64()
+		batch.ReceivedUnitCost = unitCostBaseDec.InexactFloat64()
 		batch.RemainingValue = &batchValDec
+		batch.SellingPrice = services.BasePricePerUnit(req.SellingPrice, factorDec)
+		batch.MRP = services.BasePricePerUnit(req.MRP, factorDec)
+		if req.SupplierID != nil && *req.SupplierID != 0 {
+			sid := *req.SupplierID
+			batch.SupplierID = &sid
+		}
 
 		if err := tx.Create(&batch).Error; err != nil {
 			return err
@@ -172,8 +180,23 @@ func CreateBatch(c *gin.Context) {
 		}
 
 		ledger := services.NewLedgerService(repository.DB())
-		_, err := ledger.PostStockAdjustmentDecimal(tx, &adjustment, batchValDec, userID)
-		return err
+		if _, err := ledger.PostStockAdjustmentDecimal(tx, &adjustment, batchValDec, userID); err != nil {
+			return err
+		}
+		if len(req.SerialNumbers) > 0 {
+			for _, sn := range req.SerialNumbers {
+				sn = strings.TrimSpace(sn)
+				if sn == "" {
+					continue
+				}
+				bid := batch.ID
+				ps := domain.ProductSerial{ProductID: batch.ProductID, SerialNumber: sn, BatchID: &bid, SupplierID: batch.SupplierID, Status: domain.SerialInStock}
+				if err := tx.Where("product_id = ? AND UPPER(serial_number) = UPPER(?)", batch.ProductID, sn).FirstOrCreate(&ps).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return services.PoolIfWAC(tx, batch.ProductID)
 	})
 	if err != nil {
 		c.Error(appErrors.NewAppError("Failed to create batch", http.StatusInternalServerError, err))
@@ -373,13 +396,14 @@ func CreateStockAdjustment(c *gin.Context) {
 			adjustmentCostDec = unitCostDec.Mul(reqQtyDec).Round(4)
 			remVal := adjustmentCostDec
 			batch := domain.Batch{
-				ProductID:      uint(productID),
-				LocationID:     product.LocationID,
-				BatchNumber:    fmt.Sprintf("MANUAL-%d-%s", time.Now().UnixNano(), uuid.NewString()[:8]),
-				Quantity:       reqQtyDec.InexactFloat64(),
-				UnitCost:       unitCostDec.InexactFloat64(),
-				RemainingValue: &remVal,
-				ExpiryDate:     nil,
+				ProductID:        uint(productID),
+				LocationID:       product.LocationID,
+				BatchNumber:      fmt.Sprintf("MANUAL-%d-%s", time.Now().UnixNano(), uuid.NewString()[:8]),
+				Quantity:         reqQtyDec.InexactFloat64(),
+				UnitCost:         unitCostDec.InexactFloat64(),
+				ReceivedUnitCost: unitCostDec.InexactFloat64(),
+				RemainingValue:   &remVal,
+				ExpiryDate:       nil,
 			}
 			if err := tx.Create(&batch).Error; err != nil {
 				return fmt.Errorf("failed to add stock for adjustment: %w", err)

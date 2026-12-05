@@ -1,9 +1,12 @@
 package services
 
 import (
+	"context"
+
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"inventory/backend/internal/aiclient"
 	"net/http"
 	"time"
 
@@ -36,7 +39,13 @@ func (s *forecastingService) GenerateDemandForecast(productID *uint, periodInDay
 	if productID != nil {
 		// Use AI Service for single product forecast
 		if s.cfg.AIServiceURL != "" {
-			return s.generateAIForecast(*productID, periodInDays)
+			forecast, err := s.generateAIForecast(*productID, periodInDays)
+			if err == nil {
+				return forecast, nil
+			}
+			// Never persist a failed AI call as a zero forecast; use the
+			// local statistical model instead.
+			logrus.Warnf("AI forecast for product %d failed, using local model: %v", *productID, err)
 		}
 
 		// Fallback to local logic if AI service not configured
@@ -74,14 +83,14 @@ func (s *forecastingService) GenerateDemandForecast(productID *uint, periodInDay
 }
 
 func (s *forecastingService) generateAIForecast(productID uint, periodInDays int) (*domain.DemandForecast, error) {
-	url := fmt.Sprintf("%s/forecast", s.cfg.AIServiceURL)
 	payload := map[string]interface{}{
 		"product_id": productID,
 		"days":       periodInDays,
 	}
 
 	jsonPayload, _ := json.Marshal(payload)
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(jsonPayload))
+	ai := aiclient.New(s.cfg.AIServiceURL, s.cfg.AIServiceKey, 90*time.Second)
+	resp, err := ai.Do(context.Background(), http.MethodPost, "/forecast", bytes.NewBuffer(jsonPayload))
 	if err != nil {
 		return nil, fmt.Errorf("failed to call AI service: %w", err)
 	}
@@ -95,10 +104,14 @@ func (s *forecastingService) generateAIForecast(productID uint, periodInDays int
 		PredictedDemand float64 `json:"predicted_demand"`
 		ConfidenceScore float64 `json:"confidence_score"`
 		Reasoning       string  `json:"reasoning"`
+		Error           string  `json:"error"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to decode AI response: %w", err)
+	}
+	if result.Error != "" || result.Reasoning == "" {
+		return nil, fmt.Errorf("AI service returned no forecast: %s", result.Error)
 	}
 
 	forecast := domain.DemandForecast{

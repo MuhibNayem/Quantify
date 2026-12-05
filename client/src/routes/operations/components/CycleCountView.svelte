@@ -429,7 +429,7 @@
 					{#if column.key === 'product'}
 						<div class="flex flex-col">
 							<a
-								href="/products/{encodeURIComponent(line.ProductSKU || String(line.ProductID))}"
+								href="/products/{encodeURIComponent(line.ProductSKU || String(line.ProductID))}?tab=stock"
 								class="font-medium text-foreground hover:text-primary hover:underline"
 							>
 								{line.ProductName || `Product #${line.ProductID}`}

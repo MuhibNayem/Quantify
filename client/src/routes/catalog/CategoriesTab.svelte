@@ -139,6 +139,8 @@
 	</div>
 
 	<EntityTable
+		caption="Categories catalog"
+		itemLabel="categories"
 		data={categories}
 		columns={categoryColumns}
 		{loading}

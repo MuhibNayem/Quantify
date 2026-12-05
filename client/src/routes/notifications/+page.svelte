@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { notificationRoute } from '$lib/alerts/links';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -116,11 +117,7 @@
 		}
 	};
 
-	const extractRoute = (n: Notification): string | null => {
-		const payload = parsePayload(n.Payload);
-		const route = payload?.route;
-		return typeof route === 'string' && route.startsWith('/') ? route : null;
-	};
+	const extractRoute = (n: Notification): string | null => notificationRoute(n);
 
 	const accentForType = (type: string) => {
 		switch (type) {
@@ -720,7 +717,7 @@
 												<span
 													class="inline-flex items-center gap-1 font-semibold text-primary group-hover:underline"
 												>
-													Open module
+													Open it
 													<ArrowUpRight class="h-3 w-3" />
 												</span>
 											{/if}
@@ -849,7 +846,7 @@
 							goto(resolve(detailRoute as '/'));
 						}}
 					>
-						Open module
+						Open it
 						<ArrowUpRight class="h-4 w-4" />
 					</Button>
 				{:else}

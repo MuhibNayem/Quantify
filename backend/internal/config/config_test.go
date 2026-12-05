@@ -98,6 +98,7 @@ func TestLoadConfig_AppEnvDefaultsToDev(t *testing.T) {
 func TestLoadConfig_AppEnvHonoredFromEnv(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("OIDC_ISSUER_URL", "https://identity.example.test/realms/quantify")
+	t.Setenv("AI_SERVICE_SHARED_KEY", "a-strong-shared-key-123")
 	t.Setenv("RABBITMQ_URL", "amqp://x")
 	t.Setenv("SSLCOMMERZ_STORE_PASSWORD", "uniquesslc")
 	t.Setenv("SESSION_SECRET", "u1")
@@ -160,4 +161,33 @@ func TestValidateConfig_RequiresOIDCIssuerInProduction(t *testing.T) {
 
 	cfg.OIDCIssuerURL = "https://identity.example.test/realms/quantify"
 	assert.NoError(t, validateCriticalConfig(cfg))
+}
+
+func setProdBase(t *testing.T) {
+	t.Helper()
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("OIDC_ISSUER_URL", "https://identity.example.test/realms/quantify")
+	t.Setenv("RABBITMQ_URL", "amqp://x")
+	t.Setenv("SSLCOMMERZ_STORE_PASSWORD", "uniquesslc")
+	t.Setenv("SESSION_SECRET", "u1")
+	t.Setenv("MINIO_ACCESS_KEY_ID", "u3")
+	t.Setenv("MINIO_SECRET_ACCESS_KEY", "u4")
+}
+
+func TestLoadConfig_ProductionRequiresAIServiceKey(t *testing.T) {
+	setProdBase(t)
+	t.Setenv("AI_SERVICE_URL", "http://ai-service:8000")
+	t.Setenv("AI_SERVICE_SHARED_KEY", "short")
+	_, err := LoadConfig("")
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "AI_SERVICE_SHARED_KEY")
+	}
+}
+
+func TestLoadConfig_ProductionWithoutAIServiceNeedsNoKey(t *testing.T) {
+	setProdBase(t)
+	t.Setenv("AI_SERVICE_URL", "")
+	t.Setenv("AI_SERVICE_SHARED_KEY", "")
+	_, err := LoadConfig("")
+	assert.NoError(t, err)
 }

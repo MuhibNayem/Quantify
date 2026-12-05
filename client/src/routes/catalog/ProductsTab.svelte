@@ -6,12 +6,32 @@
 	import { Select } from '$lib/components/ui/select';
 	import EntityTable from './components/EntityTable.svelte';
 	import ProductForm from './components/ProductForm.svelte';
+	import QuickStockDrawer from './components/QuickStockDrawer.svelte';
+	import ScanStation from './components/ScanStation.svelte';
+	import { listenForScans } from '$lib/scanner/wedge';
+	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { invalidateCache } from '$lib/cache';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog.svelte';
 	import { productsApi, categoriesApi, suppliersApi, locationsApi } from '$lib/api/resources';
 	import type { Category, Location, Product, Supplier } from '$lib/types';
 	import type { CatalogTab } from '$lib/catalog/detailSections';
 	import { statusBadge } from '$lib/catalog/detailSections';
-	import { PlusCircle, Search, Package, Download, Pencil, Trash2 } from 'lucide-svelte';
+	import { productHref } from '$lib/products/links';
+	import ProductLink from '$lib/components/products/ProductLink.svelte';
+	import {
+		PlusCircle,
+		Search,
+		Package,
+		Download,
+		Pencil,
+		Trash2,
+		ScanBarcode,
+		PanelRightOpen,
+		Boxes,
+		LineChart
+	} from 'lucide-svelte';
 	import { auth } from '$lib/stores/auth';
 	import { t } from '$lib/i18n';
 	import EmptyState from '$lib/components/ui/empty-state.svelte';
@@ -153,10 +173,32 @@
 	let columnFilters = $state<Record<string, string>>({});
 	let sortState = $state<{ key: string; direction: 'ascending' | 'descending' } | null>(null);
 	let gridSearch = $state('');
+	let stockStatusFilter = $state<'' | 'in_stock' | 'low_stock' | 'out_of_stock'>('');
+	let quickStockOpen = $state(false);
+	let quickStockProduct = $state<Product | null>(null);
+
+	function openQuickStock(product: Product) {
+		quickStockProduct = product;
+		quickStockOpen = true;
+	}
+
+	function setStockFilter(next: '' | 'in_stock' | 'low_stock' | 'out_of_stock') {
+		stockStatusFilter = next;
+		pagination.currentPage = 1;
+		void loadProductPerPage(1, pagination.itemsPerPage);
+	}
 
 	const productColumns = $derived([
 		{ header: $t('catalog.products.columns.sku'), accessorKey: 'SKU', type: 'text' as const },
 		{ header: $t('catalog.products.columns.name'), accessorKey: 'Name', type: 'text' as const },
+		{
+			header: 'On Hand',
+			accessorKey: 'OnHand',
+			type: 'number' as const,
+			sortable: false,
+			filterable: false,
+			class: 'text-right'
+		},
 		{
 			header: $t('catalog.products.columns.selling_price'),
 			accessorKey: 'SellingPrice',
@@ -178,17 +220,13 @@
 			filterType: 'select' as const,
 			filterOptions: ['Active', 'Archived', 'Discontinued']
 		},
-		...(auth.hasPermission('products.write') || auth.hasPermission('products.delete')
-			? [
-					{
-						header: $t('catalog.common.actions'),
-						accessorKey: 'id',
-						sortable: false,
-						filterable: false,
-						class: 'text-right'
-					}
-				]
-			: [])
+		{
+			header: $t('catalog.common.actions'),
+			accessorKey: 'id',
+			sortable: false,
+			filterable: false,
+			class: 'text-right'
+		}
 	]);
 
 	const loadAll = async (page = 1) => {
@@ -222,6 +260,7 @@
 				sellingPrice: columnFilters.SellingPrice?.trim() || undefined,
 				purchasePrice: columnFilters.PurchasePrice?.trim() || undefined,
 				status: columnFilters.Status?.trim() || undefined,
+				stock_status: stockStatusFilter || undefined,
 				sortBy: sortState?.key,
 				sortDir: sortState ? (sortState.direction === 'ascending' ? 'asc' : 'desc') : undefined
 			};
@@ -282,7 +321,7 @@
 			if (search.key === 'sku') {
 				const product = await productsApi.getBySku(search.term.trim());
 				if (product) {
-					onViewDetails(product, 'products');
+					goto(productHref(product));
 				} else {
 					toast.error('Product not found');
 				}
@@ -304,8 +343,34 @@
 
 	const openCreateProduct = () => {
 		editingProduct = null;
+		scannedBarcode = '';
 		drawerOpen = true;
 	};
+
+	// ----- scanning -----
+	let stationOpen = $state(false);
+	let station = $state<{ scan: (code: string) => void } | null>(null);
+	let scannedBarcode = $state('');
+	let reopenStation = false;
+
+	function createFromScan(code: string) {
+		editingProduct = null;
+		scannedBarcode = code;
+		reopenStation = true;
+		drawerOpen = true;
+	}
+
+	// A handheld scanner can be used anywhere on the products page: the scan
+	// opens the station with that code.
+	onMount(() =>
+		listenForScans({
+			enabled: () => !drawerOpen && !stationOpen && !document.querySelector('[role="dialog"]'),
+			onscan: (code) => {
+				stationOpen = true;
+				station?.scan(code);
+			}
+		})
+	);
 
 	const editProduct = (product: Product) => {
 		editingProduct = product;
@@ -359,6 +424,15 @@
 	$effect(() => {
 		if (refreshToken >= 0) loadAll();
 	});
+
+	$effect(() => {
+		if ($page.url.searchParams.get('new') === '1' && auth.hasPermission('products.write')) {
+			openCreateProduct();
+			const url = new URL($page.url);
+			url.searchParams.delete('new');
+			goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		}
+	});
 </script>
 
 <div class="flex min-w-0 flex-col gap-4">
@@ -368,12 +442,42 @@
 				<h2 class="section-title">{$t('catalog.products.title')}</h2>
 				<p class="text-sm text-muted-foreground">{$t('catalog.products.subtitle')}</p>
 			</div>
-			{#if auth.hasPermission('products.write')}
-				<Button onclick={openCreateProduct} class={btnPrimary}>
-					<PlusCircle class="h-4 w-4" />
-					{$t('catalog.products.add_button')}
+			<div class="flex flex-wrap items-center gap-2">
+				<Button variant="outline" class="h-10 gap-1.5 px-4" onclick={() => (stationOpen = true)} title="Scan a barcode to find or add a product">
+					<ScanBarcode class="h-4 w-4" />
+					Scan
 				</Button>
-			{/if}
+				{#if auth.hasPermission('products.write')}
+					<Button onclick={openCreateProduct} class={btnPrimary}>
+						<PlusCircle class="h-4 w-4" />
+						{$t('catalog.products.add_button')}
+					</Button>
+				{/if}
+			</div>
+		</div>
+
+		<!-- Stock Health Quick Filter Pills -->
+		<div class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+			<span class="mr-1 text-xs font-medium text-muted-foreground">Stock:</span>
+			{#each [
+				{ id: '', label: 'All Products' },
+				{ id: 'in_stock', label: 'In Stock' },
+				{ id: 'low_stock', label: 'Low Stock (≤ 10)' },
+				{ id: 'out_of_stock', label: 'Out of Stock' }
+			] as pill (pill.id)}
+				<button
+					type="button"
+					onclick={() => setStockFilter(pill.id as '' | 'in_stock' | 'low_stock' | 'out_of_stock')}
+					class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all {stockStatusFilter === pill.id
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'}"
+				>
+					{pill.label}
+				</button>
+			{/each}
+			<span class="ml-auto hidden text-[11px] text-muted-foreground sm:inline">
+				Click any <strong class="font-medium text-foreground">On Hand</strong> pill to receive, adjust, or reorder in 1 click
+			</span>
 		</div>
 	</div>
 
@@ -444,7 +548,7 @@
 			onSortChange={handleGridSortChange}
 			onSearchChange={handleGridSearchChange}
 			{loading}
-			onRowClick={(product) => onViewDetails(product, 'products')}
+			onRowClick={(product) => goto(productHref(product))}
 			selectable
 			{allSelected}
 			{someSelected}
@@ -452,14 +556,47 @@
 		>
 			{#snippet children(product)}
 				{@const badge = statusBadge(product.Status)}
+				{@const qty = Number(product.OnHand ?? 0)}
+				{@const unitSym = product.BaseUnit?.Symbol || 'pcs'}
 				<td class="w-12" onclick={(e) => e.stopPropagation()}>
 					<Checkbox
 						checked={selectedIds.has(product.ID)}
 						onCheckedChange={() => toggleSelect(product.ID)}
 					/>
 				</td>
-				<td class="num-mono whitespace-nowrap text-xs text-muted-foreground">{product.SKU}</td>
-				<td class="font-medium text-foreground">{product.Name}</td>
+				<td class="num-mono whitespace-nowrap text-xs text-muted-foreground">
+					<a
+						href={productHref(product)}
+						onclick={(e) => e.stopPropagation()}
+						class="hover:text-primary hover:underline"
+					>
+						{product.SKU}
+					</a>
+				</td>
+				<td class="max-w-xs">
+					<ProductLink {product} />
+				</td>
+				<td class="col-num whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
+					<button
+						type="button"
+						onclick={() => openQuickStock(product)}
+						title="Click to receive, adjust, or reorder stock"
+						class="num-mono inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-all hover:scale-[1.03] hover:shadow-xs {qty <= 0
+							? 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15'
+							: qty <= 10
+								? 'border-amber-500/30 bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
+								: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:text-emerald-300'}"
+					>
+						<span
+							class="h-1.5 w-1.5 rounded-full {qty <= 0
+								? 'bg-destructive'
+								: qty <= 10
+									? 'bg-amber-500'
+									: 'bg-emerald-500'}"
+						></span>
+						{qty <= 0 ? 'Out · 0' : `${qty} ${unitSym}`}
+					</button>
+				</td>
 				<td class="col-num whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
 					{#if canEditPrices}
 						<EditableCell
@@ -505,42 +642,71 @@
 						<span class="text-muted-foreground">—</span>
 					{/if}
 				</td>
-				{#if auth.hasPermission('products.write') || auth.hasPermission('products.delete')}
-					<td class="text-right whitespace-nowrap">
-						<div class="flex items-center justify-end gap-1">
-							{#if auth.hasPermission('products.write')}
-								<Button
-									size="icon"
-									variant="ghost"
-									class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
-									aria-label={$t('catalog.common.edit')}
-									title={$t('catalog.common.edit')}
-									onclick={(event) => {
-										event.stopPropagation();
-										editProduct(product);
-									}}
-								>
-									<Pencil class="h-3.5 w-3.5" />
-								</Button>
-							{/if}
-							{#if auth.hasPermission('products.delete')}
-								<Button
-									size="icon"
-									variant="ghost"
-									class="h-8 w-8 text-danger hover:bg-danger/10 hover:text-danger"
-									aria-label={$t('catalog.common.delete')}
-									title={$t('catalog.common.delete')}
-									onclick={(event) => {
-										event.stopPropagation();
-										deleteProduct(product);
-									}}
-								>
-									<Trash2 class="h-3.5 w-3.5" />
-								</Button>
-							{/if}
-						</div>
-					</td>
-				{/if}
+				<td class="text-right whitespace-nowrap">
+					<div class="flex items-center justify-end gap-0.5">
+						<Button
+							size="icon"
+							variant="ghost"
+							class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+							aria-label={`Quick view ${product.Name}`}
+							title="Quick view side sheet"
+							onclick={(event) => {
+								event.stopPropagation();
+								onViewDetails(product, 'products');
+							}}
+						>
+							<PanelRightOpen class="h-3.5 w-3.5" />
+						</Button>
+						<a
+							href={productHref(product, { tab: 'stock' })}
+							onclick={(e) => e.stopPropagation()}
+							aria-label={`Stock and batches for ${product.Name}`}
+							title="Stock & batches"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+						>
+							<Boxes class="h-3.5 w-3.5" />
+						</a>
+						<a
+							href={productHref(product, { tab: 'performance' })}
+							onclick={(e) => e.stopPropagation()}
+							aria-label={`Sales performance for ${product.Name}`}
+							title="Sales performance"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+						>
+							<LineChart class="h-3.5 w-3.5" />
+						</a>
+						{#if auth.hasPermission('products.write')}
+							<Button
+								size="icon"
+								variant="ghost"
+								class="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+								aria-label={$t('catalog.common.edit')}
+								title={$t('catalog.common.edit')}
+								onclick={(event) => {
+									event.stopPropagation();
+									editProduct(product);
+								}}
+							>
+								<Pencil class="h-3.5 w-3.5" />
+							</Button>
+						{/if}
+						{#if auth.hasPermission('products.delete')}
+							<Button
+								size="icon"
+								variant="ghost"
+								class="h-8 w-8 text-danger hover:bg-danger/10 hover:text-danger"
+								aria-label={$t('catalog.common.delete')}
+								title={$t('catalog.common.delete')}
+								onclick={(event) => {
+									event.stopPropagation();
+									deleteProduct(product);
+								}}
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</Button>
+						{/if}
+					</div>
+				</td>
 			{/snippet}
 		</EntityTable>
 	{/if}
@@ -554,14 +720,43 @@
 		{suppliers}
 		{locations}
 		{products}
+		initialBarcode={scannedBarcode}
+		onrefreshcategories={async () => {
+			invalidateCache('categories:');
+			const list = await categoriesApi.list();
+			categories = Array.isArray(list) ? list : [list];
+		}}
 		onsaved={() => {
 			editingProduct = null;
 			loadAll(pagination.currentPage);
+			if (reopenStation) {
+				const code = scannedBarcode;
+				reopenStation = false;
+				scannedBarcode = '';
+				stationOpen = true;
+				// Show the new product as found, ready for the next scan.
+				setTimeout(() => station?.scan(code), 50);
+			}
 		}}
-		oncancel={() => (editingProduct = null)}
+		oncancel={() => {
+			editingProduct = null;
+			if (reopenStation) {
+				reopenStation = false;
+				scannedBarcode = '';
+				stationOpen = true;
+			}
+		}}
 		{onNavigate}
 	/>
 {/if}
+
+<ScanStation
+	bind:this={station}
+	bind:open={stationOpen}
+	canWrite={auth.hasPermission('products.write')}
+	oncreate={createFromScan}
+	onedit={(p) => editProduct(p)}
+/>
 
 <ConfirmDialog
 	bind:open={bulkDeleteOpen}
@@ -612,3 +807,11 @@
 		</div>
 	</div>
 {/if}
+
+<QuickStockDrawer
+	bind:open={quickStockOpen}
+	product={quickStockProduct}
+	{locations}
+	{suppliers}
+	onUpdated={() => loadProductPerPage(pagination.currentPage, pagination.itemsPerPage)}
+/>

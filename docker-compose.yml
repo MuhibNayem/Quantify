@@ -303,8 +303,11 @@ services:
         condition: service_completed_successfully
     env_file:
       - ./backend/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - AI_SERVICE_URL=http://ai-service:8000
+      - AI_SERVICE_SHARED_KEY=${AI_SERVICE_SHARED_KEY:-}
       - PRICING_ENGINE=${PRICING_ENGINE:-false}
       - UOM_PURCHASING=${UOM_PURCHASING:-false}
       - OFFLINE_IDEMPOTENCY=${OFFLINE_IDEMPOTENCY:-false}
@@ -333,11 +336,6 @@ services:
       - AUTH_RATE_LIMIT_REQUESTS=${AUTH_RATE_LIMIT_REQUESTS:-10}
       - AUTH_RATE_LIMIT_WINDOW=${AUTH_RATE_LIMIT_WINDOW:-1m}
       - MFA_ENFORCED_ROLES=${MFA_ENFORCED_ROLES:-}
-      - SMTP_HOST=${SMTP_HOST:-mailhog}
-      - SMTP_PORT=${SMTP_PORT:-1025}
-      - SMTP_USER=${SMTP_USER:-}
-      - SMTP_PASS=${SMTP_PASS:-}
-      - SMTPSENDER=${SMTPSENDER:-noreply@quantify.local}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/ready"]
       interval: 15s
@@ -357,19 +355,27 @@ services:
     build:
       context: ./ai-service
     restart: unless-stopped
-    ports:
-      - "${AI_SERVICE_PORT:-8001}:8000"
+    # Not published on the host: only the backend calls it, over the Docker
+    # network. docker-compose.override.yml publishes it for local debugging.
     depends_on:
       backend:
         condition: service_healthy
     env_file:
       - ./ai-service/.env
+    # Lets on-device runtimes on the host (Ollama, LM Studio) be reached as
+    # http://host.docker.internal:<port> on Linux as well as Docker Desktop.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - BACKEND_URL=http://backend:8080
       - KEYCLOAK_URL=http://keycloak:8080
       - KEYCLOAK_REALM=${KEYCLOAK_REALM:-quantify}
       - AI_CLIENT_ID=quantify-ai-service
       - AI_CLIENT_SECRET=${KEYCLOAK_AI_CLIENT_SECRET:-}
+      # Shared secret the backend must send (X-AI-Service-Key); without it every
+      # endpoint except /health is refused.
+      - AI_SERVICE_SHARED_KEY=${AI_SERVICE_SHARED_KEY:-}
+      - APP_ENV=${APP_ENV:-development}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 15s

@@ -49,6 +49,11 @@ type ReceivePOItemRequest struct {
 	ReceivedQuantity    float64    `json:"receivedQuantity" binding:"required,gt=0"`
 	BatchNumber         string     `json:"batchNumber" binding:"required"`
 	ExpiryDate          *time.Time `json:"expiryDate"`
+	// Optional batch shelf price and MRP, per received unit.
+	SellingPrice *float64 `json:"sellingPrice,omitempty" binding:"omitempty,gte=0"`
+	MRP          *float64 `json:"mrp,omitempty" binding:"omitempty,gte=0"`
+	// Optional serial/IMEI numbers received with this line.
+	SerialNumbers []string `json:"serialNumbers,omitempty" binding:"omitempty,max=5000,dive,max=80"`
 }
 
 // CreatePORequest represents the request body for creating a new purchase order.

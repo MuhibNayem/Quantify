@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"inventory/backend/internal/domain"
@@ -34,6 +35,12 @@ func (s *settingsService) GetAllSettings() (map[string][]domain.SystemSetting, e
 	// Group settings
 	grouped := make(map[string][]domain.SystemSetting)
 	for _, setting := range settings {
+		// AI and commercial barcode API secrets have dedicated endpoints and must never be listed.
+		if setting.Key == AIConfigKey ||
+			strings.HasPrefix(setting.Key, AISecretKeyPrefix) ||
+			strings.HasPrefix(setting.Key, BarcodeSecretKeyPrefix) {
+			continue
+		}
 		grouped[setting.Group] = append(grouped[setting.Group], setting)
 	}
 	return grouped, nil
@@ -74,18 +81,18 @@ func (s *settingsService) GetPublicSettings() (map[string]string, error) {
 	}
 
 	publicKeys := map[string]bool{
-		"currency_symbol":                true,
-		"currency_code":                  true,
-		"timezone":                       true,
-		"locale":                         true,
-		"business_name":                  true,
-		"return_window_days":             true,
-		"tax_rate_percentage":            true,
-		"loyalty_points_earning_rate":    true,
-		"loyalty_points_redemption_rate": true,
-		"loyalty_tier_silver":            true,
-		"loyalty_tier_gold":              true,
-		"loyalty_tier_platinum":          true,
+		"currency_symbol":                     true,
+		"currency_code":                       true,
+		"timezone":                            true,
+		"locale":                              true,
+		"business_name":                       true,
+		"return_window_days":                  true,
+		"tax_rate_percentage":                 true,
+		"loyalty_points_earning_rate":         true,
+		"loyalty_points_redemption_rate":      true,
+		"loyalty_tier_silver":                 true,
+		"loyalty_tier_gold":                   true,
+		"loyalty_tier_platinum":               true,
 		"manual_discount_enabled":             true,
 		"manual_discount_max_percent":         true,
 		"manual_discount_max_amount":          true,
@@ -95,6 +102,27 @@ func (s *settingsService) GetPublicSettings() (map[string]string, error) {
 		"price_override_max_discount_percent": true,
 		"price_override_min_margin_percent":   true,
 		"price_override_allow_below_cost":     true,
+		// Receipt & invoice printing preferences
+		"print_default_format":     true,
+		"print_thermal_width":      true,
+		"print_pdf_paper_size":     true,
+		"print_auto_open_pos":      true,
+		"print_show_sku":           true,
+		"print_show_tax_breakdown": true,
+		"print_business_address":   true,
+		"print_business_phone":     true,
+		"print_tax_id":             true,
+		"print_header_note":        true,
+		"print_footer_note":        true,
+		// Batch pricing, costing and warranty (read by POS and receipts)
+		"batch_pricing_mode":        true,
+		"batch_price_enforce_mrp":   true,
+		"batch_reprice_prompt":      true,
+		"inventory_costing_method":  true,
+		"warranty_enabled":          true,
+		"warranty_default_days":     true,
+		"warranty_print_on_receipt": true,
+		"warranty_terms_footer":     true,
 	}
 
 	publicSettings := make(map[string]string)

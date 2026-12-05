@@ -116,8 +116,8 @@ func TestBulkReconfirm_IsIdempotent(t *testing.T) {
 
 	// Build a valid BulkImportResult and serialize it onto the Job.
 	result := services.BulkImportResult{
-		TotalRecords:  2,
-		ValidRecords:  2,
+		TotalRecords: 2,
+		ValidRecords: 2,
 		ValidProducts: []domain.Product{
 			{
 				SKU:           "SKU-1",
@@ -248,8 +248,8 @@ func TestBulkFinalizeImport_IsIdempotent(t *testing.T) {
 	require.NoError(t, db.Create(&location).Error)
 
 	result := services.BulkImportResult{
-		TotalRecords:  1,
-		ValidRecords:  1,
+		TotalRecords: 1,
+		ValidRecords: 1,
 		ValidProducts: []domain.Product{
 			{
 				SKU:           "SKU-1",

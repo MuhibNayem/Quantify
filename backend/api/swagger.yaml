@@ -88,6 +88,19 @@ definitions:
     - items
     - order_number
     type: object
+  internal_handlers.batchPricingRequest:
+    properties:
+      applyToCatalog:
+        description: ApplyToCatalog also updates the product's catalog selling price.
+        type: boolean
+      mrp:
+        minimum: 0
+        type: number
+      sellingPrice:
+        description: Per base unit. null clears the batch price (falls back to catalog).
+        minimum: 0
+        type: number
+    type: object
   internal_handlers.oidcExchangeRequest:
     properties:
       code:
@@ -96,6 +109,48 @@ definitions:
         type: string
       redirectUri:
         type: string
+    type: object
+  internal_handlers.productSupplierRequest:
+    properties:
+      isPreferred:
+        type: boolean
+      leadTimeDays:
+        maximum: 365
+        minimum: 0
+        type: integer
+      minOrderQty:
+        minimum: 0
+        type: number
+      notes:
+        maxLength: 1000
+        type: string
+      price:
+        minimum: 0
+        type: number
+      supplierId:
+        type: integer
+      supplierSku:
+        maxLength: 80
+        type: string
+      unitFactor:
+        type: number
+      unitId:
+        type: integer
+    required:
+    - supplierId
+    type: object
+  internal_handlers.registerSerialsRequest:
+    properties:
+      batchId:
+        type: integer
+      serials:
+        items:
+          type: string
+        maxItems: 5000
+        minItems: 1
+        type: array
+    required:
+    - serials
     type: object
   internal_handlers.sessionResponse:
     properties:
@@ -344,6 +399,28 @@ definitions:
     type: object
   inventory_backend_internal_domain.Batch:
     properties:
+      MRP:
+        type: number
+      PurchaseOrderID:
+        type: integer
+      PurchaseOrderItemID:
+        type: integer
+      ReceivedUnitCost:
+        description: |-
+          ReceivedUnitCost is the landed cost per base unit at receipt. Unlike
+          UnitCost it is never rewritten by weighted-average pooling, so the
+          original buying price of every batch stays visible.
+        type: number
+      SellingPrice:
+        description: |-
+          SellingPrice / MRP are per base unit for this batch only. nil means the
+          catalog price applies. Under batch pricing mode POS charges the price
+          of the batch actually handed over, so old stock keeps its old price.
+        type: number
+      SupplierID:
+        description: 'Purchase lineage: which supplier sent this batch and on which
+          PO line.'
+        type: integer
       batchNumber:
         type: string
       createdAt:
@@ -451,6 +528,39 @@ definitions:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.SubCategory'
         type: array
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.CategoryMapping:
+    properties:
+      Category:
+        $ref: '#/definitions/inventory_backend_internal_domain.Category'
+      CategoryID:
+        type: integer
+      ExampleProduct:
+        type: string
+      GlobalCategory:
+        type: string
+      GlobalKey:
+        type: string
+      GlobalPath:
+        type: string
+      GlobalSub:
+        type: string
+      LastSeenAt:
+        type: string
+      SeenCount:
+        type: integer
+      SubCategory:
+        $ref: '#/definitions/inventory_backend_internal_domain.SubCategory'
+      SubCategoryID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
       updatedAt:
         type: string
     type: object
@@ -602,14 +712,22 @@ definitions:
       ManualDiscountValue:
         description: the entered value (% or amount)
         type: number
+      OfflineOrderRef:
+        type: string
+      OfflineTerminalID:
+        type: string
       Payments:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.OrderPayment'
         type: array
+      ReconciliationNotes:
+        type: string
       Returns:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.Return'
         type: array
+      StockOversold:
+        type: boolean
       createdAt:
         type: string
       customer:
@@ -662,6 +780,13 @@ definitions:
       BaseQuantity:
         description: quantity deducted in base stock units
         type: number
+      Batches:
+        description: |-
+          Batches this line was drawn from. Filled by checkout and saved to
+          order_item_batches right after the line (not auto-saved by GORM).
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.OrderItemBatch'
+        type: array
       CatalogUnitPrice:
         description: |-
           CatalogUnitPrice is the untiered catalog price at sale time. PriceSource
@@ -691,6 +816,11 @@ definitions:
         type: string
       ReturnedCost:
         type: number
+      SerialNumbers:
+        description: |-
+          SerialNumbers sold on this line (serial/IMEI), comma separated, so
+          receipts, invoices and warranty lookups need no extra join.
+        type: string
       TaxAmount:
         type: number
       TaxClassID:
@@ -707,6 +837,11 @@ definitions:
       UnitID:
         description: selling unit (nil = base unit)
         type: integer
+      Warranties:
+        description: Warranties issued for this line; loaded on demand, never auto-saved.
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.Warranty'
+        type: array
       createdAt:
         type: string
       deletedAt:
@@ -731,6 +866,39 @@ definitions:
         type: number
       unitPrice:
         type: number
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.OrderItemBatch:
+    properties:
+      BatchID:
+        type: integer
+      BatchNumber:
+        type: string
+      ExpiryDate:
+        type: string
+      MRP:
+        type: number
+      OrderItemID:
+        type: integer
+      ProductID:
+        type: integer
+      Quantity:
+        description: base units taken from the batch
+        type: number
+      UnitCost:
+        type: number
+      UnitPrice:
+        description: |-
+          UnitPrice is the per-base-unit shelf price this batch was charged at
+          (batch price, or the catalog price when the batch has none).
+        type: number
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
       updatedAt:
         type: string
     type: object
@@ -807,6 +975,32 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.PeriodicReport:
+    properties:
+      DeliveredVia:
+        type: string
+      Frequency:
+        type: string
+      Label:
+        type: string
+      PeriodEnd:
+        type: string
+      PeriodStart:
+        type: string
+      SentAt:
+        type: string
+      Trigger:
+        description: schedule | manual
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.Permission:
     properties:
       createdAt:
@@ -846,12 +1040,29 @@ definitions:
         items:
           $ref: '#/definitions/inventory_backend_internal_domain.ProductUnit'
         type: array
+      SerialTracking:
+        description: |-
+          SerialTracking: none | optional | required. Required forces the cashier
+          to scan one serial/IMEI per unit sold.
+        type: string
       TaxClass:
         $ref: '#/definitions/inventory_backend_internal_domain.TaxClass'
       TaxClassID:
         description: TaxClassID selects a per-product tax profile (nil falls back
           to global setting).
         type: integer
+      WarrantyDays:
+        description: Warranty policy applied to every unit sold. WarrantyDays 0 =
+          no warranty.
+        type: integer
+      WarrantyProvider:
+        description: shop | brand | supplier
+        type: string
+      WarrantyTerms:
+        type: string
+      WarrantyType:
+        description: replacement | repair | replacement_then_repair
+        type: string
       barcodeUPC:
         description: Index for barcode lookups
         type: string
@@ -927,11 +1138,61 @@ definitions:
       updatedAt:
         type: string
     type: object
+  inventory_backend_internal_domain.ProductSupplier:
+    properties:
+      IsPreferred:
+        type: boolean
+      LastPurchasePrice:
+        description: |-
+          LastPurchasePrice / LastPurchasedAt are refreshed every time a PO line
+          from this supplier is received, so the list never goes stale.
+        type: number
+      LastPurchasedAt:
+        type: string
+      LeadTimeDays:
+        type: integer
+      MinOrderQty:
+        type: number
+      Notes:
+        type: string
+      Price:
+        description: Price is the agreed price per purchase unit.
+        type: number
+      Product:
+        $ref: '#/definitions/inventory_backend_internal_domain.Product'
+      ProductID:
+        type: integer
+      Supplier:
+        $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
+      SupplierID:
+        type: integer
+      SupplierSKU:
+        type: string
+      Unit:
+        $ref: '#/definitions/inventory_backend_internal_domain.Unit'
+      UnitFactor:
+        type: number
+      UnitID:
+        description: UnitID is the purchase unit the price is quoted in (nil = base
+          unit).
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_domain.ProductUnit:
     properties:
       Barcode:
         description: unit-specific barcode (a coil ≠ a foot)
         type: string
+      Derived:
+        description: true for auto-converted same-dimension physical units
+        type: boolean
       Factor:
         description: 1 of this unit = Factor base-stock-units
         type: number
@@ -1601,6 +1862,141 @@ definitions:
       userId:
         type: integer
     type: object
+  inventory_backend_internal_domain.Warranty:
+    properties:
+      CustomerID:
+        type: integer
+      CustomerName:
+        type: string
+      CustomerPhone:
+        description: CustomerPhone is deterministically encrypted so it can be searched.
+        type: string
+      DaysRemaining:
+        description: Computed, not stored.
+        type: integer
+      DurationDays:
+        type: integer
+      EndDate:
+        type: string
+      IsExpired:
+        type: boolean
+      OrderID:
+        type: integer
+      OrderItemID:
+        type: integer
+      OrderNumber:
+        type: string
+      Product:
+        $ref: '#/definitions/inventory_backend_internal_domain.Product'
+      ProductID:
+        type: integer
+      Provider:
+        type: string
+      Quantity:
+        type: number
+      SerialNumber:
+        type: string
+      StartDate:
+        type: string
+      Status:
+        type: string
+      Terms:
+        type: string
+      Type:
+        type: string
+      WarrantyNumber:
+        type: string
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.WarrantyClaim:
+    properties:
+      ChargeToVendor:
+        type: boolean
+      ClaimNumber:
+        type: string
+      Diagnosis:
+        type: string
+      Events:
+        items:
+          $ref: '#/definitions/inventory_backend_internal_domain.WarrantyClaimEvent'
+        type: array
+      HandedOverAt:
+        type: string
+      IssueDescription:
+        type: string
+      JournalEntryID:
+        type: integer
+      Product:
+        $ref: '#/definitions/inventory_backend_internal_domain.Product'
+      ProductID:
+        type: integer
+      ReceivedBy:
+        type: integer
+      RepairCost:
+        type: number
+      ReplacementBatchID:
+        description: Replacement handed to the customer (stock-out from this batch).
+        type: integer
+      ReplacementCost:
+        type: number
+      ReplacementSerial:
+        type: string
+      Resolution:
+        type: string
+      SerialNumber:
+        type: string
+      Status:
+        type: string
+      VendorReference:
+        type: string
+      VendorSentAt:
+        type: string
+      VendorSupplier:
+        $ref: '#/definitions/inventory_backend_internal_domain.Supplier'
+      VendorSupplierID:
+        description: Vendor / brand service-centre claim.
+        type: integer
+      Warranty:
+        $ref: '#/definitions/inventory_backend_internal_domain.Warranty'
+      WarrantyID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  inventory_backend_internal_domain.WarrantyClaimEvent:
+    properties:
+      ClaimID:
+        type: integer
+      FromStatus:
+        type: string
+      Note:
+        type: string
+      ToStatus:
+        type: string
+      UserID:
+        type: integer
+      createdAt:
+        type: string
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      id:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   inventory_backend_internal_repository.CategoryPerformance:
     properties:
       categoryID:
@@ -1810,6 +2206,10 @@ definitions:
     type: object
   inventory_backend_internal_requests.CheckoutItem:
     properties:
+      batchId:
+        description: BatchID pins this line to one batch (cashier batch picker). nil
+          = automatic FEFO/FIFO.
+        type: integer
       overrideApprovalCode:
         description: single-use manager approval code for floor/margin exceptions
         type: string
@@ -1826,6 +2226,12 @@ definitions:
       saveAsCustomerPrice:
         description: persist negotiated price as customer's default rate
         type: boolean
+      serialNumbers:
+        description: SerialNumbers lists the serial/IMEI of each unit handed over.
+        items:
+          type: string
+        maxItems: 500
+        type: array
       unitId:
         description: selling unit; nil/omitted = product base unit
         type: integer
@@ -1849,7 +2255,6 @@ definitions:
       reference:
         type: string
     required:
-    - amount
     - method
     type: object
   inventory_backend_internal_requests.CheckoutRequest:
@@ -1874,6 +2279,16 @@ definitions:
       manualDiscountValue:
         minimum: 0
         type: number
+      offlineOccurredAt:
+        type: string
+      offlineOrderRef:
+        maxLength: 80
+        type: string
+      offlineReplay:
+        type: boolean
+      offlineTerminalId:
+        maxLength: 64
+        type: string
       paymentMethod:
         description: '"credit" = unpaid delivery (accounts receivable)'
         enum:
@@ -1895,6 +2310,15 @@ definitions:
       registerLocationId:
         description: Register-specific location override for stock deduction
         type: integer
+      warrantyCustomerName:
+        description: |-
+          Offline POS reconciliation metadata (populated on offline-queued replays).
+          Optional warranty holder details for walk-in customers.
+        maxLength: 120
+        type: string
+      warrantyCustomerPhone:
+        maxLength: 40
+        type: string
     required:
     - items
     type: object
@@ -2052,6 +2476,12 @@ definitions:
         type: number
       sellingPrice:
         type: number
+      serialTracking:
+        enum:
+        - none
+        - optional
+        - required
+        type: string
       sku:
         type: string
       status:
@@ -2062,6 +2492,28 @@ definitions:
         type: integer
       taxClassId:
         type: integer
+      warrantyDays:
+        description: Warranty & serial policy.
+        maximum: 3650
+        minimum: 0
+        type: integer
+      warrantyProvider:
+        enum:
+        - ""
+        - shop
+        - brand
+        - supplier
+        type: string
+      warrantyTerms:
+        maxLength: 4000
+        type: string
+      warrantyType:
+        enum:
+        - ""
+        - replacement
+        - repair
+        - replacement_then_repair
+        type: string
     required:
     - categoryId
     - locationId
@@ -2095,6 +2547,12 @@ definitions:
         type: number
       sellingPrice:
         type: number
+      serialTracking:
+        enum:
+        - none
+        - optional
+        - required
+        type: string
       status:
         type: string
       subCategoryId:
@@ -2103,6 +2561,28 @@ definitions:
         type: integer
       taxClassId:
         type: integer
+      warrantyDays:
+        description: Warranty & serial policy.
+        maximum: 3650
+        minimum: 0
+        type: integer
+      warrantyProvider:
+        enum:
+        - ""
+        - shop
+        - brand
+        - supplier
+        type: string
+      warrantyTerms:
+        maxLength: 4000
+        type: string
+      warrantyType:
+        enum:
+        - ""
+        - replacement
+        - repair
+        - replacement_then_repair
+        type: string
     type: object
   inventory_backend_internal_requests.ProfitMarginReportRequest:
     properties:
@@ -2187,10 +2667,23 @@ definitions:
         type: string
       expiryDate:
         type: string
+      mrp:
+        minimum: 0
+        type: number
       purchaseOrderItemId:
         type: integer
       receivedQuantity:
         type: number
+      sellingPrice:
+        description: Optional batch shelf price and MRP, per received unit.
+        minimum: 0
+        type: number
+      serialNumbers:
+        description: Optional serial/IMEI numbers received with this line.
+        items:
+          type: string
+        maxItems: 5000
+        type: array
     required:
     - batchNumber
     - purchaseOrderItemId
@@ -2257,6 +2750,8 @@ definitions:
         - STOCK_IN
         - STOCK_OUT
         type: string
+      unitId:
+        type: integer
     required:
     - quantity
     - reasonCode
@@ -2274,8 +2769,29 @@ definitions:
         - opening_balance
         - adjustment
         type: string
+      mrp:
+        minimum: 0
+        type: number
       quantity:
         type: number
+      sellingPrice:
+        description: Optional batch shelf price and MRP per entered unit, supplier
+          and serials.
+        minimum: 0
+        type: number
+      serialNumbers:
+        items:
+          type: string
+        maxItems: 5000
+        type: array
+      supplierId:
+        type: integer
+      unitCost:
+        description: optional cost per entered unit (defaults to ProductUnit.PurchasePrice
+          or Product.PurchasePrice * factor)
+        type: number
+      unitId:
+        type: integer
     required:
     - batchNumber
     - quantity
@@ -2289,6 +2805,8 @@ definitions:
       quantity:
         type: number
       sourceLocationId:
+        type: integer
+      unitId:
         type: integer
     required:
     - destLocationId
@@ -2437,6 +2955,23 @@ definitions:
       TotalLiabilitiesAndEquity:
         type: number
     type: object
+  inventory_backend_internal_services.CreateClaimInput:
+    properties:
+      allowExpired:
+        description: AllowExpired lets a manager accept a goodwill claim past the
+          end date.
+        type: boolean
+      issueDescription:
+        maxLength: 4000
+        type: string
+      serialNumber:
+        type: string
+      warrantyId:
+        type: integer
+    required:
+    - issueDescription
+    - warrantyId
+    type: object
   inventory_backend_internal_services.CreatePurchaseReturnRequest:
     properties:
       items:
@@ -2549,6 +3084,36 @@ definitions:
       amount:
         format: float64
         type: number
+    type: object
+  inventory_backend_internal_services.TransitionClaimInput:
+    properties:
+      chargeToVendor:
+        type: boolean
+      diagnosis:
+        maxLength: 4000
+        type: string
+      note:
+        maxLength: 4000
+        type: string
+      repairCost:
+        type: number
+      replacementBatchId:
+        type: integer
+      replacementSerial:
+        maxLength: 80
+        type: string
+      resolution:
+        maxLength: 4000
+        type: string
+      status:
+        type: string
+      vendorReference:
+        maxLength: 120
+        type: string
+      vendorSupplierId:
+        type: integer
+    required:
+    - status
     type: object
   inventory_backend_internal_services.TrialBalanceRow:
     properties:
@@ -2941,6 +3506,31 @@ paths:
       summary: Exchange an OIDC authorization code with PKCE for an app session
       tags:
       - auth
+  /barcode/catalog-lookup:
+    get:
+      description: 'For a barcode not in the catalog: name, brand, size, image and
+        global category from public product databases (only the barcode is sent),
+        plus the matching local category / sub-category (saved mapping, suggestion,
+        or names to create).'
+      parameters:
+      - description: GTIN / EAN / UPC
+        in: query
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Identify a barcode from global product databases
+      tags:
+      - barcode
   /barcode/generate:
     get:
       consumes:
@@ -3051,6 +3641,37 @@ paths:
       summary: Resolve a barcode to a product and selling unit
       tags:
       - barcodes
+  /batches/{batchId}/pricing:
+    patch:
+      consumes:
+      - application/json
+      description: Changes only the selling price of the stock in this batch. Cost
+        and inventory value are untouched, so the books need no adjustment; the new
+        price applies to sales from now on.
+      parameters:
+      - description: Batch ID
+        in: path
+        name: batchId
+        required: true
+        type: integer
+      - description: Prices per base unit
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.batchPricingRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.Batch'
+      security:
+      - BearerAuth: []
+      summary: Reprice one batch (shelf price and MRP)
+      tags:
+      - stock
   /bulk/files/{bucket}/{object}:
     get:
       consumes:
@@ -3269,6 +3890,78 @@ paths:
       summary: Download product import template
       tags:
       - bulk
+  /catalog/category-mappings:
+    get:
+      description: Global categories seen by barcode scans and the local category
+        / sub-category each is mapped to. status=unmapped lists only those still to
+        map.
+      parameters:
+      - description: all | unmapped | mapped
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.CategoryMapping'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Global category mappings
+      tags:
+      - categories
+  /catalog/category-mappings/{id}:
+    delete:
+      description: Removes the mapping; the global category reappears as unmapped
+        the next time it is scanned.
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+      security:
+      - BearerAuth: []
+      summary: Forget a category mapping
+      tags:
+      - categories
+    put:
+      consumes:
+      - application/json
+      description: Map to existing records by ID, or give names to create (or reuse)
+        the category and sub-category in one step. Future scans with this global category
+        fill them in automatically.
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: categoryId/subCategoryId or categoryName/subCategoryName
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.CategoryMapping'
+      security:
+      - BearerAuth: []
+      summary: Map a global category to a local category / sub-category
+      tags:
+      - categories
   /categories:
     get:
       consumes:
@@ -4351,6 +5044,23 @@ paths:
       summary: Show the status of the server
       tags:
       - health
+  /inventory/costing/pool:
+    post:
+      description: Run once after switching the costing method to WAC. Inventory value
+        (GL 1200) is unchanged; only how it is spread across batches changes.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Re-value all stock at weighted-average cost
+      tags:
+      - stock
   /inventory/transfers:
     post:
       consumes:
@@ -4826,6 +5536,49 @@ paths:
       summary: Quote customer pricing
       tags:
       - pricing
+  /product-suppliers/{id}:
+    delete:
+      parameters:
+      - description: Product supplier ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+      security:
+      - BearerAuth: []
+      summary: Remove a supplier price
+      tags:
+      - suppliers
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Product supplier ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Supplier price
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.productSupplierRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.ProductSupplier'
+      security:
+      - BearerAuth: []
+      summary: Edit a supplier price
+      tags:
+      - suppliers
   /products:
     get:
       consumes:
@@ -5104,6 +5857,63 @@ paths:
       summary: Configure alert thresholds for a product
       tags:
       - alerts
+  /products/{productId}/serials:
+    get:
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: in_stock|sold|returned|under_claim|replaced|scrapped
+        in: query
+        name: status
+        type: string
+      - description: Serial search
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Serial/IMEI numbers of a product
+      tags:
+      - warranty
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: Serials
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.registerSerialsRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Add serial/IMEI numbers to stock
+      tags:
+      - warranty
   /products/{productId}/stock:
     get:
       consumes:
@@ -5263,6 +6073,54 @@ paths:
       summary: Get stock adjustment history for a product
       tags:
       - stock
+  /products/{productId}/suppliers:
+    get:
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Supplier price list for a product, compared like-for-like
+      tags:
+      - suppliers
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: Supplier price
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handlers.productSupplierRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.ProductSupplier'
+      security:
+      - BearerAuth: []
+      summary: Add a supplier price to a product
+      tags:
+      - suppliers
   /products/barcode/{barcode}:
     get:
       consumes:
@@ -6445,6 +7303,84 @@ paths:
       summary: Download report file
       tags:
       - reports
+  /reports/drill/orders:
+    get:
+      description: Lists the orders that make up a report number, using the same rules
+        as the reports (completed and pending orders in the period). Optional filters
+        narrow it to a day, weekday/hour, payment method, product, product pair, category,
+        cashier, customer, or taxed orders.
+      parameters:
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for day/hour filters
+        in: query
+        name: timezone
+        type: string
+      - description: YYYY-MM-DD in the timezone
+        in: query
+        name: day
+        type: string
+      - description: Weekday 0=Sunday (with hour)
+        in: query
+        name: dow
+        type: integer
+      - description: Hour 0-23 (with dow)
+        in: query
+        name: hour
+        type: integer
+      - description: Payment method
+        in: query
+        name: paymentMethod
+        type: string
+      - description: Product ID
+        in: query
+        name: productId
+        type: integer
+      - description: Second product (bought together)
+        in: query
+        name: withProductId
+        type: integer
+      - description: Category ID
+        in: query
+        name: categoryId
+        type: integer
+      - description: Cashier user ID
+        in: query
+        name: userId
+        type: integer
+      - description: Customer user ID
+        in: query
+        name: customerId
+        type: integer
+      - description: Only orders linked to a customer profile
+        in: query
+        name: hasCustomer
+        type: boolean
+      - description: Only orders with tax
+        in: query
+        name: taxed
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Orders behind an analytics figure
+      tags:
+      - reports
   /reports/employee-sales:
     get:
       description: Sales totals by user.
@@ -6563,6 +7499,46 @@ paths:
       summary: Get inventory turnover report
       tags:
       - reports
+  /reports/items-sold:
+    get:
+      description: One row per product with quantity (net of returns), average selling
+        price and buying cost per base unit, revenue, COGS, profit and margin.
+      parameters:
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: Search name or SKU
+        in: query
+        name: q
+        type: string
+      - description: Category filter
+        in: query
+        name: categoryId
+        type: integer
+      - description: revenue|profit|qty|margin|name
+        in: query
+        name: sort
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Every product sold in a period
+      tags:
+      - reports
   /reports/jobs/{jobId}:
     get:
       description: Get the status of a report generation job.
@@ -6592,6 +7568,105 @@ paths:
       security:
       - BearerAuth: []
       summary: Get report job status
+      tags:
+      - reports
+  /reports/overview:
+    get:
+      description: Revenue, profit, orders and customers for a period compared with
+        the previous period of equal length, a daily series in the business timezone,
+        top products by revenue, and the payment mix.
+      parameters:
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for daily buckets (default UTC)
+        in: query
+        name: timezone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Sales overview
+      tags:
+      - reports
+  /reports/periodic:
+    get:
+      description: Daily / weekly / monthly sales & purchase reports that have been
+        generated, newest first.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory_backend_internal_domain.PeriodicReport'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Scheduled report history
+      tags:
+      - reports
+  /reports/periodic/{id}:
+    get:
+      description: 'The report exactly as it was generated: sales, purchases, comparisons,
+        top products, payments and stock status.'
+      parameters:
+      - description: Report ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: One scheduled report
+      tags:
+      - reports
+  /reports/periodic/send-now:
+    post:
+      consumes:
+      - application/json
+      description: Builds the report for the last completed day / week / month and
+        delivers it through the configured channels (in-app, email).
+      parameters:
+      - description: 'frequency: daily | weekly | monthly (defaults to the configured
+          one)'
+        in: body
+        name: body
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.PeriodicReport'
+      security:
+      - BearerAuth: []
+      summary: Generate and send a report now
       tags:
       - reports
   /reports/product-performance:
@@ -6628,6 +7703,44 @@ paths:
       security:
       - BearerAuth: []
       summary: Get product performance analytics
+      tags:
+      - reports
+  /reports/products/{productId}/performance:
+    get:
+      description: 'For the period: totals, sales broken down by the stock batch they
+        came from (buy cost vs selling price), the selling prices used, a daily series,
+        every sale line, and stock received.'
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: Start (RFC3339)
+        in: query
+        name: startDate
+        required: true
+        type: string
+      - description: End (RFC3339)
+        in: query
+        name: endDate
+        required: true
+        type: string
+      - description: IANA timezone for the daily series
+        in: query
+        name: timezone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Sales performance of one product
       tags:
       - reports
   /reports/profit-margin:
@@ -7263,17 +8376,54 @@ paths:
       summary: List products with stock for POS
       tags:
       - sales
+  /sales/products/{productId}/batches:
+    get:
+      description: Open batches of a product in the order stock leaves the shelf under
+        the configured costing method, with each batch's effective selling price and
+        MRP, for the POS batch picker and price preview.
+      parameters:
+      - description: Product ID
+        in: path
+        name: productId
+        required: true
+        type: integer
+      - description: Register location
+        in: query
+        name: locationId
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Batches a cashier can sell from, in issue order
+      tags:
+      - sales
   /search:
     get:
       consumes:
       - application/json
-      description: Searches across products, users, suppliers, and categories.
+      description: Searches across products, customers, orders, purchase orders, suppliers,
+        categories, batches, price books, promotions, locations, and staff.
       parameters:
       - description: Search query
         in: query
         name: q
         required: true
         type: string
+      - description: Comma-separated entity types (product,customer,order,purchase_order,supplier,category,batch,price_book,promotion,location,user)
+        in: query
+        name: types
+        type: string
+      - description: Max results (default 45, max 80)
+        in: query
+        name: limit
+        type: integer
       produces:
       - application/json
       responses:
@@ -7356,6 +8506,144 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a setting
+      tags:
+      - settings
+  /settings/ai:
+    get:
+      description: Returns AI provider settings (API keys are never returned), available
+        provider presets, and the AI service's live status.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get AI configuration
+      tags:
+      - settings
+    put:
+      consumes:
+      - application/json
+      description: Saves AI providers, feature switches and (write-only) API keys.
+        Keys are encrypted at rest.
+      parameters:
+      - description: AI configuration
+        in: body
+        name: config
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update AI configuration
+      tags:
+      - settings
+  /settings/ai/check:
+    post:
+      description: Asks the AI service to send a tiny prompt through the configured
+        primary/fallback route.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Live AI check
+      tags:
+      - settings
+  /settings/ai/models:
+    post:
+      consumes:
+      - application/json
+      description: Reads the model list from an OpenAI-compatible /models endpoint
+        (works for local Ollama and LM Studio too).
+      parameters:
+      - description: Provider and optional API key
+        in: body
+        name: probe
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List a provider's models
+      tags:
+      - settings
+  /settings/ai/runtime:
+    get:
+      description: Decrypted provider configuration for the AI service. Only the AIService
+        identity may call this.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: AI service runtime configuration
+      tags:
+      - settings
+  /settings/ai/test:
+    post:
+      consumes:
+      - application/json
+      description: Sends a tiny prompt to the provider and reports latency and the
+        reply. Uses the stored key when apiKey is empty.
+      parameters:
+      - description: Provider and optional API key
+        in: body
+        name: probe
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Test an AI provider
       tags:
       - settings
   /settings/configurations:
@@ -8623,6 +9911,153 @@ paths:
       summary: Get the authenticated user
       tags:
       - users
+  /warranties:
+    get:
+      description: With q, finds certificates by warranty number, invoice number,
+        serial/IMEI or customer phone. Without q, lists certificates filtered by status
+        (active, expiring, expired, claimed).
+      parameters:
+      - description: Warranty no., invoice no., serial/IMEI or phone
+        in: query
+        name: q
+        type: string
+      - description: active|expiring|expired|claimed
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Find or list warranties
+      tags:
+      - warranty
+  /warranties/{id}:
+    get:
+      parameters:
+      - description: Warranty ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Warranty certificate with its claims
+      tags:
+      - warranty
+  /warranty-claims:
+    get:
+      parameters:
+      - description: open|all|received|diagnosing|sent_to_vendor|in_repair|repaired|replaced|rejected|handed_over|cancelled
+        in: query
+        name: status
+        type: string
+      - description: Claim no., serial, vendor ref or issue text
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Warranty claims desk
+      tags:
+      - warranty
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Claim
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/inventory_backend_internal_services.CreateClaimInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/inventory_backend_internal_domain.WarrantyClaim'
+      security:
+      - BearerAuth: []
+      summary: Open a warranty claim
+      tags:
+      - warranty
+  /warranty-claims/{id}:
+    get:
+      parameters:
+      - description: Claim ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Warranty claim with history and next allowed steps
+      tags:
+      - warranty
+  /warranty-claims/{id}/transition:
+    post:
+      consumes:
+      - application/json
+      description: Replaced issues one unit from stock and posts its cost to Warranty
+        Expense (or Vendor Claims Receivable when charged to the vendor). Repaired
+        can record a repair cost paid in cash.
+      parameters:
+      - description: Claim ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Transition
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/inventory_backend_internal_services.TransitionClaimInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Move a claim to its next status
+      tags:
+      - warranty
 securityDefinitions:
   BearerAuth:
     description: 'JWT Bearer token. Format: "Bearer {token}"'

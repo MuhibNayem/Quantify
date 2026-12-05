@@ -283,12 +283,13 @@ func (h *ReturnHandler) ProcessReturn(c *gin.Context) {
 				} else {
 					remVal := lineRestockCostDec
 					batch = domain.Batch{
-						ProductID:      item.ProductID,
-						LocationID:     locationID,
-						BatchNumber:    fmt.Sprintf("RET-%d-%d", returnRecord.ID, item.ID),
-						Quantity:       restockQtyDec.InexactFloat64(),
-						UnitCost:       unitCostDec.InexactFloat64(),
-						RemainingValue: &remVal,
+						ProductID:        item.ProductID,
+						LocationID:       locationID,
+						BatchNumber:      fmt.Sprintf("RET-%d-%d", returnRecord.ID, item.ID),
+						Quantity:         restockQtyDec.InexactFloat64(),
+						UnitCost:         unitCostDec.InexactFloat64(),
+						ReceivedUnitCost: unitCostDec.InexactFloat64(),
+						RemainingValue:   &remVal,
 					}
 					if err := tx.Create(&batch).Error; err != nil {
 						return fmt.Errorf("failed to create batch")
@@ -565,6 +566,7 @@ func (h *ReturnHandler) ProcessReturn(c *gin.Context) {
 		Type:        "RETURN_UPDATED",
 		Title:       "Return Processed",
 		Message:     fmt.Sprintf("Return #%d has been %s.", updatedReturn.ID, updatedReturn.Status),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", updatedReturn.ID), "return", updatedReturn.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("returns.manage", managerNotif)
@@ -573,6 +575,7 @@ func (h *ReturnHandler) ProcessReturn(c *gin.Context) {
 		Type:        "RETURN_UPDATED",
 		Title:       "Return Update",
 		Message:     fmt.Sprintf("Return #%d for Order #%s is now %s.", updatedReturn.ID, updatedReturn.Order.OrderNumber, updatedReturn.Status),
+		Payload:     notificationRoute(fmt.Sprintf("/returns?return=%d", updatedReturn.ID), "return", updatedReturn.ID),
 		TriggeredAt: time.Now(),
 	}
 	h.NotificationRepo.CreateNotificationsForPermission("pos.view", salesNotif)

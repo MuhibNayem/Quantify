@@ -79,9 +79,11 @@ func SetupRouter(c *app.Container) *gin.Engine {
 	groups.RegisterTimeTracking(api, c, roleRepo)
 	groups.RegisterSearch(api, c)
 	groups.RegisterSettings(api, c, roleRepo)
+	groups.RegisterTemplates(api, c, roleRepo)
 	groups.RegisterRoles(api, c, roleRepo)
 	groups.RegisterPermissions(api, c, roleRepo)
 	groups.RegisterOperations(api, c, roleRepo)
+	groups.RegisterCommerce(api, c, roleRepo)
 
 	return r
 }

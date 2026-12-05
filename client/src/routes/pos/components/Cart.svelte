@@ -16,6 +16,8 @@
 	import { t } from '$lib/i18n';
 	import type { ProductUnit } from '$lib/types';
 	import UnitPicker from './UnitPicker.svelte';
+	import BatchSerialControl from './BatchSerialControl.svelte';
+	import type { SellableBatches } from '$lib/api/commerce';
 
 	type PosProductLike = {
 		ID: number;
@@ -43,6 +45,10 @@
 		overrideReason?: string;
 		overrideApprovalCode?: string;
 		saveAsCustomerPrice?: boolean;
+		batchId?: number;
+		serialNumbers?: string[];
+		SerialTracking?: string;
+		WarrantyDays?: number;
 	};
 
 	type QuotedLine = {
@@ -103,6 +109,9 @@
 		) => Promise<string | null>;
 		onHold?: () => void;
 		onClear: () => void;
+		batchInfo?: Record<number, SellableBatches>;
+		onUpdateBatch?: (lineKey: string, batchId: number | undefined) => void;
+		onUpdateSerials?: (lineKey: string, serials: string[]) => void;
 	};
 
 	let {
@@ -137,7 +146,10 @@
 		onUpdatePriceOverride,
 		onGenerateApprovalCode,
 		onHold,
-		onClear
+		onClear,
+		batchInfo = {},
+		onUpdateBatch,
+		onUpdateSerials
 	}: Props = $props();
 
 	let draftPrice = $state<string | number>('');
@@ -541,6 +553,19 @@
 											= {formatQty(baseEquivalentQty)} {item.BaseUnitSymbol || 'base'}
 										</span>
 									{/if}
+
+									<BatchSerialControl
+										productName={item.Name}
+										baseQty={baseEquivalentQty}
+										baseUnitSymbol={item.BaseUnitSymbol || 'ea'}
+										info={batchInfo[item.ID]}
+										batchId={item.batchId}
+										serialTracking={item.SerialTracking}
+										warrantyDays={item.WarrantyDays}
+										serials={item.serialNumbers ?? []}
+										onSelectBatch={(bid) => onUpdateBatch?.(item.lineKey, bid)}
+										onSerialsChange={(list) => onUpdateSerials?.(item.lineKey, list)}
+									/>
 
 									{#if priceOverrideAvailable}
 										<button

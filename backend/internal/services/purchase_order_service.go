@@ -21,6 +21,9 @@ type ReceivePOOptions struct {
 	InputVATAmount   decimal.Decimal
 	LandedCostAmount decimal.Decimal
 	LandedCostMethod string // "ap" (default), "cash", "bank"
+	// ItemPricing holds optional batch selling price / MRP / serials keyed by
+	// PurchaseOrderItemID.
+	ItemPricing map[uint]ReceiveItemPricing
 }
 
 type PurchaseOrderService interface {
@@ -346,6 +349,7 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 		receivedValueDec := decimal.Zero
 		totalBaseQtyDec := decimal.Zero
 		allocations := make([]batchAlloc, 0, len(receivedItems))
+		receivedProducts := map[uint]struct{}{}
 		for _, receivedItem := range receivedItems {
 			var poItem domain.PurchaseOrderItem
 			if err := tx.First(&poItem, receivedItem.PurchaseOrderItemID).Error; err != nil {
@@ -411,17 +415,50 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 			// so subsequent depletion never invents phantom COGS or negative GL 1200.
 			remVal := lineValueDec
 
+			receivedProducts[poItem.ProductID] = struct{}{}
+			supplierID := po.SupplierID
+			poID := po.ID
+			poItemID := poItem.ID
+			pricing := opts.ItemPricing[poItem.ID]
 			batch := domain.Batch{
-				ProductID:      poItem.ProductID,
-				LocationID:     product.LocationID,
-				BatchNumber:    receivedItem.BatchNumber,
-				Quantity:       baseQuantityDec.InexactFloat64(),
-				UnitCost:       unitCostDec.InexactFloat64(),
-				RemainingValue: &remVal,
-				ExpiryDate:     receivedItem.ExpiryDate,
+				ProductID:           poItem.ProductID,
+				LocationID:          product.LocationID,
+				BatchNumber:         receivedItem.BatchNumber,
+				Quantity:            baseQuantityDec.InexactFloat64(),
+				UnitCost:            unitCostDec.InexactFloat64(),
+				ReceivedUnitCost:    unitCostDec.InexactFloat64(),
+				RemainingValue:      &remVal,
+				ExpiryDate:          receivedItem.ExpiryDate,
+				SupplierID:          &supplierID,
+				PurchaseOrderID:     &poID,
+				PurchaseOrderItemID: &poItemID,
+				SellingPrice:        BasePricePerUnit(pricing.SellingPrice, factorDec),
+				MRP:                 BasePricePerUnit(pricing.MRP, factorDec),
 			}
 			if err := tx.Create(&batch).Error; err != nil {
 				return appErrors.NewAppError(fmt.Sprintf("Failed to create batch for product %d", poItem.ProductID), http.StatusInternalServerError, err)
+			}
+			// The product's purchase price tracks the latest landed buy price, so
+			// the next receipt can flag cost changes and suggest a new price.
+			if unitCostDec.IsPositive() {
+				if err := tx.Model(&domain.Product{}).Where("id = ?", poItem.ProductID).
+					UpdateColumn("purchase_price", unitCostDec.InexactFloat64()).Error; err != nil {
+					return appErrors.NewAppError("Failed to update last purchase price", http.StatusInternalServerError, err)
+				}
+			}
+			if err := upsertSupplierPrice(tx, poItem.ProductID, po.SupplierID, poItem.UnitID, factorDec, unitPriceDec, time.Now()); err != nil {
+				return appErrors.NewAppError("Failed to update supplier price list", http.StatusInternalServerError, err)
+			}
+			if len(pricing.Serials) > 0 && tx.Migrator().HasTable(&domain.ProductSerial{}) {
+				for _, sn := range cleanSerials(pricing.Serials) {
+					bid := batch.ID
+					ps := domain.ProductSerial{ProductID: poItem.ProductID, SerialNumber: sn, BatchID: &bid,
+						SupplierID: &supplierID, PurchaseOrderID: &poID, Status: domain.SerialInStock}
+					if err := tx.Where("product_id = ? AND UPPER(serial_number) = UPPER(?)", poItem.ProductID, sn).
+						FirstOrCreate(&ps).Error; err != nil {
+						return appErrors.NewAppError(fmt.Sprintf("Failed to register serial %s", sn), http.StatusInternalServerError, err)
+					}
+				}
 			}
 
 			adj := domain.StockAdjustment{
@@ -466,8 +503,9 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 					newUnitCost = units.RoundPrice(newVal.Div(a.BaseQty))
 				}
 				if err := tx.Model(&domain.Batch{}).Where("id = ?", a.BatchID).Updates(map[string]interface{}{
-					"remaining_value": newVal,
-					"unit_cost":       newUnitCost.InexactFloat64(),
+					"remaining_value":    newVal,
+					"unit_cost":          newUnitCost.InexactFloat64(),
+					"received_unit_cost": newUnitCost.InexactFloat64(),
 				}).Error; err != nil {
 					return appErrors.NewAppError("Failed to capitalize landed cost onto batch", http.StatusInternalServerError, err)
 				}
@@ -476,6 +514,14 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 				}).Error; err != nil {
 					return appErrors.NewAppError("Failed to update capitalized unit cost on adjustment", http.StatusInternalServerError, err)
 				}
+			}
+		}
+
+		// Weighted-average costing: re-pool each received product's cost now
+		// that the new batch (and its landed cost) is on the books.
+		for pid := range receivedProducts {
+			if err := PoolIfWAC(tx, pid); err != nil {
+				return appErrors.NewAppError("Failed to apply weighted-average cost", http.StatusInternalServerError, err)
 			}
 		}
 
@@ -525,8 +571,8 @@ func (s *purchaseOrderService) ReceivePurchaseOrderWithOptions(ctx context.Conte
 		}
 
 		updates := map[string]interface{}{
-			"Status":           "PARTIALLY_RECEIVED",
-			"input_vat_amount": po.InputVATAmount.Add(inputVATDec).Round(4),
+			"Status":             "PARTIALLY_RECEIVED",
+			"input_vat_amount":   po.InputVATAmount.Add(inputVATDec).Round(4),
 			"landed_cost_amount": po.LandedCostAmount.Add(landedDec).Round(4),
 		}
 		if allReceived {
