@@ -83,6 +83,8 @@
 	</div>
 
 	<EntityTable
+		caption="Locations catalog"
+		itemLabel="locations"
 		data={locations}
 		columns={locationColumns}
 		{loading}

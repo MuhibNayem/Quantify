@@ -30,10 +30,10 @@
 		serialTracking = 'none'
 	}: { productId: number; onviewsales?: () => void; serialTracking?: string } = $props();
 
-	const canPrice = auth.hasPermission('pricing.write');
+	const canPrice = $derived(auth.hasPermission('pricing.write'));
 	let repriceRow = $state<Row | null>(null);
-	let rpPrice = $state<string>('');
-	let rpMrp = $state<string>('');
+	let rpPrice = $state<string | number | null>('');
+	let rpMrp = $state<string | number | null>('');
 	let rpCatalog = $state(false);
 	let rpSaving = $state(false);
 	function openReprice(r: Row) {
@@ -45,8 +45,10 @@
 	async function saveReprice(e: SubmitEvent) {
 		e.preventDefault();
 		if (!repriceRow) return;
-		const price = rpPrice === '' ? null : Number(rpPrice);
-		const mrp = rpMrp === '' ? null : Number(rpMrp);
+		const priceRaw = String(rpPrice ?? '').trim();
+		const mrpRaw = String(rpMrp ?? '').trim();
+		const price = priceRaw === '' ? null : Number(priceRaw);
+		const mrp = mrpRaw === '' ? null : Number(mrpRaw);
 		if (price != null && mrp != null && mrp > 0 && price > mrp) {
 			toast.error('Selling price cannot be above MRP');
 			return;
@@ -89,7 +91,7 @@
 	let loading = $state(true);
 	let rows = $state<Row[]>([]);
 	let showEmpty = $state(false);
-	const canWrite = auth.hasPermission('inventory.write') || auth.hasPermission('products.write');
+	const canWrite = $derived(auth.hasPermission('inventory.write') || auth.hasPermission('products.write'));
 
 	const money = $derived.by(() => {
 		void $settings;
@@ -207,7 +209,7 @@
 						{#each rows as r (r.ID)}
 							{@const ex = expiryOf(r.ExpiryDate)}
 							<tr class:sp-empty={r.Quantity <= 0}>
-								<td class="num-mono font-semibold break-all">{r.BatchNumber}</td>
+								<td class="num-mono font-semibold whitespace-nowrap">{r.BatchNumber}</td>
 								<td>
 									{#if r.LocationID && r.LocationName}
 										<a href={locationHref(r.LocationID)} class="hover:text-primary hover:underline">{r.LocationName}</a>
@@ -284,7 +286,7 @@
 				<span class="text-xs font-medium text-muted-foreground">Selling price (empty = catalog price)</span>
 				<input type="number" min="0" step="0.01" bind:value={rpPrice} class="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3 num-mono" />
 			</label>
-			{#if rpPrice !== '' && Number(rpPrice) > 0}
+			{#if String(rpPrice ?? '').trim() !== '' && Number(rpPrice) > 0}
 				{@const cost = repriceRow.ReceivedUnitCost || repriceRow.UnitCost}
 				<p class="text-xs {Number(rpPrice) < cost ? 'text-destructive' : 'text-muted-foreground'}">
 					Margin {cost > 0 ? (((Number(rpPrice) - cost) / Number(rpPrice)) * 100).toFixed(1) : '—'}% · profit {money(Number(rpPrice) - cost)} per unit
@@ -320,7 +322,9 @@
 		gap: 0.75rem;
 	}
 	.sp-kpi {
+		container-type: inline-size;
 		position: relative;
+		min-width: 0;
 		padding: 1rem 1.125rem;
 		border-radius: var(--radius-lg);
 		background: hsl(var(--card));
@@ -334,14 +338,22 @@
 			0 0 0 1px hsl(var(--warning) / 0.5);
 	}
 	.sp-kpi p {
+		padding-right: 2.25rem;
 		font-size: 0.75rem;
 		color: hsl(var(--muted-foreground));
 	}
 	.sp-kpi strong {
 		display: block;
-		margin-top: 0.25rem;
-		font-size: 1.375rem;
-		font-weight: 650;
+		margin-top: 0.3rem;
+		font-family: var(--font-sans);
+		font-variant-numeric: tabular-nums;
+		font-size: clamp(0.95rem, 9.5cqi, 1.325rem);
+		font-weight: 700;
+		line-height: 1.2;
+		letter-spacing: -0.025em;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.sp-kpi strong small {
 		font-size: 0.8125rem;
@@ -410,7 +422,7 @@
 		font-size: 0.8125rem;
 	}
 	.sp-t th {
-		padding: 0.625rem 1rem;
+		padding: 0.625rem 0.75rem;
 		font-size: 0.6875rem;
 		font-weight: 600;
 		letter-spacing: 0.04em;
@@ -421,7 +433,7 @@
 		white-space: nowrap;
 	}
 	.sp-t td {
-		padding: 0.625rem 1rem;
+		padding: 0.625rem 0.75rem;
 		border-top: 1px solid hsl(var(--border) / 0.6);
 	}
 	.sp-t .r {

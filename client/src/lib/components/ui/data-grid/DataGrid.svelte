@@ -1,17 +1,27 @@
 <script lang="ts" generics="T extends Record<string, any>">
-	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
 	import {
 		Check,
 		Columns3,
 		Download,
 		ListFilter,
 		RefreshCw,
+		RotateCcw,
 		Rows3,
 		Search,
 		X
 	} from 'lucide-svelte';
 	import Pagination from './Pagination.svelte';
 	import { DateInput } from '$lib/components/ui/date-input';
+	import {
+		buildGridStorageKey,
+		clearColumnWidths,
+		loadColumnWidths,
+		measureAutoFitColumnWidth,
+		parseMinWidthPx,
+		saveColumnWidths,
+		snapshotRenderedWidths
+	} from './resize';
 	import type { DataGridColumn, DataGridSort, SortDirection } from './types';
 
 	let {
@@ -28,6 +38,8 @@
 		onSearchChange,
 		enableHeaderFilters = true,
 		enableColumnVisibility = true,
+		enableColumnResizing = true,
+		storageKey,
 		enableDensityToggle = true,
 		enableExport = true,
 		exportFilename = 'export.csv',
@@ -72,6 +84,8 @@
 		onSearchChange?: (query: string) => void;
 		enableHeaderFilters?: boolean;
 		enableColumnVisibility?: boolean;
+		enableColumnResizing?: boolean;
+		storageKey?: string;
 		enableDensityToggle?: boolean;
 		enableExport?: boolean;
 		exportFilename?: string;
@@ -119,6 +133,195 @@
 	let columnMenuOpen = $state(false);
 	let hiddenKeys = $state<Record<string, boolean>>({});
 	let statusAnnouncement = $state('');
+
+	// Column Resizing state (0px jump snapshot -> fixed colgroup + localStorage persistence)
+	let tableRef = $state<HTMLTableElement | null>(null);
+	let scrollRegionRef = $state<HTMLDivElement | null>(null);
+	let columnWidths = $state<Record<string, number>>({});
+	let resizingKey = $state<string | null>(null);
+	let guideLeft = $state<number | null>(null);
+	let lastResizeEndAt = 0;
+	let activeDrag: {
+		key: string;
+		label: string;
+		startX: number;
+		startWidth: number;
+		minW: number;
+		maxW: number;
+	} | null = null;
+
+	const resolvedStorageKey = $derived(
+		buildGridStorageKey(
+			storageKey,
+			caption,
+			columns.map((c) => c.key)
+		)
+	);
+	const hasCustomWidths = $derived(Object.keys(columnWidths).length > 0);
+	const totalCustomWidth = $derived.by(() => {
+		if (!hasCustomWidths) return 0;
+		return visibleColumns.reduce(
+			(sum, col) => sum + (columnWidths[col.key] ?? col.width ?? parseMinWidthPx(col.minWidth, col.minWidthPx, 120)),
+			0
+		);
+	});
+
+	onMount(() => {
+		if (!enableColumnResizing) return;
+		const validKeys = new Set(columns.map((c) => c.key));
+		const saved = loadColumnWidths(resolvedStorageKey, validKeys);
+		if (Object.keys(saved).length > 0) {
+			columnWidths = saved;
+		}
+	});
+
+	function isColumnResizable(col: DataGridColumn<T>): boolean {
+		if (!enableColumnResizing) return false;
+		if (col.resizable !== undefined) return col.resizable;
+		return true;
+	}
+
+	function ensureAllVisibleWidthsSnapshotted(): Record<string, number> {
+		const snap = snapshotRenderedWidths(
+			tableRef,
+			visibleColumns.map((c) => c.key)
+		);
+		const merged: Record<string, number> = { ...snap, ...columnWidths };
+		for (const col of visibleColumns) {
+			if (!merged[col.key]) {
+				merged[col.key] = col.width ?? parseMinWidthPx(col.minWidth, col.minWidthPx, 120);
+			}
+		}
+		return merged;
+	}
+
+	function updateGuidePosition(colKey: string, explicitWidth?: number) {
+		if (!tableRef || !scrollRegionRef) return;
+		const idx = visibleColumns.findIndex((c) => c.key === colKey);
+		if (idx < 0) return;
+		const th = tableRef.querySelectorAll<HTMLTableCellElement>('thead tr:first-child > th')[idx];
+		if (!th) return;
+		const srRect = scrollRegionRef.getBoundingClientRect();
+		const thRect = th.getBoundingClientRect();
+		const rightEdge =
+			explicitWidth !== undefined ? thRect.left + explicitWidth : thRect.right;
+		guideLeft = Math.round(rightEdge - srRect.left + scrollRegionRef.scrollLeft);
+	}
+
+	function startColumnResize(col: DataGridColumn<T>, event: PointerEvent) {
+		if (!isColumnResizable(col) || event.button !== 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+
+		const base = ensureAllVisibleWidthsSnapshotted();
+		columnWidths = base;
+
+		const minW = parseMinWidthPx(col.minWidth, col.minWidthPx, 72);
+		const maxW = col.maxWidthPx ?? 720;
+		const startWidth = Math.max(minW, base[col.key] ?? 140);
+
+		activeDrag = {
+			key: col.key,
+			label: col.label,
+			startX: event.clientX,
+			startWidth,
+			minW,
+			maxW
+		};
+		resizingKey = col.key;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		updateGuidePosition(col.key, startWidth);
+	}
+
+	function moveColumnResize(event: PointerEvent) {
+		if (!activeDrag) return;
+		event.preventDefault();
+		const delta = event.clientX - activeDrag.startX;
+		const nextWidth = Math.max(
+			activeDrag.minW,
+			Math.min(activeDrag.maxW, Math.round(activeDrag.startWidth + delta))
+		);
+		if (columnWidths[activeDrag.key] !== nextWidth) {
+			columnWidths = { ...columnWidths, [activeDrag.key]: nextWidth };
+			updateGuidePosition(activeDrag.key, nextWidth);
+		}
+	}
+
+	function endColumnResize(event: PointerEvent) {
+		if (!activeDrag) return;
+		const finished = activeDrag;
+		activeDrag = null;
+		resizingKey = null;
+		guideLeft = null;
+		lastResizeEndAt = Date.now();
+		try {
+			const el = event.currentTarget as HTMLElement;
+			if (el.hasPointerCapture(event.pointerId)) {
+				el.releasePointerCapture(event.pointerId);
+			}
+		} catch {
+			// Ignore if pointer capture already released.
+		}
+		saveColumnWidths(resolvedStorageKey, columnWidths);
+		statusAnnouncement = `Resized ${finished.label} column to ${columnWidths[finished.key]} pixels`;
+	}
+
+	function autoFitColumn(col: DataGridColumn<T>, colIdx: number, event: MouseEvent) {
+		if (!isColumnResizable(col)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		window.getSelection()?.removeAllRanges();
+
+		const base = ensureAllVisibleWidthsSnapshotted();
+		const minW = parseMinWidthPx(col.minWidth, col.minWidthPx, 72);
+		const maxW = Math.min(col.maxWidthPx ?? 720, 560);
+		const ideal = measureAutoFitColumnWidth(tableRef, colIdx, minW, maxW);
+		columnWidths = { ...base, [col.key]: ideal };
+		saveColumnWidths(resolvedStorageKey, columnWidths);
+		lastResizeEndAt = Date.now();
+		statusAnnouncement = `Auto-fitted ${col.label} column to ${ideal} pixels`;
+	}
+
+	function handleResizeKeydown(col: DataGridColumn<T>, colIdx: number, event: KeyboardEvent) {
+		if (!isColumnResizable(col)) return;
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+			event.preventDefault();
+			event.stopPropagation();
+			const base = ensureAllVisibleWidthsSnapshotted();
+			const minW = parseMinWidthPx(col.minWidth, col.minWidthPx, 72);
+			const maxW = col.maxWidthPx ?? 720;
+			const step = event.shiftKey ? 48 : 16;
+			const delta = event.key === 'ArrowRight' ? step : -step;
+			const nextW = Math.max(minW, Math.min(maxW, Math.round((base[col.key] ?? 140) + delta)));
+			columnWidths = { ...base, [col.key]: nextW };
+			saveColumnWidths(resolvedStorageKey, columnWidths);
+			statusAnnouncement = `${col.label} column width ${nextW} pixels`;
+		} else if (event.key === 'Home') {
+			event.preventDefault();
+			event.stopPropagation();
+			const base = ensureAllVisibleWidthsSnapshotted();
+			const minW = parseMinWidthPx(col.minWidth, col.minWidthPx, 72);
+			columnWidths = { ...base, [col.key]: minW };
+			saveColumnWidths(resolvedStorageKey, columnWidths);
+			statusAnnouncement = `${col.label} column set to minimum width ${minW} pixels`;
+		} else if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			event.stopPropagation();
+			const base = ensureAllVisibleWidthsSnapshotted();
+			const minW = parseMinWidthPx(col.minWidth, col.minWidthPx, 72);
+			const maxW = Math.min(col.maxWidthPx ?? 720, 560);
+			const ideal = measureAutoFitColumnWidth(tableRef, colIdx, minW, maxW);
+			columnWidths = { ...base, [col.key]: ideal };
+			saveColumnWidths(resolvedStorageKey, columnWidths);
+			statusAnnouncement = `Auto-fitted ${col.label} column to ${ideal} pixels`;
+		}
+	}
+
+	function resetColumnWidths() {
+		columnWidths = {};
+		clearColumnWidths(resolvedStorageKey);
+		statusAnnouncement = 'Reset all column widths to default';
+	}
 
 	// AG Grid-style Column Filter Popover state
 	let openFilterKey = $state<string | null>(null);
@@ -426,6 +629,7 @@
 
 	function handleSortClick(col: DataGridColumn<T>) {
 		if (!isColumnSortable(col)) return;
+		if (Date.now() - lastResizeEndAt < 180) return;
 		const nextDirection: SortDirection =
 			sortState?.key === col.key && sortState.direction === 'ascending'
 				? 'descending'
@@ -558,7 +762,11 @@
 
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
-<div class="glass-panel flex flex-col overflow-hidden" data-density={density}>
+<div
+	class="glass-panel flex flex-col overflow-hidden"
+	class:dg-is-resizing={resizingKey !== null}
+	data-density={density}
+>
 	<div role="status" class="dg-sr-only">{statusAnnouncement}</div>
 
 	{#if showToolbar && (searchable || enableColumnVisibility || enableDensityToggle || enableExport || onRefresh || toolbarLeft || toolbarRight)}
@@ -648,9 +856,37 @@
 										</label>
 									{/each}
 								</div>
+								{#if enableColumnResizing && hasCustomWidths}
+									<div class="mt-2 border-t border-border/70 pt-2">
+										<button
+											type="button"
+											onclick={() => {
+												resetColumnWidths();
+												columnMenuOpen = false;
+											}}
+											class="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-muted/70 hover:text-foreground"
+										>
+											<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+											<span>Reset column widths</span>
+										</button>
+									</div>
+								{/if}
 							</div>
 						{/if}
 					</div>
+				{/if}
+
+				{#if enableColumnResizing && hasCustomWidths && !enableColumnVisibility}
+					<button
+						type="button"
+						onclick={resetColumnWidths}
+						title="Reset column widths to default"
+						aria-label="Reset column widths"
+						class="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
+					>
+						<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+						<span class="hidden sm:inline">Reset widths</span>
+					</button>
 				{/if}
 
 				{#if enableDensityToggle}
@@ -736,19 +972,42 @@
 	{/if}
 
 	<div
+		bind:this={scrollRegionRef}
 		tabindex="0"
 		role="region"
 		aria-labelledby={captionId}
-		class="dg-scroll-region overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+		class="dg-scroll-region relative overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
 		style={maxHeight ? `max-block-size: ${maxHeight}; overflow-y: auto;` : undefined}
 	>
-		<table class="dg-table ledger-table">
+		{#if resizingKey && guideLeft !== null}
+			<div class="dg-resize-guide" style="left: {guideLeft}px;" aria-hidden="true"></div>
+		{/if}
+		<table
+			bind:this={tableRef}
+			class="dg-table ledger-table"
+			class:dg-table-fixed={hasCustomWidths}
+			style={hasCustomWidths ? `width: max(100%, ${totalCustomWidth}px);` : undefined}
+		>
 			<caption id={captionId} class="dg-sr-only">{caption}</caption>
+			{#if hasCustomWidths}
+				<colgroup>
+					{#each visibleColumns as col (col.key)}
+						<col
+							style={columnWidths[col.key]
+								? `width: ${columnWidths[col.key]}px;`
+								: col.width
+									? `width: ${col.width}px;`
+									: undefined}
+						/>
+					{/each}
+				</colgroup>
+			{/if}
 			<thead>
 				<tr>
-					{#each visibleColumns as col (col.key)}
+					{#each visibleColumns as col, colIdx (col.key)}
 						{@const sortable = isColumnSortable(col)}
 						{@const filterable = enableHeaderFilters && isColumnFilterable(col)}
+						{@const resizable = isColumnResizable(col)}
 						{@const align = getColumnAlign(col)}
 						{@const isSorted = sortState?.key === col.key}
 						{@const hasFilter = Boolean(columnFilters[col.key])}
@@ -756,7 +1015,7 @@
 							scope="col"
 							data-type={col.type ?? 'text'}
 							aria-sort={isSorted ? sortState?.direction : undefined}
-							style={col.minWidth ? `min-width: ${col.minWidth};` : undefined}
+							style={!hasCustomWidths && col.minWidth ? `min-width: ${col.minWidth};` : undefined}
 							class="group/th {align === 'right'
 								? 'text-right!'
 								: align === 'center'
@@ -799,7 +1058,7 @@
 										</svg>
 									</button>
 								{:else}
-									<span class="dg-th-label">{col.label}</span>
+									<span class="dg-th-label truncate">{col.label}</span>
 								{/if}
 
 								{#if filterable}
@@ -822,6 +1081,24 @@
 									</button>
 								{/if}
 							</div>
+							{#if resizable}
+								<div
+									role="separator"
+									aria-orientation="vertical"
+									aria-label={`Resize ${col.label} column`}
+									aria-valuenow={columnWidths[col.key]}
+									tabindex="0"
+									title="Drag to resize · Double-click to auto-fit"
+									class="dg-resizer {resizingKey === col.key ? 'dg-resizer-active' : ''}"
+									onpointerdown={(e) => startColumnResize(col, e)}
+									onpointermove={moveColumnResize}
+									onpointerup={endColumnResize}
+									onpointercancel={endColumnResize}
+									ondblclick={(e) => autoFitColumn(col, colIdx, e)}
+									onclick={(e) => e.stopPropagation()}
+									onkeydown={(e) => handleResizeKeydown(col, colIdx, e)}
+								></div>
+							{/if}
 						</th>
 					{/each}
 				</tr>
@@ -861,6 +1138,7 @@
 				{:else}
 					{#each displayRows as row, idx (resolveRowKey(row, idx))}
 						<tr
+							data-row-key={String(resolveRowKey(row, idx))}
 							onclick={onRowClick ? () => onRowClick(row) : undefined}
 							class="{onRowClick ? 'cursor-pointer' : ''} {rowClass ? rowClass(row) : ''}"
 						>
@@ -1109,6 +1387,26 @@
 		white-space: nowrap;
 	}
 
+	.dg-is-resizing {
+		user-select: none;
+		cursor: col-resize;
+	}
+
+	.dg-table-fixed {
+		table-layout: fixed;
+	}
+
+	.dg-table-fixed tbody td {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* When the user explicitly resizes columns, unlock any inner max-w-* clamps so
+	   widening a column immediately reveals the full order number / product name / email. */
+	.dg-table-fixed :global(tbody td [class*='max-w-']) {
+		max-width: 100%;
+	}
+
 	.dg-table thead {
 		position: sticky;
 		inset-block-start: 0;
@@ -1116,8 +1414,9 @@
 	}
 
 	.dg-table thead th {
-		position: static;
+		position: relative;
 		padding: 0;
+		user-select: none;
 		background: hsl(var(--card) / 0.96);
 		backdrop-filter: blur(8px);
 	}
@@ -1130,13 +1429,15 @@
 		display: flex;
 		align-items: center;
 		gap: 0.125rem;
+		min-width: 0;
 		min-height: 2.3rem;
-		padding-inline: 0.2rem;
+		padding-inline: 0.25rem 0.45rem;
 	}
 
 	.dg-th-label {
 		display: inline-flex;
 		align-items: center;
+		min-width: 0;
 		padding: 0.45rem 0.35rem;
 		white-space: nowrap;
 	}
@@ -1145,6 +1446,8 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.25rem;
+		min-width: 0;
+		overflow: hidden;
 		min-height: 2.05rem;
 		padding: 0.4rem 0.35rem;
 		border-radius: 0.45rem;
@@ -1158,6 +1461,72 @@
 		transition:
 			color 0.14s ease,
 			background-color 0.14s ease;
+	}
+
+	/* Column Resize Handle (AG Grid / Linear style) — kept inside <th> right edge
+	   so adjacent sibling <th> cells never occlude the hit target. */
+	.dg-resizer {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: 10px;
+		z-index: 10;
+		cursor: col-resize;
+		touch-action: none;
+		user-select: none;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		padding-right: 1px;
+	}
+
+	.dg-resizer::after {
+		content: '';
+		width: 2px;
+		height: 52%;
+		border-radius: 999px;
+		background: hsl(var(--border) / 0.7);
+		opacity: 0;
+		transition:
+			opacity 130ms ease,
+			height 130ms ease,
+			background-color 130ms ease,
+			width 130ms ease;
+	}
+
+	.dg-table thead th:hover .dg-resizer::after,
+	.dg-resizer:hover::after,
+	.dg-resizer:focus-visible::after {
+		opacity: 1;
+	}
+
+	.dg-resizer:hover::after,
+	.dg-resizer:focus-visible::after {
+		height: 76%;
+		background: hsl(var(--primary) / 0.65);
+	}
+
+	.dg-resizer-active::after {
+		opacity: 1 !important;
+		height: 100% !important;
+		width: 2.5px;
+		background: hsl(var(--primary)) !important;
+	}
+
+	.dg-resizer:focus-visible {
+		outline: none;
+	}
+
+	.dg-resize-guide {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 2px;
+		z-index: 20;
+		pointer-events: none;
+		background: hsl(var(--primary) / 0.72);
+		box-shadow: 0 0 0 1px hsl(var(--primary) / 0.18);
 	}
 
 	.dg-sort-btn:hover {

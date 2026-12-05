@@ -6,6 +6,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import EntityTable from './components/EntityTable.svelte';
 	import ProductForm from './components/ProductForm.svelte';
+	import QuickStockDrawer from './components/QuickStockDrawer.svelte';
 	import ScanStation from './components/ScanStation.svelte';
 	import { listenForScans } from '$lib/scanner/wedge';
 	import { page } from '$app/stores';
@@ -172,10 +173,32 @@
 	let columnFilters = $state<Record<string, string>>({});
 	let sortState = $state<{ key: string; direction: 'ascending' | 'descending' } | null>(null);
 	let gridSearch = $state('');
+	let stockStatusFilter = $state<'' | 'in_stock' | 'low_stock' | 'out_of_stock'>('');
+	let quickStockOpen = $state(false);
+	let quickStockProduct = $state<Product | null>(null);
+
+	function openQuickStock(product: Product) {
+		quickStockProduct = product;
+		quickStockOpen = true;
+	}
+
+	function setStockFilter(next: '' | 'in_stock' | 'low_stock' | 'out_of_stock') {
+		stockStatusFilter = next;
+		pagination.currentPage = 1;
+		void loadProductPerPage(1, pagination.itemsPerPage);
+	}
 
 	const productColumns = $derived([
 		{ header: $t('catalog.products.columns.sku'), accessorKey: 'SKU', type: 'text' as const },
 		{ header: $t('catalog.products.columns.name'), accessorKey: 'Name', type: 'text' as const },
+		{
+			header: 'On Hand',
+			accessorKey: 'OnHand',
+			type: 'number' as const,
+			sortable: false,
+			filterable: false,
+			class: 'text-right'
+		},
 		{
 			header: $t('catalog.products.columns.selling_price'),
 			accessorKey: 'SellingPrice',
@@ -237,6 +260,7 @@
 				sellingPrice: columnFilters.SellingPrice?.trim() || undefined,
 				purchasePrice: columnFilters.PurchasePrice?.trim() || undefined,
 				status: columnFilters.Status?.trim() || undefined,
+				stock_status: stockStatusFilter || undefined,
 				sortBy: sortState?.key,
 				sortDir: sortState ? (sortState.direction === 'ascending' ? 'asc' : 'desc') : undefined
 			};
@@ -431,6 +455,30 @@
 				{/if}
 			</div>
 		</div>
+
+		<!-- Stock Health Quick Filter Pills -->
+		<div class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+			<span class="mr-1 text-xs font-medium text-muted-foreground">Stock:</span>
+			{#each [
+				{ id: '', label: 'All Products' },
+				{ id: 'in_stock', label: 'In Stock' },
+				{ id: 'low_stock', label: 'Low Stock (≤ 10)' },
+				{ id: 'out_of_stock', label: 'Out of Stock' }
+			] as pill (pill.id)}
+				<button
+					type="button"
+					onclick={() => setStockFilter(pill.id as '' | 'in_stock' | 'low_stock' | 'out_of_stock')}
+					class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all {stockStatusFilter === pill.id
+						? 'bg-primary text-primary-foreground shadow-xs'
+						: 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'}"
+				>
+					{pill.label}
+				</button>
+			{/each}
+			<span class="ml-auto hidden text-[11px] text-muted-foreground sm:inline">
+				Click any <strong class="font-medium text-foreground">On Hand</strong> pill to receive, adjust, or reorder in 1 click
+			</span>
+		</div>
 	</div>
 
 	{#if selectedCount > 0}
@@ -508,6 +556,8 @@
 		>
 			{#snippet children(product)}
 				{@const badge = statusBadge(product.Status)}
+				{@const qty = Number(product.OnHand ?? 0)}
+				{@const unitSym = product.BaseUnit?.Symbol || 'pcs'}
 				<td class="w-12" onclick={(e) => e.stopPropagation()}>
 					<Checkbox
 						checked={selectedIds.has(product.ID)}
@@ -525,6 +575,27 @@
 				</td>
 				<td class="max-w-xs">
 					<ProductLink {product} />
+				</td>
+				<td class="col-num whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
+					<button
+						type="button"
+						onclick={() => openQuickStock(product)}
+						title="Click to receive, adjust, or reorder stock"
+						class="num-mono inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-all hover:scale-[1.03] hover:shadow-xs {qty <= 0
+							? 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15'
+							: qty <= 10
+								? 'border-amber-500/30 bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
+								: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:text-emerald-300'}"
+					>
+						<span
+							class="h-1.5 w-1.5 rounded-full {qty <= 0
+								? 'bg-destructive'
+								: qty <= 10
+									? 'bg-amber-500'
+									: 'bg-emerald-500'}"
+						></span>
+						{qty <= 0 ? 'Out · 0' : `${qty} ${unitSym}`}
+					</button>
 				</td>
 				<td class="col-num whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
 					{#if canEditPrices}
@@ -736,3 +807,11 @@
 		</div>
 	</div>
 {/if}
+
+<QuickStockDrawer
+	bind:open={quickStockOpen}
+	product={quickStockProduct}
+	{locations}
+	{suppliers}
+	onUpdated={() => loadProductPerPage(pagination.currentPage, pagination.itemsPerPage)}
+/>

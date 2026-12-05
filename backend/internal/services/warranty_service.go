@@ -363,8 +363,8 @@ func (s *WarrantyService) ListClaims(status, q string, page, limit int) ([]domai
 	}
 	base := s.DB.Model(&domain.WarrantyClaim{})
 	if q = strings.TrimSpace(q); q != "" {
-		like := "%" + q + "%"
-		base = base.Where("claim_number ILIKE ? OR serial_number ILIKE ? OR vendor_reference ILIKE ? OR issue_description ILIKE ?", like, like, like, like)
+		like := "%" + strings.ToLower(q) + "%"
+		base = base.Where("LOWER(claim_number) LIKE ? OR LOWER(serial_number) LIKE ? OR LOWER(vendor_reference) LIKE ? OR LOWER(issue_description) LIKE ?", like, like, like, like)
 	}
 	counts := map[string]int64{}
 	type row struct {
@@ -381,6 +381,8 @@ func (s *WarrantyService) ListClaims(status, q string, page, limit int) ([]domai
 	case "", "all":
 	case "open":
 		list = list.Where("status IN ?", openClaimStatuses)
+	case "ready":
+		list = list.Where("status IN ?", []string{domain.ClaimRepaired, domain.ClaimReplaced, domain.ClaimRejected})
 	default:
 		list = list.Where("status = ?", status)
 	}

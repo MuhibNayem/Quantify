@@ -21,6 +21,7 @@
 		ScrollText,
 		BrainCircuit,
 		Bell,
+		Mail,
 		Megaphone,
 		Send,
 		Loader2,
@@ -53,6 +54,7 @@
 	import SettingRow from './components/SettingRow.svelte';
 	import AISettings from './components/AISettings.svelte';
 	import BarcodeProvidersCard from './components/BarcodeProvidersCard.svelte';
+	import TemplateStudio from './components/TemplateStudio.svelte';
 	import { settings as systemSettings } from '$lib/stores/settings';
 	import { auth } from '$lib/stores/auth';
 
@@ -98,6 +100,11 @@
 			label: 'Scheduled reports',
 			description: 'Get a sales & purchase report every day, week or month, in the app and by email.',
 			icon: CalendarClock
+		},
+		templates: {
+			label: 'Email & Invoice Templates',
+			description: 'Customize, preview, and send customer emails, supplier purchase orders, and printable invoice layouts.',
+			icon: Mail
 		},
 		ai: {
 			label: 'AI & Automation',
@@ -925,6 +932,10 @@
 		<div class:hidden={view !== 'ai'}>
 			<AISettings bind:this={aiPanel} bind:dirty={aiDirty} {canManage} />
 		</div>
+
+		{#if view === 'templates'}
+			<TemplateStudio {canManage} />
+		{/if}
 
 		{#if view === 'notifications'}
 			<SettingsCard title="Stock alerts I receive" description="Changes apply to your account only and save straight away." icon={Bell}>

@@ -63,19 +63,22 @@ func (h *ReportHandler) GetItemsSold(c *gin.Context) {
 	}
 	where := "orders.deleted_at IS NULL AND order_items.deleted_at IS NULL AND orders.status IN ? AND orders.order_date BETWEEN ? AND ?"
 	args := []any{overviewStatuses, start, end}
+	filtered := false
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
-		where += " AND (products.name ILIKE ? OR products.sku ILIKE ?)"
-		like := "%" + q + "%"
+		where += " AND (LOWER(products.name) LIKE ? OR LOWER(products.sku) LIKE ?)"
+		like := "%" + strings.ToLower(q) + "%"
 		args = append(args, like, like)
+		filtered = true
 	}
 	if cid, err := strconv.ParseUint(c.Query("categoryId"), 10, 64); err == nil && cid > 0 {
 		where += " AND products.category_id = ?"
 		args = append(args, cid)
+		filtered = true
 	}
 
-	// Return share of a line, in base units: returned selling qty × base/selling ratio.
+	// Return share of a line, in base units and net line revenue (preserving line-level discounts).
 	retBase := "CASE WHEN order_items.quantity > 0 THEN order_items.returned_qty * order_items.base_quantity / order_items.quantity ELSE 0 END"
-	retRevenue := "order_items.returned_qty * order_items.unit_price"
+	retRevenue := "CASE WHEN order_items.quantity > 0 THEN order_items.returned_qty * order_items.total_price / order_items.quantity ELSE 0 END"
 	lineCost := "COALESCE(order_items.line_cost, order_items.base_quantity * order_items.unit_cost)"
 	batchPriced := "CASE WHEN order_items.price_source = 'batch' THEN order_items.base_quantity ELSE 0 END"
 
@@ -159,16 +162,30 @@ func (h *ReportHandler) GetItemsSold(c *gin.Context) {
 		Total  float64
 		Tax    float64
 	}
-	h.db.Table("orders").
-		Select("COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS total, COALESCE(SUM(tax_amount),0) AS tax").
-		Where("deleted_at IS NULL AND status IN ? AND order_date BETWEEN ? AND ?", overviewStatuses, start, end).
-		Scan(&ord)
+	if filtered {
+		sub := h.db.Table("order_items").
+			Select("DISTINCT order_items.order_id").
+			Joins("JOIN orders ON orders.id = order_items.order_id").
+			Joins("JOIN products ON products.id = order_items.product_id").
+			Where(where, args...)
+		h.db.Table("orders").
+			Select("COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS total, COALESCE(SUM(tax_amount),0) AS tax").
+			Where("id IN (?)", sub).
+			Scan(&ord)
+	} else {
+		h.db.Table("orders").
+			Select("COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS total, COALESCE(SUM(tax_amount),0) AS tax").
+			Where("deleted_at IS NULL AND status IN ? AND order_date BETWEEN ? AND ?", overviewStatuses, start, end).
+			Scan(&ord)
+	}
 	grossItems := 0.0
 	for _, r := range rows {
 		grossItems += r.Revenue
 	}
-	if d := grossItems + ord.Tax - ord.Total; d > 0.005 {
-		totals.OrderDiscounts = round2f(d)
+	if !filtered {
+		if d := grossItems + ord.Tax - ord.Total; d > 0.005 {
+			totals.OrderDiscounts = round2f(d)
+		}
 	}
 	totals.Products = len(out)
 	totals.Orders = ord.Orders

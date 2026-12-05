@@ -222,6 +222,18 @@ func TestWarranty_IssueLookupAndReplace(t *testing.T) {
 	require.NoError(t, db.First(&w, bySerial[0].ID).Error)
 	assert.Equal(t, "IMEI-9", w.SerialNumber)
 
+	// "ready" filter chip must return replaced/repaired/rejected claims awaiting handover.
+	readyClaims, readyTotal, _, err := ws.ListClaims("ready", "", 1, 25)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), readyTotal)
+	require.Len(t, readyClaims, 1)
+	assert.Equal(t, claim.ID, readyClaims[0].ID)
+
+	// Case-insensitive search in ListClaims must work on both SQLite and PostgreSQL.
+	searched, _, _, err := ws.ListClaims("all", "imei-2", 1, 25)
+	require.NoError(t, err)
+	assert.Len(t, searched, 1)
+
 	final, err := ws.TransitionClaim(claim.ID, TransitionClaimInput{Status: domain.ClaimHandedOver}, 1)
 	require.NoError(t, err)
 	assert.NotNil(t, final.HandedOverAt)

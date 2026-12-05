@@ -140,6 +140,8 @@
 	</div>
 
 	<EntityTable
+		caption="Suppliers catalog"
+		itemLabel="suppliers"
 		data={suppliers}
 		columns={supplierColumns}
 		{loading}

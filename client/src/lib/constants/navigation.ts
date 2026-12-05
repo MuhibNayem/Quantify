@@ -46,6 +46,7 @@ import {
 	KeyRound,
 	PackageSearch,
 	CalendarClock,
+	Mail,
 	Layers,
 	ListOrdered
 } from 'lucide-svelte';
@@ -599,6 +600,13 @@ export const navSections: NavSection[] = [
 						description: 'Sales & purchase reports by day, week or month',
 						href: '/settings?view=reports',
 						icon: CalendarClock,
+						permission: 'settings.view'
+					},
+					{
+						label: 'Email & Templates',
+						description: 'Customer emails, PO portal & invoice layouts',
+						href: '/settings?view=templates',
+						icon: Mail,
 						permission: 'settings.view'
 					},
 					{

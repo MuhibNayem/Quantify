@@ -87,28 +87,45 @@ export function notificationRoute(n: { Type?: string; Message?: string; Title?: 
 	} catch {
 		payload = null;
 	}
+	const appendHighlight = (url: string, target: string | number | undefined | null): string => {
+		if (target === undefined || target === null || String(target).trim() === '') return url;
+		if (/[?&]highlight=/.test(url)) return url;
+		return `${url}${url.includes('?') ? '&' : '?'}highlight=${encodeURIComponent(String(target))}`;
+	};
+
 	const route = payload?.route;
 	if (typeof route === 'string' && route.startsWith('/') && !route.startsWith('//')) {
+		const target =
+			payload?.batchId ??
+			payload?.poId ??
+			payload?.returnId ??
+			payload?.orderId ??
+			payload?.jobId ??
+			payload?.alertId ??
+			payload?.productId;
 		// Ensure alert-linked product notifications land on Stock & batches with the alert banner.
 		if (payload?.alertId && /^\/products\/[^?]+$/.test(route)) {
-			return `${route}?tab=stock&alert=${payload.alertId}`;
+			return appendHighlight(`${route}?tab=stock&alert=${payload.alertId}`, target);
 		}
-		return route;
+		return appendHighlight(route, target);
 	}
 	const msg = `${n.Title ?? ''} ${n.Message ?? ''}`;
 	const type = n.Type ?? '';
+	if (payload?.poId) {
+		return `/purchase-orders?highlight=${payload.poId}`;
+	}
 	if (payload?.productId) {
 		return payload.alertId
-			? `/products/${payload.productId}?tab=stock&alert=${payload.alertId}`
-			: `/products/${payload.productId}?tab=stock`;
+			? `/products/${payload.productId}?tab=stock&alert=${payload.alertId}&highlight=${payload.batchId ?? payload.alertId}`
+			: `/products/${payload.productId}?tab=stock&highlight=${payload.batchId ?? payload.productId}`;
 	}
 	if (type.startsWith('RETURN')) {
 		const ret = msg.match(/Return #(\d+)/);
-		return ret ? `/returns?return=${ret[1]}` : '/returns';
+		return ret ? `/returns?return=${ret[1]}&highlight=${ret[1]}` : '/returns';
 	}
 	if (type === 'BULK_JOB_STATUS') {
 		const job = msg.match(/Job #(\d+)/);
-		return job ? `/bulk?job=${job[1]}` : '/bulk';
+		return job ? `/bulk?job=${job[1]}&highlight=${job[1]}` : '/bulk';
 	}
 	if (/morning briefing/i.test(msg)) return '/reports?view=overview';
 	if (type === 'ALERT' || /LOW_STOCK|OUT_OF_STOCK|OVERSTOCK|EXPIRY/.test(type)) return '/alerts?view=live';

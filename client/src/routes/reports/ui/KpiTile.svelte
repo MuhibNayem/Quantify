@@ -34,7 +34,15 @@
 		if (current === undefined || previous === undefined) return null;
 		if (previous === 0) return current === 0 ? { pct: 0, dir: 0 } : { pct: null, dir: 1 };
 		const pct = ((current - previous) / Math.abs(previous)) * 100;
-		return { pct, dir: Math.abs(pct) < 0.5 ? 0 : pct > 0 ? 1 : -1 };
+		const exact = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs previous period`;
+		let label: string;
+		if (Math.abs(pct) >= 1000 && previous > 0 && current > 0) {
+			const mult = current / previous;
+			label = mult >= 100 ? `${Math.round(mult).toLocaleString()}×` : `${mult.toFixed(1)}×`;
+		} else {
+			label = `${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%`;
+		}
+		return { pct, label, exact, dir: Math.abs(pct) < 0.5 ? 0 : pct > 0 ? 1 : -1 };
 	});
 	const good = $derived(change ? (invert ? change.dir < 0 : change.dir > 0) : false);
 	const bad = $derived(change ? (invert ? change.dir > 0 : change.dir < 0) : false);
@@ -51,24 +59,24 @@
 	title={interactive ? `See what makes up ${label.toLowerCase()}` : undefined}
 >
 	<div class="flex items-center justify-between gap-2">
-		<p class="text-xs font-medium text-muted-foreground">{label}</p>
+		<p class="truncate text-xs font-medium text-muted-foreground">{label}</p>
 		{#if icon}
 			{@const Icon = icon as any}
-			<span class="kpi-icon"><Icon class="h-3.5 w-3.5" /></span>
+			<span class="kpi-icon shrink-0"><Icon class="h-3.5 w-3.5" /></span>
 		{/if}
 	</div>
 	{#if loading}
 		<div class="mt-2 h-8 w-2/3 animate-pulse rounded-md bg-muted/70"></div>
 		<div class="mt-2 h-4 w-1/2 animate-pulse rounded bg-muted/60"></div>
 	{:else}
-		<p class="kpi-value num-mono">{value}</p>
-		<div class="mt-1 flex min-h-5 flex-wrap items-center gap-x-2 text-xs">
+		<p class="kpi-value" title={value}>{value}</p>
+		<div class="mt-1.5 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
 			{#if change}
-				<span class="kpi-delta" class:kpi-good={good} class:kpi-bad={bad}>
+				<span class="kpi-delta" class:kpi-good={good} class:kpi-bad={bad} title={change.exact}>
 					{#if change.dir > 0}<ArrowUpRight class="h-3.5 w-3.5" />{:else if change.dir < 0}<ArrowDownRight class="h-3.5 w-3.5" />{:else}<Minus class="h-3.5 w-3.5" />{/if}
-					{change.pct === null ? 'New' : `${Math.abs(change.pct).toFixed(change.pct !== null && Math.abs(change.pct) < 10 ? 1 : 0)}%`}
+					{change.pct === null ? 'New' : change.label}
 				</span>
-				<span class="text-muted-foreground">vs previous period</span>
+				<span class="whitespace-nowrap text-muted-foreground">vs previous</span>
 			{:else if sub}
 				<span class="text-muted-foreground">{sub}</span>
 			{/if}
@@ -79,6 +87,7 @@
 
 <style>
 	.kpi {
+		container-type: inline-size;
 		display: block;
 		width: 100%;
 		min-width: 0;
@@ -110,12 +119,16 @@
 	}
 	.kpi-value {
 		margin-top: 0.375rem;
-		font-size: 1.5rem;
-		font-weight: 650;
-		line-height: 1.15;
-		letter-spacing: -0.01em;
+		font-family: var(--font-sans);
+		font-variant-numeric: tabular-nums;
+		font-size: clamp(1rem, 10cqi, 1.45rem);
+		font-weight: 700;
+		line-height: 1.18;
+		letter-spacing: -0.025em;
 		color: hsl(var(--foreground));
-		overflow-wrap: anywhere;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	@media (max-width: 640px) {
 		.kpi {

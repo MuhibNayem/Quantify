@@ -6,6 +6,7 @@
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Topbar from '$lib/components/layout/Topbar.svelte';
 	import CommandPalette from '$lib/components/command-palette.svelte';
+	import NotificationHighlighter from '$lib/components/notifications/NotificationHighlighter.svelte';
 	import Onboarding from '$lib/components/onboarding.svelte';
 	import OfflineBanner from '$lib/components/offline-banner.svelte';
 	import { page } from '$app/stores';
@@ -31,7 +32,9 @@
 	let paletteOpen = $state(false);
 	let onboardingOpen = $state(false);
 	let onboardingRef = $state<Onboarding | null>(null);
-	const isPublicRoute = $derived(publicRoutes.includes($page.url.pathname));
+	const isPublicRoute = $derived(
+		publicRoutes.includes($page.url.pathname) || $page.url.pathname.startsWith('/po/')
+	);
 	const isPosRoute = $derived($page.url.pathname === '/pos');
 	const authState = $derived($auth);
 
@@ -107,6 +110,7 @@
 <OfflineBanner />
 <svelte:window onkeydown={handleGlobalKeydown} />
 <CommandPalette bind:open={paletteOpen} />
+<NotificationHighlighter />
 <Onboarding bind:this={onboardingRef} bind:open={onboardingOpen} />
 
 {#if isPublicRoute}

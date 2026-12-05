@@ -139,11 +139,11 @@ th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#555;borde
 </script>
 
 <div class="space-y-4">
-	<div class="kpi-strip grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+	<div class="items-kpi-grid grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
 		{#each [{ l: 'Revenue', v: money(totals?.revenue ?? 0) }, { l: 'Cost of goods sold', v: money(totals?.cogs ?? 0) }, { l: 'Gross profit', v: money(totals?.profit ?? 0), tone: (totals?.profit ?? 0) < 0 ? 'text-destructive' : 'text-emerald-600' }, { l: 'Margin', v: pct(totals?.marginPercent ?? 0) }, { l: 'Products · orders', v: `${totals?.products ?? 0} · ${totals?.orders ?? 0}` }] as k (k.l)}
-			<div class="panel p-4">
-				<p class="text-xs text-muted-foreground">{k.l}</p>
-				<p class="num-mono mt-1 text-xl font-semibold {k.tone ?? ''}">{loading ? '…' : k.v}</p>
+			<div class="panel min-w-0 p-4">
+				<p class="truncate text-xs text-muted-foreground">{k.l}</p>
+				<p class="mt-1 truncate font-sans text-lg font-bold tracking-tight tabular-nums {k.tone ?? ''}" title={k.v}>{loading ? '…' : k.v}</p>
 			</div>
 		{/each}
 	</div>

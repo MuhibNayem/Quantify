@@ -157,12 +157,12 @@ export const productsApi = {
 		}
 	) => {
 		const data = (await api.post<Batch>(`/products/${id}/stock/batches`, payload)).data;
-		invalidateCache(`products:stock:${id}`);
+		invalidateCache('products:');
 		return data;
 	},
 	adjustStock: async (id: number, payload: Record<string, unknown>) => {
 		const data = (await api.post(`/products/${id}/stock/adjustments`, payload)).data;
-		invalidateCache(`products:stock:${id}`);
+		invalidateCache('products:');
 		return data;
 	}
 };
@@ -616,7 +616,36 @@ export const purchaseOrdersApi = {
 		(await api.post<PurchaseOrder>('/replenishment/purchase-orders', data)).data,
 	approve: async (id: number) =>
 		(await api.post(`/replenishment/purchase-orders/${id}/approve`)).data,
-	send: async (id: number) => (await api.post(`/replenishment/purchase-orders/${id}/send`)).data,
+	share: async (id: number) =>
+		(
+			await api.post<{
+				share_token: string;
+				share_url: string;
+				purchase_order: PurchaseOrder;
+			}>(`/replenishment/purchase-orders/${id}/share`)
+		).data,
+	send: async (
+		id: number,
+		payload?: {
+			to_email?: string;
+			template_code?: string;
+			subject?: string;
+			body_html?: string;
+			notes?: string;
+			base_url?: string;
+			send_email?: boolean;
+		}
+	) =>
+		(
+			await api.post<{
+				purchase_order: PurchaseOrder;
+				share_token: string;
+				share_url: string;
+				email_sent: boolean;
+				email_error?: string;
+				sent_to?: string;
+			}>(`/replenishment/purchase-orders/${id}/send`, payload ?? {})
+		).data,
 	receive: async (
 		id: number,
 		data: {
@@ -637,6 +666,86 @@ export const purchaseOrdersApi = {
 		return res;
 	},
 	cancel: async (id: number) => (await api.post(`/replenishment/purchase-orders/${id}/cancel`)).data
+};
+
+export const templatesApi = {
+	list: async (kind?: 'email' | 'invoice') =>
+		(
+			await api.get<{ templates: import('$lib/types').DocumentTemplate[] }>('/templates', {
+				params: kind ? { kind } : undefined
+			})
+		).data.templates,
+	get: async (code: string) =>
+		(await api.get<import('$lib/types').DocumentTemplate>(`/templates/${code}`)).data,
+	update: async (
+		code: string,
+		data: Partial<{
+			name: string;
+			description: string;
+			subject: string;
+			body_html: string;
+			accent_color: string;
+			config_json: string;
+			is_active: boolean;
+		}>
+	) => (await api.put<import('$lib/types').DocumentTemplate>(`/templates/${code}`, data)).data,
+	reset: async (code: string) =>
+		(await api.post<import('$lib/types').DocumentTemplate>(`/templates/${code}/reset`)).data,
+	preview: async (data: {
+		code?: string;
+		subject?: string;
+		body_html?: string;
+		accent_color?: string;
+		config_json?: string;
+		po_id?: number;
+		order_id?: number;
+		recipient_name?: string;
+		notes?: string;
+		base_url?: string;
+	}) => (await api.post<import('$lib/types').RenderedTemplate>('/templates/preview', data)).data,
+	send: async (data: {
+		to_email: string;
+		template_code: string;
+		subject?: string;
+		body_html?: string;
+		accent_color?: string;
+		config_json?: string;
+		po_id?: number;
+		order_id?: number;
+		recipient_name?: string;
+		notes?: string;
+		base_url?: string;
+	}) =>
+		(
+			await api.post<{ sent: boolean; to: string; subject: string; public_url?: string }>(
+				'/templates/send',
+				data
+			)
+		).data,
+	smtpStatus: async () =>
+		(await api.get<import('$lib/types').SMTPStatus>('/templates/smtp-status')).data,
+	updateSender: async (data: { sender_name: string; sender_email: string }) =>
+		(await api.put<import('$lib/types').SMTPStatus>('/templates/sender', data)).data
+};
+
+export const publicPoApi = {
+	get: async (token: string) =>
+		(
+			await api.get<import('$lib/types').PublicPurchaseOrder>(
+				`/public/po/${encodeURIComponent(token)}`
+			)
+		).data,
+	acknowledge: async (
+		token: string,
+		data: { note?: string; expected_delivery_date?: string }
+	) =>
+		(
+			await api.post<{
+				acknowledged: boolean;
+				supplier_acknowledged_at: string;
+				supplier_note: string;
+			}>(`/public/po/${encodeURIComponent(token)}/acknowledge`, data)
+		).data
 };
 
 export const timeTrackingApi = {

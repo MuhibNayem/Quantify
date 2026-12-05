@@ -87,6 +87,9 @@ type Container struct {
 	CatalogLookup         *handlers.CatalogLookupHandler
 	PeriodicReports       *handlers.PeriodicReportHandler
 	PeriodicReportSvc     *services.PeriodicReportService
+	TemplateSvc           *services.TemplateService
+	TemplateHandler       *handlers.TemplateHandler
+	PublicPOHandler       *handlers.PublicPOHandler
 	PaymentHandler        *handlers.PaymentHandler
 	TimeTrackingHandler   *handlers.TimeTrackingHandler
 	BarcodeHandler        *handlers.BarcodeHandler

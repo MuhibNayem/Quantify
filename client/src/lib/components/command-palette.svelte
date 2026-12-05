@@ -1,12 +1,18 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { auth } from '$lib/stores/auth';
 	import { density } from '$lib/stores/density';
-	import { formatCurrency } from '$lib/utils';
+	import { settings } from '$lib/stores/settings';
 	import { toggleMode } from 'mode-watcher';
 	import { searchApi, type GlobalSearchHit } from '$lib/api/resources';
-	import { addRecent, clearRecent, getRecent, type RecentEntityType, type RecentItem } from '$lib/recent';
+	import {
+		addRecent,
+		clearRecent,
+		getRecent,
+		type RecentEntityType,
+		type RecentItem
+	} from '$lib/recent';
 	import { navSections } from '$lib/constants/navigation';
 	import {
 		Search,
@@ -32,8 +38,8 @@
 		Rows3,
 		LogOut,
 		History,
-		ArrowRight,
-		SlidersHorizontal
+		SlidersHorizontal,
+		RotateCcw
 	} from 'lucide-svelte';
 
 	let { open = $bindable(false) } = $props<{ open?: boolean }>();
@@ -60,9 +66,18 @@
 		badge?: string;
 		meta?: string;
 		href?: string;
-		shortcut?: string;
+		icon?: typeof Package;
+		tint?: string;
 		action: () => void;
 	}
+
+	interface GroupedBucket {
+		group: string;
+		groupId: string;
+		items: Array<{ entry: PaletteEntry; flatIdx: number; optionId: string }>;
+	}
+
+	const LISTBOX_ID = 'quantify-command-listbox';
 
 	const SCOPES: { id: ScopeId; label: string }[] = [
 		{ id: 'all', label: 'All' },
@@ -178,13 +193,38 @@
 	let searchError = $state<string | null>(null);
 	let activeIndex = $state(0);
 	let recent = $state<RecentItem[]>([]);
+	let inputMode = $state<'keyboard' | 'pointer'>('keyboard');
+	let liveAnnouncement = $state('');
+
+	let dialogEl = $state<HTMLDialogElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
-	let rowEls: Record<string, HTMLButtonElement | undefined> = {};
+	let listEl = $state<HTMLDivElement | null>(null);
+	let tabEls: Partial<Record<ScopeId, HTMLButtonElement | null>> = {};
 
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let announceTimer: ReturnType<typeof setTimeout> | null = null;
 	let activeAbort: AbortController | null = null;
+	let lastPointerX = -1;
+	let lastPointerY = -1;
+	let pressedOutsideDialog = false;
 
 	const authState = $derived($auth);
+	const settingsState = $derived($settings);
+
+	const currencyFormatter = $derived.by(() => {
+		const locale = settingsState.locale || 'en-US';
+		const currency = settingsState.currency_code || 'USD';
+		return (amount: number): string => {
+			try {
+				return new Intl.NumberFormat(locale, {
+					style: 'currency',
+					currency
+				}).format(amount);
+			} catch {
+				return `${currency} ${amount.toFixed(2)}`;
+			}
+		};
+	});
 
 	function canAccess(permission?: string, anyPermission?: string[]): boolean {
 		const perms = authState.permissions;
@@ -324,8 +364,24 @@
 		}
 	];
 
-	function closeAndRun(fn: () => void) {
+	function closeForAction() {
 		open = false;
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		// Prevent browser focus restoration to the invoking button from
+		// re-activating it on Enter or leaving a stray focus ring on navigation.
+		if (
+			typeof document !== 'undefined' &&
+			document.activeElement instanceof HTMLElement &&
+			document.activeElement !== document.body
+		) {
+			document.activeElement.blur();
+		}
+	}
+
+	function closeAndRun(fn: () => void) {
+		closeForAction();
 		fn();
 	}
 
@@ -337,27 +393,34 @@
 		href: string
 	) {
 		addRecent({ type, id, label, subtitle, href });
-		open = false;
-		goto(href);
+		closeForAction();
+		void goto(href);
 	}
 
-	function formatHitMeta(hit: GlobalSearchHit): string | undefined {
+	beforeNavigate(() => {
+		if (open || dialogEl?.open) {
+			closeForAction();
+		}
+	});
+
+	function formatHitMeta(hit: GlobalSearchHit, fmt: (n: number) => string): string | undefined {
 		if (!hit.meta) return undefined;
 		if (hit.entity_type === 'order' || hit.entity_type === 'purchase_order') {
 			const n = parseFloat(hit.meta);
-			if (Number.isFinite(n)) return formatCurrency(n);
+			if (Number.isFinite(n)) return fmt(n);
 		}
 		if (hit.entity_type === 'product') {
 			const parts = hit.meta.split(' / ');
 			const n = parseFloat(parts[0]);
 			if (Number.isFinite(n)) {
-				return parts[1] ? `${formatCurrency(n)} / ${parts[1]}` : formatCurrency(n);
+				return parts[1] ? `${fmt(n)} / ${parts[1]}` : fmt(n);
 			}
 		}
 		return hit.meta;
 	}
 
 	const serverEntries = $derived.by<PaletteEntry[]>(() => {
+		const fmt = currencyFormatter;
 		return serverHits.map((hit) => {
 			const type = (hit.entity_type || 'product').toLowerCase() as RecentEntityType;
 			const metaCfg = ENTITY_META[type] ?? ENTITY_META.product;
@@ -373,8 +436,10 @@
 				title,
 				subtitle: hit.subtitle,
 				badge: hit.badge,
-				meta: formatHitMeta(hit),
+				meta: formatHitMeta(hit, fmt),
 				href,
+				icon: metaCfg.icon,
+				tint: metaCfg.tint,
 				action: () => navigateAndRecord(type, hit.entity_id, title, hit.subtitle, href)
 			};
 		});
@@ -383,26 +448,24 @@
 	const matchingPages = $derived.by<PaletteEntry[]>(() => {
 		const q = query.trim().toLowerCase();
 		if (!q) return allPageEntries.slice(0, 6);
+		const tokens = q.split(/\s+/).filter(Boolean);
 		return allPageEntries
-			.filter(
-				(p) =>
-					p.title.toLowerCase().includes(q) ||
-					(p.subtitle && p.subtitle.toLowerCase().includes(q)) ||
-					(p.badge && p.badge.toLowerCase().includes(q))
-			)
+			.filter((p) => {
+				const haystack = `${p.title} ${p.subtitle ?? ''} ${p.badge ?? ''}`.toLowerCase();
+				return tokens.every((t) => haystack.includes(t));
+			})
 			.slice(0, 8);
 	});
 
 	const matchingActionEntries = $derived.by<PaletteEntry[]>(() => {
 		const q = query.trim().toLowerCase();
 		if (!q) return [];
+		const tokens = q.split(/\s+/).filter(Boolean);
 		return quickActions
-			.filter(
-				(a) =>
-					a.label.toLowerCase().includes(q) ||
-					a.subtitle.toLowerCase().includes(q) ||
-					a.keywords.includes(q)
-			)
+			.filter((a) => {
+				const haystack = `${a.label} ${a.subtitle} ${a.keywords}`.toLowerCase();
+				return tokens.every((t) => haystack.includes(t));
+			})
 			.map((a) => ({
 				key: `action:${a.id}`,
 				group: 'Quick Actions',
@@ -413,6 +476,8 @@
 				title: a.label,
 				subtitle: a.subtitle,
 				badge: 'Action',
+				icon: a.icon,
+				tint: a.tint,
 				action: a.action
 			}));
 	});
@@ -420,19 +485,24 @@
 	const allQueryEntries = $derived.by<PaletteEntry[]>(() => {
 		const q = query.trim();
 		if (!q) {
-			const recents: PaletteEntry[] = recent.map((item) => ({
-				key: `recent:${item.type}:${item.id}`,
-				group: 'Recent',
-				groupOrder: 0,
-				scope: 'all',
-				entityType: item.type,
-				entityId: item.id,
-				title: item.label,
-				subtitle: item.subtitle || item.href,
-				badge: ENTITY_META[item.type]?.label || item.type,
-				href: item.href,
-				action: () => navigateAndRecord(item.type, item.id, item.label, item.subtitle, item.href)
-			}));
+			const recents: PaletteEntry[] = recent.map((item) => {
+				const cfg = ENTITY_META[item.type] ?? ENTITY_META.page;
+				return {
+					key: `recent:${item.type}:${item.id}`,
+					group: 'Recent',
+					groupOrder: 0,
+					scope: 'all',
+					entityType: item.type,
+					entityId: item.id,
+					title: item.label,
+					subtitle: item.subtitle || item.href,
+					badge: cfg.label,
+					href: item.href,
+					icon: History,
+					tint: cfg.tint,
+					action: () => navigateAndRecord(item.type, item.id, item.label, item.subtitle, item.href)
+				};
+			});
 			const actionItems: PaletteEntry[] = quickActions.slice(0, 6).map((a) => ({
 				key: `action:${a.id}`,
 				group: 'Quick Actions',
@@ -443,6 +513,8 @@
 				title: a.label,
 				subtitle: a.subtitle,
 				badge: 'Action',
+				icon: a.icon,
+				tint: a.tint,
 				action: a.action
 			}));
 			return [...recents, ...actionItems, ...matchingPages];
@@ -470,25 +542,87 @@
 		return counts;
 	});
 
-	const visibleEntries = $derived.by<PaletteEntry[]>(() => {
-		if (activeScope === 'all') return allQueryEntries;
-		return allQueryEntries.filter((e) => e.scope === activeScope);
-	});
+	/**
+	 * SINGLE SOURCE OF TRUTH for both visual rendering and keyboard navigation.
+	 * Group entries first, sort groups by `groupOrder`, and ONLY THEN assign
+	 * sequential `flatIdx` values (`0, 1, 2, ...`) in exact top-to-bottom DOM order.
+	 * This guarantees ArrowDown / ArrowUp always steps linearly without scattering.
+	 */
+	const navigationModel = $derived.by<{
+		groups: GroupedBucket[];
+		ordered: PaletteEntry[];
+		optionIds: string[];
+	}>(() => {
+		const filtered =
+			activeScope === 'all'
+				? allQueryEntries
+				: allQueryEntries.filter((e) => e.scope === activeScope);
 
-	const groupedVisible = $derived.by<Array<{ group: string; items: Array<{ entry: PaletteEntry; flatIdx: number }> }>>(() => {
-		const map = new Map<string, { order: number; items: Array<{ entry: PaletteEntry; flatIdx: number }> }>();
-		visibleEntries.forEach((entry, flatIdx) => {
-			let bucket = map.get(entry.group);
+		const bucketMap = new Map<string, { order: number; items: PaletteEntry[] }>();
+		for (const entry of filtered) {
+			let bucket = bucketMap.get(entry.group);
 			if (!bucket) {
 				bucket = { order: entry.groupOrder, items: [] };
-				map.set(entry.group, bucket);
+				bucketMap.set(entry.group, bucket);
 			}
-			bucket.items.push({ entry, flatIdx });
-		});
-		return Array.from(map.entries())
-			.sort((a, b) => a[1].order - b[1].order)
-			.map(([group, data]) => ({ group, items: data.items }));
+			bucket.items.push(entry);
+		}
+
+		const sortedBuckets = Array.from(bucketMap.entries()).sort((a, b) => a[1].order - b[1].order);
+
+		const groups: GroupedBucket[] = [];
+		const ordered: PaletteEntry[] = [];
+		const optionIds: string[] = [];
+		let cursor = 0;
+
+		for (const [group, data] of sortedBuckets) {
+			const groupId = `cmd-group-${group.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+			const items: GroupedBucket['items'] = [];
+			for (const entry of data.items) {
+				const flatIdx = cursor++;
+				const optionId = `cmd-opt-${flatIdx}`;
+				items.push({ entry, flatIdx, optionId });
+				ordered.push(entry);
+				optionIds.push(optionId);
+			}
+			groups.push({ group, groupId, items });
+		}
+
+		return { groups, ordered, optionIds };
 	});
+
+	const groupedVisible = $derived(navigationModel.groups);
+	const orderedEntries = $derived(navigationModel.ordered);
+	const activeOptionId = $derived(
+		orderedEntries.length > 0 ? navigationModel.optionIds[activeIndex] : undefined
+	);
+
+	function scrollRowIntoView(index: number) {
+		if (!listEl) return;
+		if (index <= 0) {
+			listEl.scrollTop = 0;
+			return;
+		}
+		const target = listEl.querySelector<HTMLElement>(`[data-flat-index="${index}"]`);
+		target?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+	}
+
+	function setActiveByKeyboard(nextIndex: number) {
+		if (orderedEntries.length === 0) return;
+		inputMode = 'keyboard';
+		const len = orderedEntries.length;
+		const normalized = ((nextIndex % len) + len) % len;
+		activeIndex = normalized;
+		void tick().then(() => scrollRowIntoView(normalized));
+	}
+
+	function setActiveClampedByKeyboard(nextIndex: number) {
+		if (orderedEntries.length === 0) return;
+		inputMode = 'keyboard';
+		const clamped = Math.max(0, Math.min(orderedEntries.length - 1, nextIndex));
+		activeIndex = clamped;
+		void tick().then(() => scrollRowIntoView(clamped));
+	}
 
 	async function executeSearch(raw: string) {
 		const q = raw.trim();
@@ -510,6 +644,11 @@
 			const data = await searchApi.query(q, { limit: 50, signal: controller.signal });
 			if (controller.signal.aborted) return;
 			serverHits = Array.isArray(data) ? data : [];
+			inputMode = 'keyboard';
+			activeIndex = 0;
+			void tick().then(() => {
+				if (listEl) listEl.scrollTop = 0;
+			});
 		} catch (err: unknown) {
 			if (controller.signal.aborted) return;
 			const isCancel =
@@ -527,6 +666,7 @@
 	}
 
 	function handleInput() {
+		inputMode = 'keyboard';
 		activeIndex = 0;
 		if (debounceTimer) clearTimeout(debounceTimer);
 		const snapshot = query;
@@ -537,24 +677,37 @@
 		loading = true;
 		debounceTimer = setTimeout(() => {
 			void executeSearch(snapshot);
-		}, 160);
+		}, 150);
 	}
 
 	function selectScope(scope: ScopeId) {
 		activeScope = scope;
+		inputMode = 'keyboard';
 		activeIndex = 0;
 		inputEl?.focus();
+		void tick().then(() => {
+			if (listEl) listEl.scrollTop = 0;
+			tabEls[scope]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		});
 	}
 
 	function cycleScope(dir: 1 | -1) {
-		const idx = SCOPES.findIndex((s) => s.id === activeScope);
-		const next = SCOPES[(idx + dir + SCOPES.length) % SCOPES.length];
+		// When cycling via Tab, skip empty categories so keyboard users jump straight to tabs with hits.
+		const eligible = SCOPES.filter(
+			(s) => s.id === 'all' || s.id === activeScope || scopeCounts[s.id] > 0
+		);
+		const pool = eligible.length > 1 ? eligible : SCOPES;
+		const idx = pool.findIndex((s) => s.id === activeScope);
+		const next = pool[(idx + dir + pool.length) % pool.length];
 		if (next) selectScope(next.id);
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (e.isComposing) return;
+
 		if (e.key === 'Escape') {
 			e.preventDefault();
+			e.stopPropagation();
 			open = false;
 			return;
 		}
@@ -563,41 +716,103 @@
 			cycleScope(e.shiftKey ? -1 : 1);
 			return;
 		}
-		if (e.key === 'ArrowDown') {
+		if (e.key === 'ArrowDown' || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'n')) {
 			e.preventDefault();
-			if (visibleEntries.length > 0) {
-				activeIndex = (activeIndex + 1) % visibleEntries.length;
-			}
+			setActiveByKeyboard(activeIndex + 1);
 			return;
 		}
-		if (e.key === 'ArrowUp') {
+		if (e.key === 'ArrowUp' || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p')) {
 			e.preventDefault();
-			if (visibleEntries.length > 0) {
-				activeIndex = (activeIndex - 1 + visibleEntries.length) % visibleEntries.length;
-			}
+			setActiveByKeyboard(activeIndex - 1);
+			return;
+		}
+		if (e.key === 'PageDown') {
+			e.preventDefault();
+			setActiveClampedByKeyboard(activeIndex + 6);
+			return;
+		}
+		if (e.key === 'PageUp') {
+			e.preventDefault();
+			setActiveClampedByKeyboard(activeIndex - 6);
+			return;
+		}
+		if (e.key === 'Home' && (e.metaKey || e.ctrlKey || !query)) {
+			e.preventDefault();
+			setActiveClampedByKeyboard(0);
+			return;
+		}
+		if (e.key === 'End' && (e.metaKey || e.ctrlKey || !query)) {
+			e.preventDefault();
+			setActiveClampedByKeyboard(orderedEntries.length - 1);
 			return;
 		}
 		if (e.key === 'Enter') {
 			e.preventDefault();
-			const target = visibleEntries[activeIndex];
+			e.stopPropagation();
+			const target = orderedEntries[activeIndex];
 			if (target) {
 				target.action();
 			}
 		}
 	}
 
+	function handleListPointerMove(e: PointerEvent) {
+		if (Math.abs(e.clientX - lastPointerX) > 2 || Math.abs(e.clientY - lastPointerY) > 2) {
+			lastPointerX = e.clientX;
+			lastPointerY = e.clientY;
+			if (inputMode !== 'pointer') {
+				inputMode = 'pointer';
+			}
+		}
+	}
+
+	function handleRowPointerActivate(flatIdx: number) {
+		if (inputMode === 'pointer' && activeIndex !== flatIdx) {
+			activeIndex = flatIdx;
+		}
+	}
+
+	function isPointerOutsideDialog(e: PointerEvent): boolean {
+		if (!dialogEl) return false;
+		const r = dialogEl.getBoundingClientRect();
+		return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+	}
+
+	function handleDialogPointerDown(e: PointerEvent) {
+		pressedOutsideDialog = isPointerOutsideDialog(e);
+	}
+
+	function handleDialogPointerUp(e: PointerEvent) {
+		if (pressedOutsideDialog && isPointerOutsideDialog(e)) {
+			open = false;
+		}
+		pressedOutsideDialog = false;
+	}
+
 	function splitHighlight(text: string, rawQuery: string): Array<{ text: string; match: boolean }> {
 		const q = rawQuery.trim();
-		if (!q) return [{ text, match: false }];
-		const lower = text.toLowerCase();
-		const qLower = q.toLowerCase();
-		const idx = lower.indexOf(qLower);
-		if (idx === -1) return [{ text, match: false }];
-		return [
-			...(idx > 0 ? [{ text: text.slice(0, idx), match: false }] : []),
-			{ text: text.slice(idx, idx + q.length), match: true },
-			...(idx + q.length < text.length ? [{ text: text.slice(idx + q.length), match: false }] : [])
-		];
+		if (!q || !text) return [{ text, match: false }];
+		const tokens = Array.from(
+			new Set(
+				q
+					.split(/\s+/)
+					.map((t) => t.trim())
+					.filter((t) => t.length > 0)
+			)
+		).sort((a, b) => b.length - a.length);
+		if (tokens.length === 0) return [{ text, match: false }];
+
+		const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+		const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+		const parts = text.split(regex);
+		const lowerSet = new Set(tokens.map((t) => t.toLowerCase()));
+
+		return parts
+			.filter((p) => p.length > 0)
+			.map((p) => ({
+				text: p,
+				match: lowerSet.has(p.toLowerCase())
+			}));
 	}
 
 	function getBadgeTone(badge: string): string {
@@ -605,72 +820,121 @@
 		if (b.includes('out of stock') || b.includes('cancelled') || b.includes('inactive')) {
 			return 'bg-destructive/10 text-destructive border-destructive/20';
 		}
-		if (b.includes('completed') || b.includes('received') || b.includes('active') || b.includes('gold')) {
+		if (
+			b.includes('in stock') ||
+			b.includes('completed') ||
+			b.includes('received') ||
+			b.includes('active') ||
+			b.includes('gold')
+		) {
 			return 'bg-emerald-500/12 text-emerald-700 border-emerald-500/20 dark:text-emerald-300';
 		}
-		if (b.includes('pending') || b.includes('sent') || b.includes('draft') || b.includes('paused') || b.includes('silver')) {
+		if (
+			b.includes('low stock') ||
+			b.includes('pending') ||
+			b.includes('sent') ||
+			b.includes('draft') ||
+			b.includes('paused') ||
+			b.includes('silver')
+		) {
 			return 'bg-amber-500/12 text-amber-700 border-amber-500/20 dark:text-amber-300';
 		}
 		return 'bg-muted/80 text-muted-foreground border-border/70';
 	}
 
+	// Sync native <dialog> top-layer modal state with `open` prop.
 	$effect(() => {
+		const dlg = dialogEl;
+		if (!dlg) return;
+
 		if (open) {
 			recent = getRecent();
 			activeScope = 'all';
 			activeIndex = 0;
+			inputMode = 'keyboard';
+			lastPointerX = -1;
+			lastPointerY = -1;
+
+			if (!dlg.open) {
+				dlg.showModal();
+			}
 			void tick().then(() => {
+				if (listEl) listEl.scrollTop = 0;
 				inputEl?.focus();
 				inputEl?.select();
 			});
 		} else {
+			if (dlg.open) {
+				dlg.close();
+			}
 			if (debounceTimer) clearTimeout(debounceTimer);
+			if (announceTimer) clearTimeout(announceTimer);
 			if (activeAbort) activeAbort.abort();
 			query = '';
 			serverHits = [];
 			loading = false;
 			searchError = null;
+			liveAnnouncement = '';
 		}
 	});
 
+	// Keep `activeIndex` strictly within bounds whenever list shrinks.
 	$effect(() => {
-		if (activeIndex >= visibleEntries.length && visibleEntries.length > 0) {
+		if (orderedEntries.length === 0) {
+			activeIndex = 0;
+		} else if (activeIndex >= orderedEntries.length) {
 			activeIndex = 0;
 		}
-		const active = visibleEntries[activeIndex];
-		if (active) {
-			rowEls[active.key]?.scrollIntoView({ block: 'nearest' });
-		}
+	});
+
+	// Debounced polite screen-reader announcement for settled search counts.
+	$effect(() => {
+		if (!open) return;
+		const q = query.trim();
+		const count = orderedEntries.length;
+		const isLoading = loading;
+		if (announceTimer) clearTimeout(announceTimer);
+		if (!q || isLoading) return;
+		announceTimer = setTimeout(() => {
+			liveAnnouncement =
+				count === 0
+					? `No matches found for ${q}`
+					: `${count} ${count === 1 ? 'result' : 'results'} available for ${q}`;
+		}, 280);
 	});
 </script>
 
-{#if open}
-	<!-- Backdrop -->
-	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-	<div
-		class="spotlight-backdrop fixed inset-0 z-[100] flex items-start justify-center bg-slate-950/35 px-3 pt-[10vh] backdrop-blur-md sm:px-6 sm:pt-[12vh]"
-		role="dialog"
-		aria-modal="true"
-		aria-label="Global search and command center"
-		onclick={() => (open = false)}
-	>
-		<!-- Modal Shell -->
-		<div
-			class="spotlight-panel relative flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-[0_24px_70px_-15px_rgba(15,23,42,0.32)] backdrop-blur-2xl"
-			onclick={(e) => e.stopPropagation()}
-			onkeydown={handleKeydown}
-			role="document"
-		>
+<!-- Native top-layer modal dialog (auto inert background, focus containment, focus restoration, Esc dismissal) -->
+<dialog
+	bind:this={dialogEl}
+	{...({ closedby: 'any' } as Record<string, string>)}
+	aria-label="Global search and command center"
+	oncancel={(e) => {
+		e.preventDefault();
+		open = false;
+	}}
+	onclose={() => {
+		if (open) open = false;
+	}}
+	onpointerdown={handleDialogPointerDown}
+	onpointerup={handleDialogPointerUp}
+	onkeydown={handleKeydown}
+	class="spotlight-dialog"
+>
+	{#if open}
+		<div class="spotlight-panel relative flex w-full flex-col overflow-hidden rounded-2xl border border-border/90 bg-card text-card-foreground">
 			<!-- Subtle Luminous Top Accent Hairline -->
 			<div
-				class="pointer-events-none h-[2px] w-full opacity-80"
-				style="background: linear-gradient(90deg, hsl(var(--primary) / 0.15), hsl(var(--primary) / 0.85), hsl(186 72% 45% / 0.7), hsl(var(--primary) / 0.15));"
+				class="pointer-events-none h-[2px] w-full shrink-0"
+				style="background: linear-gradient(90deg, hsl(var(--primary) / 0.12), hsl(var(--primary) / 0.85), hsl(186 72% 45% / 0.72), hsl(var(--primary) / 0.12));"
 				aria-hidden="true"
 			></div>
 
 			<!-- Search Input Bar -->
-			<div class="flex items-center gap-3 border-b border-border/70 px-4 py-3.5">
-				<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+			<div class="relative flex items-center gap-3 border-b border-border/80 bg-card px-4 py-3.5">
+				<div
+					class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+				>
 					{#if loading}
 						<Loader2 class="h-4 w-4 animate-spin" aria-hidden="true" />
 					{:else}
@@ -683,11 +947,18 @@
 					bind:value={query}
 					oninput={handleInput}
 					type="text"
+					role="combobox"
+					aria-expanded="true"
+					aria-autocomplete="list"
+					aria-controls={LISTBOX_ID}
+					aria-activedescendant={activeOptionId}
+					aria-label="Search products, SKUs, customers, orders, POs, or pages"
 					autocomplete="off"
+					autocorrect="off"
+					autocapitalize="off"
 					spellcheck="false"
 					placeholder="Search products, SKUs, customers, orders, POs, or pages…"
-					aria-label="Global search"
-					class="min-w-0 flex-1 bg-transparent text-[15px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/80"
+					class="min-w-0 flex-1 bg-transparent text-[15px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/75"
 				/>
 
 				{#if query}
@@ -695,11 +966,14 @@
 						type="button"
 						onclick={() => {
 							query = '';
+							activeScope = 'all';
+							activeIndex = 0;
+							inputMode = 'keyboard';
 							void executeSearch('');
 							inputEl?.focus();
 						}}
 						aria-label="Clear search query"
-						class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+						class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
 					>
 						<X class="h-3.5 w-3.5" aria-hidden="true" />
 					</button>
@@ -708,36 +982,52 @@
 				<button
 					type="button"
 					onclick={() => (open = false)}
-					class="hidden shrink-0 items-center rounded-lg border border-border/80 bg-muted/60 px-2 py-1 font-mono text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+					aria-label="Close global search"
+					class="hidden shrink-0 items-center rounded-lg border border-border/90 bg-muted/70 px-2 py-1 font-mono text-[10px] font-semibold tracking-wide text-muted-foreground shadow-[0_1px_0_rgba(15,23,42,0.06)] transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary sm:inline-flex"
 				>
 					ESC
 				</button>
+
+				<!-- Non-disruptive top progress shimmer while refreshing hits -->
+				{#if loading && orderedEntries.length > 0}
+					<div
+						class="spotlight-progress pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] overflow-hidden"
+						aria-hidden="true"
+					>
+						<div class="spotlight-progress-bar h-full w-1/3 bg-primary/80"></div>
+					</div>
+				{/if}
 			</div>
 
 			<!-- Scope Filter Pills -->
 			<div
-				class="custom-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-border/60 bg-muted/25 px-4 py-2"
+				class="custom-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-border/70 bg-muted/35 px-4 py-2"
 				role="tablist"
-				aria-label="Search categories"
+				aria-label="Filter search by category"
 			>
 				{#each SCOPES as scope (scope.id)}
 					{@const count = scopeCounts[scope.id]}
 					{@const isActive = activeScope === scope.id}
+					{@const isDimmed = Boolean(query.trim()) && scope.id !== 'all' && count === 0 && !isActive}
 					<button
+						bind:this={tabEls[scope.id]}
 						type="button"
 						role="tab"
+						tabindex="-1"
 						aria-selected={isActive}
 						onclick={() => selectScope(scope.id)}
-						class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-150 {isActive
+						class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary {isActive
 							? 'bg-primary text-primary-foreground shadow-xs'
-							: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground'}"
+							: isDimmed
+								? 'text-muted-foreground/50 hover:bg-muted/60 hover:text-muted-foreground'
+								: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
 					>
 						<span>{scope.label}</span>
 						{#if query.trim() && count > 0}
 							<span
-								class="rounded-full px-1.5 py-0 font-mono text-[10px] {isActive
+								class="num-mono rounded-full px-1.5 py-0 text-[10px] font-semibold {isActive
 									? 'bg-white/20 text-primary-foreground'
-									: 'bg-muted text-muted-foreground'}"
+									: 'bg-background/90 text-muted-foreground ring-1 ring-border/70'}"
 							>
 								{count}
 							</span>
@@ -747,54 +1037,100 @@
 			</div>
 
 			<!-- Results Body -->
-			<div class="custom-scrollbar max-h-[min(56vh,460px)] overflow-y-auto p-2">
+			<div
+				bind:this={listEl}
+				id={LISTBOX_ID}
+				role="listbox"
+				aria-label="Search results"
+				onpointermove={handleListPointerMove}
+				class="cmd-listbox custom-scrollbar max-h-[min(56vh,460px)] overflow-y-auto bg-card px-2 py-2 {inputMode === 'keyboard'
+					? 'is-kb-nav'
+					: ''}"
+			>
 				{#if searchError}
-					<div class="flex flex-col items-center justify-center px-6 py-10 text-center">
+					<div class="flex flex-col items-center justify-center px-6 py-10 text-center" role="alert">
 						<p class="text-sm font-medium text-destructive">{searchError}</p>
 						<button
 							type="button"
 							onclick={() => void executeSearch(query)}
-							class="mt-2 rounded-lg bg-muted px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/80"
+							class="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
 						>
+							<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
 							Retry Search
 						</button>
 					</div>
-				{:else if visibleEntries.length === 0}
+				{:else if orderedEntries.length === 0}
 					<div class="flex flex-col items-center justify-center px-6 py-12 text-center">
 						{#if loading}
-							<Loader2 class="h-6 w-6 animate-spin text-primary/70" aria-hidden="true" />
-							<p class="mt-3 text-sm font-medium text-foreground">Searching Quantify…</p>
+							<Loader2 class="h-6 w-6 animate-spin text-primary/80" aria-hidden="true" />
+							<p class="mt-3 text-sm font-semibold text-foreground">Searching Quantify…</p>
 							<p class="mt-1 text-xs text-muted-foreground">
-								Scanning products, customers, orders, POs, and pricing
+								Scanning products, SKUs, customers, orders, POs, and pricing
 							</p>
 						{:else}
-							<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-muted/70 text-muted-foreground">
+							<div
+								class="flex h-11 w-11 items-center justify-center rounded-2xl bg-muted text-muted-foreground"
+							>
 								<Search class="h-5 w-5" aria-hidden="true" />
 							</div>
 							<p class="mt-3 text-sm font-semibold text-foreground">
-								No matches for “{query.trim()}”
+								{#if activeScope !== 'all' && scopeCounts.all > 0}
+									No {SCOPES.find((s) => s.id === activeScope)?.label.toLowerCase()} match “{query.trim()}”
+								{:else}
+									No matches for “{query.trim()}”
+								{/if}
 							</p>
 							<p class="mt-1 max-w-xs text-xs text-muted-foreground">
-								Try a product SKU, barcode, customer name or phone, order number, PO ID (e.g.
-								<span class="font-mono text-foreground">PO-1</span>), or switch filter tab with
-								<kbd class="rounded border border-border bg-muted px-1 font-mono text-[10px]">Tab</kbd>.
+								{#if activeScope !== 'all' && scopeCounts.all > 0}
+									Found {scopeCounts.all} {scopeCounts.all === 1 ? 'result' : 'results'} in other
+									categories.
+								{:else}
+									Try a product name, SKU, barcode, customer phone, order number, or switch tabs with
+									<kbd class="rounded border border-border bg-muted px-1 font-mono text-[10px]">Tab</kbd>.
+								{/if}
 							</p>
+							{#if activeScope !== 'all' && scopeCounts.all > 0}
+								<button
+									type="button"
+									onclick={() => selectScope('all')}
+									class="mt-3 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90"
+								>
+									Show all {scopeCounts.all} results
+								</button>
+							{/if}
 						{/if}
 					</div>
 				{:else}
-					<div class="space-y-3 py-1">
-						{#each groupedVisible as bucket (bucket.group)}
-							<div>
-								<div class="flex items-center justify-between px-2.5 pb-1">
-									<span class="text-[10.5px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
-										{bucket.group}
-									</span>
+					<div class="space-y-2 pb-1">
+						{#each groupedVisible as bucket, bucketIdx (bucket.group)}
+							<div
+								role="group"
+								aria-labelledby={bucket.groupId}
+								class={bucketIdx > 0 ? 'border-t border-border/55 pt-2' : ''}
+							>
+								<div class="flex items-center justify-between px-2.5 pt-0.5 pb-1.5">
+									<div class="flex items-center gap-2">
+										<span
+											id={bucket.groupId}
+											class="text-[10.5px] font-semibold tracking-[0.11em] text-muted-foreground uppercase"
+										>
+											{bucket.group}
+										</span>
+										<span
+											class="num-mono rounded-md bg-muted/90 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+										>
+											{bucket.items.length}
+										</span>
+									</div>
 									{#if bucket.group === 'Recent' && recent.length > 0}
 										<button
 											type="button"
+											tabindex="-1"
 											onclick={() => {
 												clearRecent();
 												recent = [];
+												activeIndex = 0;
+												inputEl?.focus();
 											}}
 											class="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
 										>
@@ -804,23 +1140,39 @@
 								</div>
 
 								<div class="space-y-0.5">
-									{#each bucket.items as { entry, flatIdx } (entry.key)}
+									{#each bucket.items as { entry, flatIdx, optionId } (entry.key)}
 										{@const isSelected = flatIdx === activeIndex}
 										{@const cfg = ENTITY_META[entry.entityType] ?? ENTITY_META.page}
-										{@const Icon = bucket.group === 'Recent' ? History : cfg.icon}
+										{@const Icon = entry.icon ?? (bucket.group === 'Recent' ? History : cfg.icon)}
+										{@const iconTint = entry.tint ?? cfg.tint}
 										{@const titleParts = splitHighlight(entry.title, query)}
+										{@const subtitleParts = entry.subtitle ? splitHighlight(entry.subtitle, query) : []}
 										<button
-											bind:this={rowEls[entry.key]}
+											id={optionId}
+											role="option"
+											aria-selected={isSelected}
+											tabindex="-1"
 											type="button"
-											onmouseenter={() => (activeIndex = flatIdx)}
+											data-flat-index={flatIdx}
+											data-active={isSelected ? 'true' : undefined}
+											onpointerenter={() => handleRowPointerActivate(flatIdx)}
+											onpointermove={() => handleRowPointerActivate(flatIdx)}
 											onclick={() => entry.action()}
-											class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-100 {isSelected
-												? 'bg-primary/[0.085] text-foreground ring-1 ring-inset ring-primary/25'
-												: 'text-foreground hover:bg-muted/60'}"
+											class="cmd-row group relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-75 {isSelected
+												? 'bg-primary/[0.09] text-foreground ring-1 ring-inset ring-primary/25 dark:bg-primary/[0.16] dark:ring-primary/35'
+												: 'text-foreground'}"
 										>
+											<!-- Crisp Left Active Indicator Bar -->
+											<span
+												class="pointer-events-none absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full transition-opacity duration-75 {isSelected
+													? 'bg-primary opacity-100'
+													: 'opacity-0'}"
+												aria-hidden="true"
+											></span>
+
 											<!-- Semantic Tinted Icon Badge -->
 											<div
-												class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-150 {cfg.tint} {isSelected
+												class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-100 {iconTint} {isSelected
 													? 'scale-[1.03]'
 													: ''}"
 											>
@@ -830,10 +1182,15 @@
 											<!-- Primary Title & Subtitle -->
 											<div class="min-w-0 flex-1">
 												<div class="flex items-center gap-2">
-													<span class="truncate text-[13.5px] font-semibold tracking-[-0.005em] text-foreground">
+													<span
+														class="truncate text-[13.5px] font-semibold tracking-[-0.005em] text-foreground"
+													>
 														{#each titleParts as part}
 															{#if part.match}
-																<mark class="rounded bg-primary/20 px-0.5 text-foreground">{part.text}</mark>
+																<mark
+																	class="rounded-[3px] bg-primary/18 px-0.5 font-semibold text-foreground dark:bg-primary/30"
+																	>{part.text}</mark
+																>
 															{:else}
 																{part.text}
 															{/if}
@@ -842,36 +1199,45 @@
 												</div>
 												{#if entry.subtitle}
 													<p class="truncate text-[11.5px] text-muted-foreground">
-														{entry.subtitle}
+														{#each subtitleParts as part}
+															{#if part.match}
+																<mark
+																	class="rounded-[3px] bg-primary/15 px-0.5 font-medium text-foreground dark:bg-primary/25"
+																	>{part.text}</mark
+																>
+															{:else}
+																{part.text}
+															{/if}
+														{/each}
 													</p>
 												{/if}
 											</div>
 
-											<!-- Right-Aligned Metadata & Status Badge -->
+											<!-- Right-Aligned Metadata, Status Badge & Action Cue -->
 											<div class="flex shrink-0 items-center gap-2">
 												{#if entry.meta}
-													<span class="num-mono hidden text-xs font-semibold text-foreground sm:inline">
+													<span
+														class="num-mono hidden text-xs font-semibold whitespace-nowrap text-foreground sm:inline"
+													>
 														{entry.meta}
 													</span>
 												{/if}
 												{#if entry.badge}
 													<span
-														class="rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap {getBadgeTone(entry.badge)}"
+														class="rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap {getBadgeTone(
+															entry.badge
+														)}"
 													>
 														{entry.badge}
 													</span>
 												{/if}
 												<span
-													class="flex h-6 w-6 items-center justify-center rounded-md transition-opacity {isSelected
-														? 'bg-primary/12 text-primary opacity-100'
-														: 'text-muted-foreground opacity-0 group-hover:opacity-60'}"
+													class="flex h-6 min-w-6 items-center justify-center rounded-md px-1 transition-opacity duration-75 {isSelected
+														? 'bg-primary text-primary-foreground opacity-100 shadow-2xs'
+														: 'opacity-0'}"
 													aria-hidden="true"
 												>
-													{#if isSelected}
-														<CornerDownLeft class="h-3.5 w-3.5" />
-													{:else}
-														<ArrowRight class="h-3.5 w-3.5" />
-													{/if}
+													<CornerDownLeft class="h-3 w-3" />
 												</span>
 											</div>
 										</button>
@@ -885,46 +1251,124 @@
 
 			<!-- Keyboard Hint Footer -->
 			<div
-				class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/35 px-4 py-2 text-[11px] text-muted-foreground"
+				class="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground"
 			>
 				<div class="flex flex-wrap items-center gap-3">
-					<span class="inline-flex items-center gap-1">
-						<kbd class="rounded border border-border bg-card px-1 py-0.5 font-mono text-[10px]">↑↓</kbd>
+					<span class="inline-flex items-center gap-1.5">
+						<kbd class="cmd-kbd">↑↓</kbd>
 						<span>Navigate</span>
 					</span>
-					<span class="inline-flex items-center gap-1">
-						<kbd class="rounded border border-border bg-card px-1 py-0.5 font-mono text-[10px]">↵</kbd>
+					<span class="inline-flex items-center gap-1.5">
+						<kbd class="cmd-kbd">↵</kbd>
 						<span>Open</span>
 					</span>
-					<span class="inline-flex items-center gap-1">
-						<kbd class="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px]">Tab</kbd>
+					<span class="inline-flex items-center gap-1.5">
+						<kbd class="cmd-kbd">Tab</kbd>
 						<span>Filter</span>
 					</span>
-					<span class="hidden items-center gap-1 sm:inline-flex">
-						<kbd class="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px]">Esc</kbd>
+					<span class="hidden items-center gap-1.5 sm:inline-flex">
+						<kbd class="cmd-kbd">Esc</kbd>
 						<span>Close</span>
 					</span>
 				</div>
 
-				<div class="font-mono text-[10.5px] text-muted-foreground">
-					{#if query.trim()}
-						{visibleEntries.length} {visibleEntries.length === 1 ? 'result' : 'results'}
-					{:else}
-						Global Search · Quantify
+				<div class="num-mono flex items-center gap-2 text-[10.5px] font-medium text-muted-foreground">
+					{#if orderedEntries.length > 0}
+						<span>{activeIndex + 1} / {orderedEntries.length}</span>
+						{#if query.trim()}
+							<span class="text-border" aria-hidden="true">·</span>
+							<span>{orderedEntries.length} {orderedEntries.length === 1 ? 'result' : 'results'}</span>
+						{/if}
+					{:else if !query.trim()}
+						<span>Global Search · Quantify</span>
 					{/if}
 				</div>
 			</div>
+
+			<!-- Screen reader live status -->
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{liveAnnouncement}
+			</div>
 		</div>
-	</div>
-{/if}
+	{/if}
+</dialog>
 
 <style>
+	.spotlight-dialog {
+		margin: 0 auto;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		max-width: min(44rem, calc(100vw - 1.5rem));
+		width: 100%;
+		overflow: visible;
+		color: inherit;
+		inset: 0;
+		top: min(11vh, 96px);
+		bottom: auto;
+	}
+
+	.spotlight-dialog:modal {
+		overscroll-behavior: contain;
+	}
+
+	.spotlight-dialog::backdrop {
+		background: rgb(15 23 42 / 0.42);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		overflow: hidden;
+		overscroll-behavior: contain;
+	}
+
+	.spotlight-panel {
+		box-shadow:
+			0 28px 72px -16px rgb(15 23 42 / 0.34),
+			0 8px 20px -6px rgb(15 23 42 / 0.14),
+			0 0 0 1px rgb(15 23 42 / 0.04);
+	}
+
+	:global(.dark) .spotlight-panel {
+		box-shadow:
+			0 28px 72px -14px rgb(0 0 0 / 0.65),
+			0 8px 24px -6px rgb(0 0 0 / 0.45),
+			inset 0 1px 0 0 rgb(255 255 255 / 0.06);
+	}
+
+	.cmd-row {
+		scroll-margin-top: 38px;
+		scroll-margin-bottom: 10px;
+	}
+
+	/* Suppress passive hover highlight during keyboard navigation so only one row is highlighted. */
+	.cmd-listbox:not(.is-kb-nav) .cmd-row:not([data-active='true']):hover {
+		background-color: hsl(var(--muted) / 0.65);
+	}
+
+	.cmd-kbd {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 5px;
+		border: 1px solid hsl(var(--border));
+		background: hsl(var(--card));
+		padding: 1px 5px;
+		font-family: var(--font-mono);
+		font-size: 10px;
+		font-weight: 500;
+		line-height: 1.35;
+		color: hsl(var(--foreground) / 0.8);
+		box-shadow: 0 1px 0 hsl(var(--border));
+	}
+
 	@media (prefers-reduced-motion: no-preference) {
-		.spotlight-backdrop {
+		.spotlight-dialog::backdrop {
 			animation: spotlightFade 140ms ease-out;
 		}
 		.spotlight-panel {
-			animation: spotlightPop 170ms cubic-bezier(0.22, 1, 0.36, 1);
+			animation: spotlightPop 165ms cubic-bezier(0.22, 1, 0.36, 1);
+		}
+		.spotlight-progress-bar {
+			animation: spotlightShimmer 900ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
 		}
 	}
 
@@ -945,6 +1389,15 @@
 		to {
 			opacity: 1;
 			transform: translateY(0) scale(1);
+		}
+	}
+
+	@keyframes spotlightShimmer {
+		0% {
+			transform: translateX(-100%);
+		}
+		100% {
+			transform: translateX(400%);
 		}
 	}
 </style>

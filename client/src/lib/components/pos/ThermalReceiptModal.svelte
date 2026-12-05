@@ -71,6 +71,26 @@
 	let thermalSheetEl = $state<HTMLDivElement | null>(null);
 	let pdfSheetEl = $state<HTMLDivElement | null>(null);
 
+	const money = $derived.by(() => {
+		void $settings.currency_code;
+		void $settings.locale;
+		return (n: number) => formatCurrency(Number.isFinite(n) ? n : 0);
+	});
+
+	// If order.Subtotal is already net of Discounts (Subtotal + Tax == TotalAmount),
+	// show Gross Subtotal = Subtotal + Discount so Subtotal − Discounts + Tax = Total Due reconciles cleanly.
+	const subtotalDisplay = $derived.by(() => {
+		if (!order) return { label: 'Subtotal', amount: 0 };
+		const sub = Number(order.Subtotal) || 0;
+		const disc = Number(order.DiscountAmount) || 0;
+		const tax = Number(order.TaxAmount) || 0;
+		const tot = Number(order.TotalAmount) || 0;
+		if (disc > 0.005 && Math.abs(sub + tax - tot) < 0.05) {
+			return { label: 'Subtotal (Gross)', amount: sub + disc };
+		}
+		return { label: 'Subtotal', amount: sub };
+	});
+
 	const showSku = $derived($settings.print_show_sku !== 'false');
 	const showWarranty = $derived($settings.warranty_print_on_receipt !== 'false');
 	const warrantyFooter = $derived(($settings.warranty_terms_footer as string | undefined) || '');
@@ -539,24 +559,24 @@
 
 						<div class="mt-2 space-y-0.5 border-b border-dashed border-neutral-400 pb-2 text-[11px]">
 							<div class="flex justify-between">
-								<span>Subtotal (Net)</span>
-								<span>{formatCurrency(order.Subtotal)}</span>
+								<span>{subtotalDisplay.label}</span>
+								<span>{money(subtotalDisplay.amount)}</span>
 							</div>
 							{#if (order.DiscountAmount || 0) > 0}
 								<div class="flex justify-between">
 									<span>Discounts</span>
-									<span>-{formatCurrency(order.DiscountAmount || 0)}</span>
+									<span>-{money(order.DiscountAmount || 0)}</span>
 								</div>
 							{/if}
 							{#if showTax || (order.TaxAmount || 0) > 0}
 								<div class="flex justify-between">
 									<span>Tax / VAT</span>
-									<span>{formatCurrency(order.TaxAmount)}</span>
+									<span>{money(order.TaxAmount)}</span>
 								</div>
 							{/if}
 							<div class="mt-1 flex justify-between border-t border-neutral-300 pt-1 text-xs font-bold">
 								<span>TOTAL</span>
-								<span>{formatCurrency(order.TotalAmount)}</span>
+								<span>{money(order.TotalAmount)}</span>
 							</div>
 						</div>
 
@@ -671,46 +691,46 @@
 						</div>
 
 						<!-- Line Items Table -->
-						<div class="mt-6">
-							<table>
+						<div class="mt-6 overflow-x-auto">
+							<table class="w-full border-collapse text-xs">
 								<thead>
-									<tr>
-										<th class="text-left" style="width: 36px;">#</th>
-										<th class="text-left">Item</th>
-										<th class="text-right">Qty</th>
-										<th class="text-right">Unit Price</th>
+									<tr class="border-b-2 border-slate-200 bg-slate-50/80 text-[10px] font-semibold tracking-wider text-slate-600 uppercase">
+										<th class="px-2.5 py-2 text-left" style="width: 34px;">#</th>
+										<th class="px-2.5 py-2 text-left">Item</th>
+										<th class="px-2.5 py-2 text-right whitespace-nowrap">Qty</th>
+										<th class="px-2.5 py-2 text-right whitespace-nowrap">Unit Price</th>
 										{#if showTax}
-											<th class="text-right">Tax</th>
+											<th class="px-2.5 py-2 text-right whitespace-nowrap">Tax</th>
 										{/if}
-										<th class="text-right">Amount</th>
+										<th class="px-2.5 py-2 text-right whitespace-nowrap">Amount</th>
 									</tr>
 								</thead>
-								<tbody>
+								<tbody class="divide-y divide-slate-100">
 									{#each order.OrderItems ?? [] as item, i (item.ID ?? i)}
 										<tr>
-											<td class="num-mono text-slate-500">{i + 1}</td>
-											<td>
+											<td class="num-mono px-2.5 py-2.5 align-top text-slate-500">{i + 1}</td>
+											<td class="px-2.5 py-2.5 align-top">
 												<div class="font-medium text-slate-900">{item.Product?.Name || 'Item'}</div>
 												{#if showSku && item.Product?.SKU}
-													<div class="num-mono text-[10px] text-slate-500">SKU: {item.Product.SKU}</div>
+													<div class="num-mono mt-0.5 text-[10px] text-slate-500">SKU: {item.Product.SKU}</div>
 												{/if}
 												{#if item.SerialNumbers}
-													<div class="num-mono text-[10px] text-slate-600">S/N: {item.SerialNumbers.split(',').join(', ')}</div>
+													<div class="num-mono mt-0.5 text-[10px] text-slate-600">S/N: {item.SerialNumbers.split(',').join(', ')}</div>
 												{/if}
 												{#if showWarranty && item.Warranties && item.Warranties.length > 0}
-													<div class="text-[10px] text-emerald-700">
+													<div class="mt-0.5 text-[10px] text-emerald-700">
 														Warranty to {warrantyDate(item.Warranties[0].EndDate)} · {item.Warranties
 															.map((w) => w.WarrantyNumber)
 															.join(', ')}
 													</div>
 												{/if}
 											</td>
-											<td class="num-mono text-right">
+											<td class="num-mono px-2.5 py-2.5 text-right align-top whitespace-nowrap">
 												{formatQty(item.Quantity)} <span class="text-slate-500">{item.Unit?.Symbol || 'pc'}</span>
 											</td>
-											<td class="num-mono text-right">{formatCurrency(item.UnitPrice)}</td>
+											<td class="num-mono px-2.5 py-2.5 text-right align-top whitespace-nowrap">{money(item.UnitPrice)}</td>
 											{#if showTax}
-												<td class="num-mono text-right text-slate-600">
+												<td class="num-mono px-2.5 py-2.5 text-right align-top whitespace-nowrap text-slate-600">
 													{#if item.TaxRate && item.TaxRate > 0}
 														{item.TaxRate}%{item.TaxInclusive ? ' incl' : ''}
 													{:else}
@@ -718,8 +738,8 @@
 													{/if}
 												</td>
 											{/if}
-											<td class="num-mono text-right font-semibold text-slate-900">
-												{formatCurrency(item.TotalPrice)}
+											<td class="num-mono px-2.5 py-2.5 text-right align-top font-semibold whitespace-nowrap text-slate-900">
+												{money(item.TotalPrice)}
 											</td>
 										</tr>
 									{/each}
@@ -731,14 +751,14 @@
 						<div class="mt-6 flex justify-end">
 							<div class="w-64 space-y-1.5 text-xs">
 								<div class="flex justify-between text-slate-600">
-									<span>Subtotal (Net)</span>
-									<span class="num-mono font-medium text-slate-900">{formatCurrency(order.Subtotal)}</span>
+									<span>{subtotalDisplay.label}</span>
+									<span class="num-mono font-medium text-slate-900">{money(subtotalDisplay.amount)}</span>
 								</div>
 								{#if (order.DiscountAmount || 0) > 0}
 									<div class="flex justify-between text-slate-600">
 										<span>Discounts</span>
 										<span class="num-mono font-medium text-emerald-700">
-											-{formatCurrency(order.DiscountAmount || 0)}
+											-{money(order.DiscountAmount || 0)}
 										</span>
 									</div>
 								{/if}

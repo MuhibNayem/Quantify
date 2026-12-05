@@ -83,6 +83,11 @@
 	let creatingCategory = $state(false);
 	let lookupSeq = 0;
 	let lastLookedUp = '';
+	// Optional Opening Stock (when creating a new product — eliminates separate Receive Batch step)
+	let openingQty = $state<string>('');
+	let openingUnitCost = $state<string>('');
+	let openingBatchNumber = $state<string>('');
+	let openingExpiryDate = $state<string>('');
 
 	function resetLookup() {
 		globalInfo = null;
@@ -603,6 +608,21 @@
 					return;
 				}
 
+				const parsedOpeningQty = parseFloat(String(openingQty ?? '').trim());
+				const parsedOpeningCost = parseFloat(String(openingUnitCost ?? '').trim());
+				const openingStockPayload =
+					!editing && Number.isFinite(parsedOpeningQty) && parsedOpeningQty > 0
+						? {
+								quantity: parsedOpeningQty,
+								locationId: data.locationId ? Number(data.locationId) : undefined,
+								unitCost: Number.isFinite(parsedOpeningCost)
+									? parsedOpeningCost
+									: data.purchasePrice || 0,
+								batchNumber: String(openingBatchNumber ?? '').trim() || undefined,
+								expiryDate: String(openingExpiryDate ?? '').trim() || undefined
+							}
+						: undefined;
+
 				const payload = {
 					sku: data.sku,
 					name: data.name,
@@ -628,7 +648,8 @@
 					warrantyType: warrantyDays > 0 ? warrantyType : '',
 					warrantyProvider: warrantyDays > 0 ? warrantyProvider : '',
 					warrantyTerms: warrantyTerms.trim(),
-					serialTracking
+					serialTracking,
+					openingStock: openingStockPayload
 				};
 
 				saving = true;
@@ -642,6 +663,10 @@
 					if (!editing) await rememberChoice();
 					resetLookup();
 					reset();
+					openingQty = '';
+					openingUnitCost = '';
+					openingBatchNumber = '';
+					openingExpiryDate = '';
 					subCategories = [];
 					open = false;
 					onsaved();
@@ -1262,6 +1287,56 @@
 					<p class="field-hint">Use “Required” for phones, laptops and appliances so each unit's warranty can be found by its serial or IMEI.</p>
 				</div>
 			</fieldset>
+
+			{#if !editing}
+				<fieldset class="form-section space-y-4">
+					<legend class="form-legend">Opening Stock (Optional)</legend>
+					<p class="text-xs text-muted-foreground">
+						Already have units on the shelf? Enter an opening quantity here to post the initial FIFO batch automatically when you save — ready to sell at POS immediately.
+					</p>
+					<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+						<div>
+							<label class="field-label" for="prod-opening-qty">Initial On-Hand Quantity</label>
+							<Input
+								id="prod-opening-qty"
+								type="number"
+								step="any"
+								min="0"
+								bind:value={openingQty}
+								placeholder="e.g. 25"
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="prod-opening-cost">Opening Unit Cost</label>
+							<Input
+								id="prod-opening-cost"
+								type="number"
+								step="any"
+								min="0"
+								bind:value={openingUnitCost}
+								placeholder={$form.purchasePrice ? `Defaults to ${$form.purchasePrice}` : 'Defaults to Purchase Price'}
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="prod-opening-batch">Batch / Lot Code (optional)</label>
+							<Input
+								id="prod-opening-batch"
+								type="text"
+								bind:value={openingBatchNumber}
+								placeholder="Auto-generated if blank"
+							/>
+						</div>
+						<div>
+							<label class="field-label" for="prod-opening-expiry">Expiry Date (optional)</label>
+							<Input
+								id="prod-opening-expiry"
+								type="date"
+								bind:value={openingExpiryDate}
+							/>
+						</div>
+					</div>
+				</fieldset>
+			{/if}
 		</form>
 
 		<!-- Selling & Purchasing Units Section (when editing existing product) -->

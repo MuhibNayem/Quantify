@@ -198,6 +198,8 @@
 		</div>
 	{:else}
 		<EntityTable
+			caption="Sub-categories catalog"
+			itemLabel="sub-categories"
 			data={subCategories.filter((sc) => sc.CategoryID === Number(selectedCategoryFilter))}
 			columns={subCategoryColumns}
 			{loading}

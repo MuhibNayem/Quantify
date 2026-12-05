@@ -49,18 +49,18 @@
 </script>
 
 {#snippet body()}
-	<div class="grid grid-cols-3 gap-2">
-		<div>
+	<div class="grid {compact ? 'grid-cols-2 gap-2.5' : 'grid-cols-3 gap-3'}">
+		<div class="min-w-0">
 			<p class="text-[11px] text-muted-foreground">Sales</p>
-			<p class="num-mono text-lg font-semibold">{money(totals?.revenue ?? 0)}</p>
+			<p class="truncate font-sans tabular-nums tracking-tight {compact ? 'text-sm' : 'text-lg'} font-bold" title={money(totals?.revenue ?? 0)}>{money(totals?.revenue ?? 0)}</p>
 		</div>
-		<div>
+		<div class="min-w-0">
 			<p class="text-[11px] text-muted-foreground">Profit</p>
-			<p class="num-mono text-lg font-semibold {(totals?.profit ?? 0) < 0 ? 'text-destructive' : 'text-emerald-600'}">{money(totals?.profit ?? 0)}</p>
+			<p class="truncate font-sans tabular-nums tracking-tight {compact ? 'text-sm' : 'text-lg'} font-bold {(totals?.profit ?? 0) < 0 ? 'text-destructive' : 'text-emerald-600'}" title={money(totals?.profit ?? 0)}>{money(totals?.profit ?? 0)}</p>
 		</div>
-		<div>
+		<div class="min-w-0 {compact ? 'col-span-2 flex items-baseline justify-between border-t border-border/50 pt-1.5' : ''}">
 			<p class="text-[11px] text-muted-foreground">Margin</p>
-			<p class="num-mono text-lg font-semibold">{(totals?.marginPercent ?? 0).toFixed(1)}%</p>
+			<p class="font-sans tabular-nums tracking-tight {compact ? 'text-sm' : 'text-lg'} font-bold">{(totals?.marginPercent ?? 0).toFixed(1)}%</p>
 		</div>
 	</div>
 	<p class="mt-1 text-[11px] text-muted-foreground">

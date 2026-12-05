@@ -1,8 +1,17 @@
 <script lang="ts" generics="T extends Record<string, any>">
-	import { onDestroy, tick, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox';
-	import { Pagination, type DataGridSort } from '$lib/components/ui/data-grid';
-	import { Check, ListFilter, Rows3, Search, X } from 'lucide-svelte';
+	import {
+		Pagination,
+		buildGridStorageKey,
+		clearColumnWidths,
+		loadColumnWidths,
+		measureAutoFitColumnWidth,
+		saveColumnWidths,
+		snapshotRenderedWidths,
+		type DataGridSort
+	} from '$lib/components/ui/data-grid';
+	import { Check, ListFilter, RotateCcw, Rows3, Search, X } from 'lucide-svelte';
 
 	type Column = {
 		accessorKey?: keyof T | string;
@@ -70,6 +79,147 @@
 	let quickFilter = $state('');
 	let density = $state<'comfortable' | 'compact'>('comfortable');
 	let statusAnnouncement = $state('');
+
+	// Resizable columns (shared helper with DataGrid)
+	let tableRef = $state<HTMLTableElement | null>(null);
+	let scrollRegionRef = $state<HTMLDivElement | null>(null);
+	let columnWidths = $state<Record<string, number>>({});
+	let resizingKey = $state<string | null>(null);
+	let guideLeft = $state<number | null>(null);
+	let lastResizeEndAt = 0;
+	let activeDrag: {
+		key: string;
+		label: string;
+		startX: number;
+		startWidth: number;
+	} | null = null;
+
+	const allColKeys = $derived(columns.map((c, idx) => String(c.accessorKey ?? c.header ?? idx)));
+	const resolvedStorageKey = $derived(buildGridStorageKey(undefined, caption, allColKeys));
+	const hasCustomWidths = $derived(Object.keys(columnWidths).length > 0);
+	const totalCustomWidth = $derived.by(() => {
+		if (!hasCustomWidths) return 0;
+		return (
+			(selectable ? 48 : 0) +
+			allColKeys.reduce((sum, key) => sum + (columnWidths[key] ?? 140), 0)
+		);
+	});
+
+	onMount(() => {
+		const saved = loadColumnWidths(resolvedStorageKey, new Set(allColKeys));
+		if (Object.keys(saved).length > 0) {
+			columnWidths = saved;
+		}
+	});
+
+	function ensureSnapshottedWidths(): Record<string, number> {
+		const snap = snapshotRenderedWidths(tableRef, allColKeys, selectable ? 1 : 0);
+		const merged: Record<string, number> = { ...snap, ...columnWidths };
+		for (const k of allColKeys) {
+			if (!merged[k]) merged[k] = 140;
+		}
+		return merged;
+	}
+
+	function updateGuidePosition(colIdx: number, explicitWidth?: number) {
+		if (!tableRef || !scrollRegionRef) return;
+		const domIdx = colIdx + (selectable ? 1 : 0);
+		const th = tableRef.querySelectorAll<HTMLTableCellElement>('thead tr:first-child > th')[domIdx];
+		if (!th) return;
+		const srRect = scrollRegionRef.getBoundingClientRect();
+		const thRect = th.getBoundingClientRect();
+		const rightEdge =
+			explicitWidth !== undefined ? thRect.left + explicitWidth : thRect.right;
+		guideLeft = Math.round(rightEdge - srRect.left + scrollRegionRef.scrollLeft);
+	}
+
+	function startColumnResize(col: Column, idx: number, event: PointerEvent) {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const key = colKey(col, idx);
+		const base = ensureSnapshottedWidths();
+		columnWidths = base;
+		const startWidth = Math.max(72, base[key] ?? 140);
+		activeDrag = {
+			key,
+			label: col.header,
+			startX: event.clientX,
+			startWidth
+		};
+		resizingKey = key;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		updateGuidePosition(idx, startWidth);
+	}
+
+	function moveColumnResize(idx: number, event: PointerEvent) {
+		if (!activeDrag) return;
+		event.preventDefault();
+		const nextW = Math.max(72, Math.min(720, Math.round(activeDrag.startWidth + (event.clientX - activeDrag.startX))));
+		if (columnWidths[activeDrag.key] !== nextW) {
+			columnWidths = { ...columnWidths, [activeDrag.key]: nextW };
+			updateGuidePosition(idx, nextW);
+		}
+	}
+
+	function endColumnResize(event: PointerEvent) {
+		if (!activeDrag) return;
+		const finished = activeDrag;
+		activeDrag = null;
+		resizingKey = null;
+		guideLeft = null;
+		lastResizeEndAt = Date.now();
+		try {
+			const el = event.currentTarget as HTMLElement;
+			if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+		} catch {
+			// ignore
+		}
+		saveColumnWidths(resolvedStorageKey, columnWidths);
+		statusAnnouncement = `Resized ${finished.label} column to ${columnWidths[finished.key]} pixels`;
+	}
+
+	function autoFitColumn(col: Column, idx: number, event: MouseEvent) {
+		event.preventDefault();
+		event.stopPropagation();
+		window.getSelection()?.removeAllRanges();
+		const key = colKey(col, idx);
+		const base = ensureSnapshottedWidths();
+		const ideal = measureAutoFitColumnWidth(tableRef, idx + (selectable ? 1 : 0), 72, 560);
+		columnWidths = { ...base, [key]: ideal };
+		saveColumnWidths(resolvedStorageKey, columnWidths);
+		lastResizeEndAt = Date.now();
+		statusAnnouncement = `Auto-fitted ${col.header} column to ${ideal} pixels`;
+	}
+
+	function handleResizeKeydown(col: Column, idx: number, event: KeyboardEvent) {
+		const key = colKey(col, idx);
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+			event.preventDefault();
+			event.stopPropagation();
+			const base = ensureSnapshottedWidths();
+			const step = event.shiftKey ? 48 : 16;
+			const delta = event.key === 'ArrowRight' ? step : -step;
+			const nextW = Math.max(72, Math.min(720, Math.round((base[key] ?? 140) + delta)));
+			columnWidths = { ...base, [key]: nextW };
+			saveColumnWidths(resolvedStorageKey, columnWidths);
+			statusAnnouncement = `${col.header} column width ${nextW} pixels`;
+		} else if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			event.stopPropagation();
+			const base = ensureSnapshottedWidths();
+			const ideal = measureAutoFitColumnWidth(tableRef, idx + (selectable ? 1 : 0), 72, 560);
+			columnWidths = { ...base, [key]: ideal };
+			saveColumnWidths(resolvedStorageKey, columnWidths);
+			statusAnnouncement = `Auto-fitted ${col.header} column to ${ideal} pixels`;
+		}
+	}
+
+	function resetColumnWidths() {
+		columnWidths = {};
+		clearColumnWidths(resolvedStorageKey);
+		statusAnnouncement = 'Reset all column widths to default';
+	}
 
 	// AG Grid-style column header filter popover
 	let openFilterKey = $state<string | null>(null);
@@ -336,6 +486,7 @@
 
 	function toggleSort(col: Column, idx: number) {
 		if (!isSortable(col)) return;
+		if (Date.now() - lastResizeEndAt < 180) return;
 		const key = colKey(col, idx);
 		const nextDir =
 			sortState?.key === key && sortState.direction === 'ascending' ? 'descending' : 'ascending';
@@ -396,7 +547,11 @@
 
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
-<div class="glass-panel flex w-full flex-col overflow-hidden" data-density={density}>
+<div
+	class="glass-panel flex w-full flex-col overflow-hidden"
+	class:et-is-resizing={resizingKey !== null}
+	data-density={density}
+>
 	<div role="status" class="et-sr-only">{statusAnnouncement}</div>
 
 	<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/45 px-4 py-2.5">
@@ -434,6 +589,19 @@
 				>
 					<X class="h-3 w-3" aria-hidden="true" />
 					Clear{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+				</button>
+			{/if}
+
+			{#if hasCustomWidths}
+				<button
+					type="button"
+					onclick={resetColumnWidths}
+					title="Reset column widths to default"
+					aria-label="Reset column widths"
+					class="inline-flex h-8.5 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
+				>
+					<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+					<span class="hidden sm:inline">Reset widths</span>
 				</button>
 			{/if}
 
@@ -480,13 +648,33 @@
 	{/if}
 
 	<div
+		bind:this={scrollRegionRef}
 		tabindex="0"
 		role="region"
 		aria-labelledby={captionId}
-		class="custom-scrollbar overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+		class="custom-scrollbar relative overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
 	>
-		<table class="et-table glass-table min-w-[36rem]">
+		{#if resizingKey && guideLeft !== null}
+			<div class="et-resize-guide" style="left: {guideLeft}px;" aria-hidden="true"></div>
+		{/if}
+		<table
+			bind:this={tableRef}
+			class="et-table glass-table min-w-[36rem]"
+			class:et-table-fixed={hasCustomWidths}
+			style={hasCustomWidths ? `width: max(100%, ${totalCustomWidth}px);` : undefined}
+		>
 			<caption id={captionId} class="et-sr-only">{caption}</caption>
+			{#if hasCustomWidths}
+				<colgroup>
+					{#if selectable}
+						<col style="width: 48px;" />
+					{/if}
+					{#each columns as col, idx (colKey(col, idx))}
+						{@const key = colKey(col, idx)}
+						<col style={columnWidths[key] ? `width: ${columnWidths[key]}px;` : undefined} />
+					{/each}
+				</colgroup>
+			{/if}
 			<thead>
 				<tr>
 					{#if selectable}
@@ -537,7 +725,7 @@
 										</svg>
 									</button>
 								{:else}
-									<span class="et-th-label">{col.header}</span>
+									<span class="et-th-label truncate">{col.header}</span>
 								{/if}
 
 								{#if filterable}
@@ -558,6 +746,22 @@
 									</button>
 								{/if}
 							</div>
+							<div
+								role="separator"
+								aria-orientation="vertical"
+								aria-label={`Resize ${col.header} column`}
+								aria-valuenow={columnWidths[key]}
+								tabindex="0"
+								title="Drag to resize · Double-click to auto-fit"
+								class="et-resizer {resizingKey === key ? 'et-resizer-active' : ''}"
+								onpointerdown={(e) => startColumnResize(col, idx, e)}
+								onpointermove={(e) => moveColumnResize(idx, e)}
+								onpointerup={endColumnResize}
+								onpointercancel={endColumnResize}
+								ondblclick={(e) => autoFitColumn(col, idx, e)}
+								onclick={(e) => e.stopPropagation()}
+								onkeydown={(e) => handleResizeKeydown(col, idx, e)}
+							></div>
 						</th>
 					{/each}
 				</tr>
@@ -599,7 +803,12 @@
 					</tr>
 				{:else}
 					{#each displayRows as row, i (row?.ID ?? i)}
-						<tr class={onRowClick ? 'cursor-pointer' : ''} onclick={() => onRowClick?.(row)}>
+						<tr
+							data-row-key={String(row?.ID ?? i)}
+							data-sku={(row as any)?.SKU || undefined}
+							class={onRowClick ? 'cursor-pointer' : ''}
+							onclick={() => onRowClick?.(row)}
+						>
 							{#if children}
 								{@render children(row)}
 							{:else}
@@ -782,6 +991,24 @@
 		white-space: nowrap;
 	}
 
+	.et-is-resizing {
+		user-select: none;
+		cursor: col-resize;
+	}
+
+	.et-table-fixed {
+		table-layout: fixed;
+	}
+
+	.et-table-fixed tbody td {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.et-table-fixed :global(tbody td [class*='max-w-']) {
+		max-width: 100%;
+	}
+
 	.et-table thead {
 		position: sticky;
 		inset-block-start: 0;
@@ -789,8 +1016,9 @@
 	}
 
 	.et-table thead th {
-		position: static;
+		position: relative;
 		padding: 0;
+		user-select: none;
 		background: hsl(var(--card) / 0.96);
 		backdrop-filter: blur(8px);
 	}
@@ -799,13 +1027,15 @@
 		display: flex;
 		align-items: center;
 		gap: 0.25rem;
+		min-width: 0;
 		min-height: 2.35rem;
-		padding-inline: 0.25rem;
+		padding-inline: 0.25rem 0.45rem;
 	}
 
 	.et-th-label {
 		display: inline-flex;
 		align-items: center;
+		min-width: 0;
 		padding: 0.55rem 0.5rem;
 		white-space: nowrap;
 	}
@@ -814,6 +1044,8 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.3rem;
+		min-width: 0;
+		overflow: hidden;
 		min-height: 2.15rem;
 		padding: 0.45rem 0.5rem;
 		border-radius: 0.45rem;
@@ -827,6 +1059,70 @@
 		transition:
 			color 0.14s ease,
 			background-color 0.14s ease;
+	}
+
+	.et-resizer {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: 10px;
+		z-index: 10;
+		cursor: col-resize;
+		touch-action: none;
+		user-select: none;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		padding-right: 1px;
+	}
+
+	.et-resizer::after {
+		content: '';
+		width: 2px;
+		height: 52%;
+		border-radius: 999px;
+		background: hsl(var(--border) / 0.7);
+		opacity: 0;
+		transition:
+			opacity 130ms ease,
+			height 130ms ease,
+			background-color 130ms ease,
+			width 130ms ease;
+	}
+
+	.et-table thead th:hover .et-resizer::after,
+	.et-resizer:hover::after,
+	.et-resizer:focus-visible::after {
+		opacity: 1;
+	}
+
+	.et-resizer:hover::after,
+	.et-resizer:focus-visible::after {
+		height: 76%;
+		background: hsl(var(--primary) / 0.65);
+	}
+
+	.et-resizer-active::after {
+		opacity: 1 !important;
+		height: 100% !important;
+		width: 2.5px;
+		background: hsl(var(--primary)) !important;
+	}
+
+	.et-resizer:focus-visible {
+		outline: none;
+	}
+
+	.et-resize-guide {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 2px;
+		z-index: 20;
+		pointer-events: none;
+		background: hsl(var(--primary) / 0.72);
+		box-shadow: 0 0 0 1px hsl(var(--primary) / 0.18);
 	}
 
 	.et-sort-btn:hover {

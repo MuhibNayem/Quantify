@@ -42,7 +42,7 @@
 	<Sheet.Content
 		side="right"
 		class={cn(
-			'glass-float flex h-full w-full flex-col gap-0 overflow-hidden rounded-none border-l border-border/75 p-0 shadow-2xl sm:rounded-l-2xl',
+			'flex h-full w-full flex-col gap-0 overflow-hidden rounded-none border-l border-border/85 bg-card p-0 shadow-2xl sm:rounded-l-2xl',
 			widthClass
 		)}
 	>

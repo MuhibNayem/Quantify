@@ -50,6 +50,9 @@ type Product struct {
 	// SerialTracking: none | optional | required. Required forces the cashier
 	// to scan one serial/IMEI per unit sold.
 	SerialTracking string `gorm:"default:'none'" json:"SerialTracking"`
+	// Computed live stock summary populated on list/detail responses (never persisted on products).
+	OnHand     float64 `gorm:"-" json:"OnHand"`
+	BatchCount int     `gorm:"-" json:"BatchCount"`
 }
 
 // GetID implements the Searchable interface for Product.
@@ -419,9 +422,16 @@ type PurchaseOrder struct {
 	CreatedBy            uint  // UserID of the creator
 	ApprovedBy           *uint // UserID of the approver
 	ApprovedAt           *time.Time
-	InputVATAmount       decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"InputVATAmount"`
-	LandedCostAmount     decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"LandedCostAmount"`
-	PurchaseOrderItems   []PurchaseOrderItem `gorm:"foreignKey:PurchaseOrderID"`
+	InputVATAmount         decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"InputVATAmount"`
+	LandedCostAmount       decimal.Decimal     `gorm:"type:decimal(19,4);default:0" json:"LandedCostAmount"`
+	ShareToken             *string             `gorm:"type:varchar(96);uniqueIndex" json:"ShareToken,omitempty"`
+	SharedAt               *time.Time          `json:"SharedAt,omitempty"`
+	SentToEmail            string              `gorm:"type:varchar(255);default:''" json:"SentToEmail,omitempty"`
+	SupplierViewedAt       *time.Time          `json:"SupplierViewedAt,omitempty"`
+	SupplierAcknowledgedAt *time.Time          `json:"SupplierAcknowledgedAt,omitempty"`
+	SupplierNote           string              `gorm:"type:text;default:''" json:"SupplierNote,omitempty"`
+	Notes                  string              `gorm:"type:text;default:''" json:"Notes,omitempty"`
+	PurchaseOrderItems     []PurchaseOrderItem `gorm:"foreignKey:PurchaseOrderID"`
 }
 
 type StockTransfer struct {

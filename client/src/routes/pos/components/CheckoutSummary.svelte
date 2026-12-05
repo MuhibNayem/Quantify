@@ -3,6 +3,7 @@
 	import { Zap, Loader2 } from 'lucide-svelte';
 	import Kbd from '$lib/components/ui/kbd.svelte';
 	import { formatCurrency } from '$lib/utils';
+	import { settings } from '$lib/stores/settings';
 	import { t } from '$lib/i18n';
 
 	type Props = {
@@ -36,6 +37,12 @@
 		isProcessing,
 		onCompleteOrder
 	}: Props = $props();
+
+	const money = $derived.by(() => {
+		void $settings.currency_code;
+		void $settings.locale;
+		return (n: number) => formatCurrency(Number.isFinite(n) ? n : 0);
+	});
 </script>
 
 <div class="panel overflow-hidden" data-animate="fade-up" style="animation-delay:240ms">
@@ -51,12 +58,12 @@
 	<div class="space-y-2 p-4 text-[0.8125rem]">
 		<div class="flex justify-between text-foreground">
 			<span>{$t('pos.summary.subtotal')}</span>
-			<span class="num-mono">{formatCurrency(subtotal)}</span>
+			<span class="num-mono">{money(subtotal)}</span>
 		</div>
 		{#if manualDiscount > 0}
 			<div class="flex justify-between text-xs text-success">
 				<span>{$t('pos.summary.manual_discount')}</span>
-				<span class="num-mono">− {formatCurrency(manualDiscount)}</span>
+				<span class="num-mono">− {money(manualDiscount)}</span>
 			</div>
 		{/if}
 		<div class="flex justify-between text-xs text-muted-foreground">
@@ -69,18 +76,18 @@
 					{$t('pos.summary.tax', { rate: 0 })}
 				{/if}
 			</span>
-			<span class="num-mono">{formatCurrency(tax)}</span>
+			<span class="num-mono">{money(tax)}</span>
 		</div>
 		{#if loyaltyDiscount > 0}
 			<div class="flex justify-between text-xs text-success">
 				<span>{$t('pos.summary.loyalty_discount')}</span>
-				<span class="num-mono">− {formatCurrency(loyaltyDiscount)}</span>
+				<span class="num-mono">− {money(loyaltyDiscount)}</span>
 			</div>
 		{/if}
 		<div class="flex items-center justify-between border-t border-border/80 pt-3">
 			<span class="text-sm font-medium text-foreground">{$t('pos.summary.total')}</span>
 			<span class="kpi-num text-2xl text-foreground">
-				{formatCurrency(total)}
+				{money(total)}
 			</span>
 		</div>
 
